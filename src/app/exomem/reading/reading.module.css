@@ -262,6 +262,7 @@
 .content [data-prose] code:not(:where([data-line] code)) {
   padding: 4px 8px;
   border-radius: 7px;
+  box-decoration-break: clone;
   background: var(--bg-hover);
   color: var(--fg-primary);
   font: 15px/1 var(--font-mono-exo);
@@ -298,7 +299,6 @@
 .content [data-prose] [data-copies] code {
   border: 1px solid var(--exo-border-input);
   background: var(--bg-elevated);
-  box-decoration-break: clone;
   transition: border-color 0.2s;
 }
 

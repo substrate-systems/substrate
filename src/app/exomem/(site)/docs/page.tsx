@@ -2,6 +2,7 @@ import { productHref } from "@/lib/exomem/product-href";
 import Link from "next/link";
 import { INVOLVEMENT_LEVELS } from "@/components/exomem/involvement-levels";
 import { McpAddressCode } from "@/components/exomem/mcp-address";
+import { CLIENT_PLATFORM_LISTING_URLS } from "@/lib/exomem-hosted/client-platforms";
 import { exomemCloudMcpUrlOrNull } from "@/lib/exomem-hosted/cloud-config";
 import { cloudExportsEnabled } from "@/lib/exomem-hosted/cloud-exports";
 import { cloudHomeChannelEnabled } from "@/lib/exomem-hosted/cloud-home-mcp";
@@ -11,7 +12,7 @@ import { ExomemPublicPage } from "../public-page";
 import { Section } from "../../reading/Section";
 import { CONNECT } from "./apps";
 import { Command } from "./Command";
-import { CHECK_SENTENCE, COMMANDS } from "./commands";
+import { CHECK_SENTENCE, COMMANDS, REMOVE_MARKETPLACE } from "./commands";
 import { CopyCode } from "./CopyCode";
 import { DocsFinder, DocsSearch, DocsStart } from "./DocsFinder";
 import { EXPORT_GUIDE_ID } from "./export-guide";
@@ -133,31 +134,49 @@ export default function ExomemDocsPage() {
         <Section id={CONNECT.chatgpt} chapter="Connect" title="Connect ChatGPT">
           <ol>
             <li>
+              Open{" "}
+              <a href={CLIENT_PLATFORM_LISTING_URLS.openai} target="_blank" rel="noreferrer">
+                Evermatter in the ChatGPT plugin directory
+              </a>
+              . It may still have our old name, Exomem.
+            </li>
+            <li>Select “Connect”.</li>
+            <li>Sign in to Evermatter with your email, and approve the connection.</li>
+          </ol>
+          <p>
+            In a new conversation, type <code>@</code> and choose this plugin.
+          </p>
+          <p>
+            To let ChatGPT use Evermatter without being asked, copy the ChatGPT text under
+            “Instructions” on {home}, and paste it where {home} tells you.
+          </p>
+          <h3>If the plugin does not open, or ChatGPT does not find Evermatter</h3>
+          <p>
+            Remove the plugin if you have it, and add Evermatter yourself. This way works in ChatGPT
+            on the web. OpenAI documents it for Business, Enterprise and Edu; on a personal account
+            it may be missing.
+          </p>
+          <ol>
+            <li>
               In your browser, open{" "}
               <a href={CHATGPT_PLUGINS} target="_blank" rel="noreferrer">
                 ChatGPT’s plugins page
               </a>
-              .
+              . Select the plus button, then “Add custom MCP server”.
             </li>
-            <li>Select the plus button, then “Add custom MCP server”.</li>
             <li>
               Enter the name “Evermatter”, the description “My memory”, and this server URL:
               {addressToPaste}
             </li>
             <li>Select “I understand and want to continue”, then “Create as a plugin”.</li>
-            <li>Sign in to Evermatter with your email, and approve the connection.</li>
+            <li>Install the new plugin.</li>
+            <li>
+              When ChatGPT asks, sign in to Evermatter with your email, and approve the connection.
+            </li>
           </ol>
           <p>
-            In a new conversation, type <code>@</code> and choose Evermatter.
-          </p>
-          <p>
-            If ChatGPT asks how to sign in, choose OAuth. If you do not see “Add custom MCP server”,
-            your ChatGPT plan or company workspace does not offer it.
-          </p>
-          <p>
-            To let ChatGPT use Evermatter without being asked, copy the ChatGPT text under
-            “Instructions” on {home}. In ChatGPT, open “Settings”, “Personalization”, “Custom
-            instructions”, “ChatGPT”, and paste it into “ChatGPT instructions”.
+            If ChatGPT asks how to sign in, choose OAuth. Then start a new conversation, type{" "}
+            <code>@</code> and choose Evermatter.
           </p>
         </Section>
 
@@ -215,11 +234,18 @@ export default function ExomemDocsPage() {
               <Command text={COMMANDS.grokBuild} what="the command for Grok Build" />
             </li>
             {terminalSignIn}
-            <li>Start Grok Build again.</li>
+            <li>Start Grok Build again in the folder of your project.</li>
+            <li>
+              Type <code>/hooks-trust</code> to trust the folder. Do this once in each project.
+            </li>
           </ol>
           <p>
-            Grok Build now uses Evermatter. These steps are for Grok Build, the coding agent for the
-            terminal, not for the Grok chat app.
+            Grok Build now uses Evermatter. The hooks are small programs that remind it to save, and
+            Grok Build runs them only in a folder that you trust.
+          </p>
+          <p>
+            These steps are for Grok Build, the coding agent for the terminal, not for the Grok chat
+            app.
           </p>
           {pluginNeeds}
         </Section>
@@ -270,6 +296,18 @@ export default function ExomemDocsPage() {
             Update your app to its newest version, then run the command again. The plugins also need{" "}
             <code>git</code> and Python 3. On a Mac, <code>xcode-select --install</code> adds both.
           </p>
+          <p>
+            If the error names the marketplace <code>evermatter</code>, remove the old entry first,
+            then run the command again.
+          </p>
+          <ul>
+            <li>
+              <strong>Claude Code:</strong> run <code>{REMOVE_MARKETPLACE.claudeCode}</code>.
+            </li>
+            <li>
+              <strong>Codex:</strong> run <code>{REMOVE_MARKETPLACE.codex}</code>.
+            </li>
+          </ul>
           <h3>The code from the email does not arrive or work</h3>
           <p>
             Look in spam. Use the newest email from us, and type its code in the same window that
@@ -288,8 +326,11 @@ export default function ExomemDocsPage() {
           </p>
           <ul>
             <li>
-              <strong>Claude and ChatGPT:</strong> remove it where you added it, in “Customize”,
-              “Connectors” or on ChatGPT’s plugins page.
+              <strong>Claude:</strong> remove it in “Customize”, “Connectors”.
+            </li>
+            <li>
+              <strong>ChatGPT:</strong> remove it on ChatGPT’s plugins page. The plugin from
+              ChatGPT’s directory may keep the old name for now.
             </li>
             <li>
               <strong>Claude Code:</strong> run <code>claude mcp remove exomem</code>. If the

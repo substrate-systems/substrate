@@ -18,6 +18,7 @@ export const APP_GLYPHS: Record<AppFamily, string> = {
   chatgpt: CLIENT_FAMILY_GLYPHS.chatgpt,
   "claude-code": CLIENT_FAMILY_GLYPHS["claude-code"],
   codex: CLIENT_FAMILY_GLYPHS.codex,
-  antigravity: "A",
-  "grok-build": "Gr",
+  // A coding agent has the same sign on every page, as on Home.
+  antigravity: CLIENT_FAMILY_GLYPHS["claude-code"],
+  "grok-build": CLIENT_FAMILY_GLYPHS["claude-code"],
 };

@@ -1,12 +1,12 @@
 /**
  * What Docs gives to copy. Each app has one text, so that a person copies once. The plugin commands
- * read the `main` branch and not a release tag, so that they stay right here when a new release
- * comes out.
+ * read the `main` branch and not a release tag: this site does not know the newest release, and a
+ * tag written here would go out of date with the next one.
  */
 const REPOSITORY = "substrate-systems/evermatter";
 const GENERATED = "plugins/cloud/generated";
 const SCRIPTS = `https://raw.githubusercontent.com/${REPOSITORY}/main/scripts`;
-/** Where the Antigravity app and its CLI both keep plugins. */
+/** Where the Antigravity app and its CLI both keep plugins. Unpacking makes the folder. */
 const ANTIGRAVITY_FOLDER = "~/.gemini/config/plugins/evermatter";
 
 /**
@@ -31,8 +31,8 @@ export const COMMANDS = {
   ),
   antigravity: inTurn(
     `curl -fsSL https://github.com/${REPOSITORY}/releases/latest/download/evermatter-antigravity.zip -o /tmp/evermatter.zip`,
-    `mkdir -p ${ANTIGRAVITY_FOLDER}`,
-    `unzip -qo /tmp/evermatter.zip -d ${ANTIGRAVITY_FOLDER}`
+    // The plugin needs Python 3 anyway; "unzip" is not on every Linux.
+    `python3 -m zipfile -e /tmp/evermatter.zip ${ANTIGRAVITY_FOLDER}`
   ),
   grokBuild: inTurn(
     `grok plugin install "${REPOSITORY}@main#${GENERATED}/grok" --trust`,
@@ -40,6 +40,15 @@ export const COMMANDS = {
   ),
   ownLinux: `curl -fsSL ${SCRIPTS}/install.sh | sh`,
   ownWindows: `irm ${SCRIPTS}/install.ps1 | iex`,
+} as const;
+
+/**
+ * For a person who added the plugin's marketplace before, from another place or another version:
+ * the command to copy then ends in an error until the old entry is gone.
+ */
+export const REMOVE_MARKETPLACE = {
+  claudeCode: "claude plugin marketplace remove evermatter",
+  codex: "codex plugin marketplace remove evermatter",
 } as const;
 
 /** What a person says to the app to see that the connection works. */

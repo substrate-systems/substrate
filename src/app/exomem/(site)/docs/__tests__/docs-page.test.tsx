@@ -40,17 +40,24 @@ it("the docs section that Home's drop zone links to exists", async () => {
   );
 });
 
-it("each app has three to five steps, with one text to copy in them", async () => {
+it("each way to connect an app has three to five steps, and each app one text to copy", async () => {
   const { CONNECT } = await import("../apps");
   const html = await docsHtml();
   for (const id of Object.values(CONNECT)) {
-    const steps = html.split(`<section id="${id}">`)[1]?.match(/<ol>(.*?)<\/ol>/)?.[1] ?? "";
-    const count = steps.split("<li>").length - 1;
-    assert.ok(count >= 3 && count <= 5, `${id} has ${count} steps`);
-    assert.equal(steps.split("<button>").length - 1, 1, `${id} has one text to copy`);
+    const section = html.split(`<section id="${id}">`)[1]?.split("</section>")[0] ?? "";
+    const ways = [...section.matchAll(/<ol>(.*?)<\/ol>/g)].map(([, steps]) => steps);
+    // ChatGPT has the plugin first, and then the address for a person whose plugin does not work.
+    assert.equal(ways.length, id === CONNECT.chatgpt ? 2 : 1, id);
+    for (const steps of ways) {
+      const count = steps.split("<li>").length - 1;
+      assert.ok(count >= 3 && count <= 5, `${id} has ${count} steps`);
+    }
+    const last = ways[ways.length - 1];
+    assert.equal(last.split("<button>").length - 1, 1, `${id} has one text to copy`);
+    assert.equal(section.split("<button>").length - 1, 1, `${id} has it in its steps only`);
+    if ([CONNECT.claude, CONNECT.chatgpt, CONNECT.another].some((one) => one === id))
+      assert.ok(last.includes(COPY), id);
   }
-  for (const id of [CONNECT.claude, CONNECT.chatgpt, CONNECT.another])
-    assert.ok(html.split(`<section id="${id}">`)[1].split("</section>")[0].includes(COPY), id);
 });
 
 // A terminal without bracketed paste gives the lines after the first to the program that runs.
