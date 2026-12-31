@@ -5,7 +5,11 @@
  */
 
 import { loadOwnerBillingAccount } from "./billing-account";
-import type { OAuthClientDisplayNameSource } from "./client-platforms";
+import {
+  CLIENT_PLATFORM_SETTINGS_URLS,
+  type ClientPlatform,
+  type OAuthClientDisplayNameSource,
+} from "./client-platforms";
 import type { EnvironmentSource } from "./cloud-config";
 import { isAcceptedCloudResource, loadExomemCloudResource } from "./cloud-config";
 import { getOwnerCloudStatus } from "./cloud-status";
@@ -73,11 +77,7 @@ export type ConsentViewInput = {
   sessionCookie: string | undefined;
 };
 
-export type ConnectorSettingsReason =
-  | "local_app"
-  | "platform_unknown"
-  | "not_configured"
-  | "invalid_configuration";
+export type ConnectorSettingsReason = "local_app" | "platform_unknown";
 
 type Visitor = {
   effectiveState: string;
@@ -228,10 +228,10 @@ async function ownerFacts(
 }
 
 /**
- * Where the app's own connector settings live, for "Connect after all". Vendors
- * move these pages, so the addresses are configuration:
- * `EXOMEM_CONNECTOR_SETTINGS_URLS`, a JSON object from client platform to an
- * https URL. A local app has no such page.
+ * Where the app's own connector settings live, for "Connect after all" and setup's "Open".
+ * Vendors move these pages, so `EXOMEM_CONNECTOR_SETTINGS_URLS`, a JSON object from client
+ * platform to an https URL, replaces the address in the code. An entry that cannot be used is
+ * logged and keeps the address in the code. A local app has no such page.
  */
 export function connectorSettingsUrl(
   platform: string | null,
@@ -239,9 +239,17 @@ export function connectorSettingsUrl(
   env: EnvironmentSource = process.env
 ): Known<string, ConnectorSettingsReason> {
   if (loopback) return unknown("local_app");
-  if (!platform) return unknown("platform_unknown");
+  if (!platform || !Object.hasOwn(CLIENT_PLATFORM_SETTINGS_URLS, platform))
+    return unknown("platform_unknown");
+  const clientPlatform = platform as ClientPlatform;
+  return known(
+    configuredSettingsUrl(clientPlatform, env) ?? CLIENT_PLATFORM_SETTINGS_URLS[clientPlatform]
+  );
+}
+
+function configuredSettingsUrl(platform: ClientPlatform, env: EnvironmentSource): string | null {
   const raw = env.EXOMEM_CONNECTOR_SETTINGS_URLS?.trim();
-  if (!raw) return unknown("not_configured");
+  if (!raw) return null;
   let urls: unknown;
   try {
     urls = JSON.parse(raw);
@@ -249,16 +257,15 @@ export function connectorSettingsUrl(
     return invalidConnectorSettings();
   }
   if (!urls || typeof urls !== "object" || Array.isArray(urls)) return invalidConnectorSettings();
-  if (!Object.hasOwn(urls, platform)) return unknown("not_configured");
+  if (!Object.hasOwn(urls, platform)) return null;
   const value = (urls as Record<string, unknown>)[platform];
   // The page renders this as a link, so nothing but an https address is used.
-  if (typeof value !== "string" || !isHttpsUrl(value)) return invalidConnectorSettings();
-  return known(value);
+  return typeof value === "string" && isHttpsUrl(value) ? value : invalidConnectorSettings();
 }
 
-function invalidConnectorSettings(): Known<string, ConnectorSettingsReason> {
+function invalidConnectorSettings(): null {
   console.warn({ event: "exomem_connector_settings_invalid" });
-  return unknown("invalid_configuration");
+  return null;
 }
 
 function isHttpsUrl(value: string): boolean {

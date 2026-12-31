@@ -15,6 +15,7 @@ const on = /memory is on/;
 
 const trial = consentStep({ effectiveState: "active", sourceState: "trialing" });
 const hold = { ...trouble, code: "CELL_PAUSED_FOR_HOLD" };
+const returning = { ...trouble, code: "CELL_RETURNING" };
 const packing = { ...trouble, code: "CELL_PAUSED_FOR_EXPORT" };
 const deleting = { state: "deletion_pending", code: "DELETION_PENDING" };
 const deleted = { state: "deleted", code: "EXOMEM_DELETED" };
@@ -64,6 +65,7 @@ const screens: Screen[] = [
   ["trouble", trouble, "connect", /memories are safe/, running],
   ["export pause", packing, "connect", /Paused for your export/, running],
   ["maintenance pause", hold, "connect", /Paused for maintenance/, running],
+  ["return after a pause", returning, "connect", /is coming back/, running, /Nothing was lost/],
   [
     "unknown account",
     ready,

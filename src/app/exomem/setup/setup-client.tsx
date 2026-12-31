@@ -13,7 +13,6 @@ import {
   failureCopy,
   inviteCopy,
   joinedCopy,
-  ONE_MOMENT,
   otherAppCopy,
   startCopy,
   consentCopy,
@@ -54,7 +53,7 @@ export type SetupFacts = {
   supportReference: string;
   /** The Cloud MCP address; null when it is not configured. */
   mcpAddress: string | null;
-  /** The assistants' own connector pages; null when not configured. */
+  /** The assistants' own connector pages. */
   settings: Record<PluginApp, string | null>;
   /** Published plugin listings, separate from settings used to reconnect an app. */
   listings: Partial<Record<PluginApp, string>>;
@@ -355,7 +354,7 @@ export default function SetupClient({
       body = (
         <>
           <StepHeading title={inviteCopy.accepting.title} lede={inviteCopy.accepting.lede} />
-          <WaitNote>{ONE_MOMENT}</WaitNote>
+          <WaitNote>{inviteCopy.accepting.waiting}</WaitNote>
         </>
       );
       break;
@@ -452,6 +451,12 @@ export default function SetupClient({
             title={waitingCopy.title(name)}
             lede={`${where} ${waitingCopy.then(name)}`}
           />
+          {waitingFor === "claude" && facts.mcpAddress ? (
+            <>
+              <StepNotice>{waitingCopy.addToClaude}</StepNotice>
+              <CopyLine text={facts.mcpAddress} />
+            </>
+          ) : null}
           <WaitNote>{waitingCopy.waitingFor(name)}</WaitNote>
           <StepActions
             primary={

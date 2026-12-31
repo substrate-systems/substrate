@@ -38,7 +38,12 @@ describe("mapCloudCellToLifecycleStatus", () => {
   it("reports awaiting_payment for an unpaid invite's stopped cell", () => {
     assert.deepEqual(
       mapCloudCellToLifecycleStatus(
-        row({ desired_state: "stopped", observed_state: null, ready: false, source_state: "awaiting_checkout" })
+        row({
+          desired_state: "stopped",
+          observed_state: null,
+          ready: false,
+          source_state: "awaiting_checkout",
+        })
       ),
       { state: "awaiting_payment", code: "PAYMENT_REQUIRED", retryable: false }
     );
@@ -49,7 +54,12 @@ describe("mapCloudCellToLifecycleStatus", () => {
     // that owner "Your Exomem is paused" and no way to finish paying.
     assert.deepEqual(
       mapCloudCellToLifecycleStatus(
-        row({ desired_state: "stopped", observed_state: null, ready: false, source_state: "checkout_pending" })
+        row({
+          desired_state: "stopped",
+          observed_state: null,
+          ready: false,
+          source_state: "checkout_pending",
+        })
       ),
       { state: "awaiting_payment", code: "PAYMENT_REQUIRED", retryable: false }
     );
@@ -58,7 +68,12 @@ describe("mapCloudCellToLifecycleStatus", () => {
   it("reports suspended for a stopped cell that is not awaiting checkout", () => {
     assert.deepEqual(
       mapCloudCellToLifecycleStatus(
-        row({ desired_state: "stopped", observed_state: "stopped", ready: false, source_state: "paused" })
+        row({
+          desired_state: "stopped",
+          observed_state: "stopped",
+          ready: false,
+          source_state: "paused",
+        })
       ),
       { state: "suspended", code: "EXOMEM_SUSPENDED", retryable: false }
     );
@@ -79,20 +94,35 @@ describe("mapCloudCellToLifecycleStatus", () => {
   });
 
   it("reports preparing while the cell has not yet been observed at all, or is still coming up", () => {
-    assert.deepEqual(
-      mapCloudCellToLifecycleStatus(row({ observed_state: null, ready: false })),
-      { state: "preparing", code: "CELL_PREPARING", retryable: true }
-    );
+    assert.deepEqual(mapCloudCellToLifecycleStatus(row({ observed_state: null, ready: false })), {
+      state: "preparing",
+      code: "CELL_PREPARING",
+      retryable: true,
+    });
     assert.deepEqual(
       mapCloudCellToLifecycleStatus(row({ observed_state: "provisioning", ready: false })),
       { state: "preparing", code: "CELL_PREPARING", retryable: true }
     );
   });
 
+  // Once an export's hold ends, the same cell is provisioning again: its owner has a memory,
+  // and "Setting up your Evermatter" would read as if it were gone.
+  it("reports a cell that has served before as returning, never as a new one", () => {
+    for (const observed_state of [null, "pending", "provisioning"] as const)
+      assert.deepEqual(
+        mapCloudCellToLifecycleStatus(row({ observed_state, ready: false, has_served: true })),
+        { state: "degraded", code: "CELL_RETURNING", retryable: true }
+      );
+  });
+
   it("reports degraded, never leaking the cellctl error code, when the cell has failed", () => {
     assert.deepEqual(
       mapCloudCellToLifecycleStatus(
-        row({ observed_state: "failed", ready: false, last_error_code: "CELLCTL_INTERNAL_SENTINEL" })
+        row({
+          observed_state: "failed",
+          ready: false,
+          last_error_code: "CELLCTL_INTERNAL_SENTINEL",
+        })
       ),
       { state: "degraded", code: "CELL_NOT_READY", retryable: true }
     );
@@ -123,10 +153,11 @@ describe("mapCloudCellToLifecycleStatus", () => {
       { observed_state: "stopped", hold_kind: "upgrade" },
       { observed_state: "stopping", hold_kind: null },
     ] as const) {
-      assert.deepEqual(
-        mapCloudCellToLifecycleStatus(row({ ...held, ready: false })),
-        { state: "degraded", code: "CELL_PAUSED_FOR_HOLD", retryable: true }
-      );
+      assert.deepEqual(mapCloudCellToLifecycleStatus(row({ ...held, ready: false })), {
+        state: "degraded",
+        code: "CELL_PAUSED_FOR_HOLD",
+        retryable: true,
+      });
     }
   });
 });
@@ -150,7 +181,10 @@ describe("mapCloudCellToCopies", () => {
 
   it("says nothing about expiry while the cell's keys are still live", () => {
     assert.equal(
-      mapCloudCellToCopies({ ...deleted, last_live_key_destroyed_at: null, keys_expire_at: null }, new Date()),
+      mapCloudCellToCopies(
+        { ...deleted, last_live_key_destroyed_at: null, keys_expire_at: null },
+        new Date()
+      ),
       null
     );
   });
@@ -183,8 +217,15 @@ describe("mapCloudCellToCopies", () => {
 
   it("names only the backup store when the date has passed but a backup version remains", () => {
     assert.deepEqual(
-      mapCloudCellToCopies({ ...deleted, backup_absent_at: null }, new Date("2027-01-04T00:00:00Z")),
-      { state: "pending", expire_at: "2027-01-03T00:00:00.000Z", may_remain_in: ["object_versions"] }
+      mapCloudCellToCopies(
+        { ...deleted, backup_absent_at: null },
+        new Date("2027-01-04T00:00:00Z")
+      ),
+      {
+        state: "pending",
+        expire_at: "2027-01-03T00:00:00.000Z",
+        may_remain_in: ["object_versions"],
+      }
     );
   });
 

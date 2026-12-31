@@ -788,6 +788,11 @@ test("setup notices the app that just connected", async ({ page, context }) => {
   await page.goto("/exomem/setup");
   await page.getByRole("button", { name: /^Claude/ }).click();
   await expect(page.getByRole("heading", { name: waitingCopy.title("Claude") })).toBeVisible();
+  // A new Claude account has no Evermatter in its list, so the step holds the address to paste.
+  await expect(page.getByText(waitingCopy.addToClaude)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: `Copy ${process.env.EXOMEM_CLOUD_MCP_URL!}` })
+  ).toBeVisible();
 
   // Claude opens the consent page in its own tab, and the person presses Connect there.
   const consent = await context.newPage();

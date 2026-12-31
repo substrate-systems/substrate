@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 
 // The checkout's own logic runs for real. Its stylesheets, its drawn children and the
 // browser's network and Paddle are stood in for, since this runner loads no CSS.
-let answerCheck: (result: Record<string, unknown>) => void = () => {};
+let answerCheck: (result: Record<string, unknown> | Promise<never>) => void = () => {};
 let scriptLoads = true;
 let scriptAnswer: Promise<boolean> | null = null;
 let tellPaddleEvent: (event: Record<string, unknown>) => void = () => {};
@@ -20,13 +20,21 @@ before(() => {
         children,
         onClick,
         disabled,
+        working,
         ref,
       }: {
         children: ReactNode;
         onClick?: () => void;
         disabled?: boolean;
+        working?: boolean;
         ref?: Ref<HTMLButtonElement>;
-      }) => createElement("button", { ref, onClick, disabled }, children),
+      }) =>
+        createElement(
+          "button",
+          // As the real button: a working one ignores its clicks.
+          { ref, disabled, "aria-busy": working, onClick: working ? undefined : onClick },
+          children
+        ),
       ButtonLink: ({
         children,
         href,
@@ -232,6 +240,35 @@ it("shows a payment made on its own page as paid, when the reader comes back or 
       assert.doesNotMatch(text(), /haven’t paid/);
     });
 });
+
+// Catches a dead end: "Try again" found the payment, and then the session ended.
+it("lets the reader sign in again when their session ends after they tried again", () =>
+  withCheckout(undefined, async ({ timers, text }) => {
+    const shownButton = (label: string) =>
+      [...document.querySelectorAll("button")].find(
+        (button) => button.textContent === label && !button.closest("[inert]")
+      )!;
+    await act(async () => answerCheck(opened));
+    await act(async () => running(timers, 10_000)[0].run());
+    await act(async () => running(timers, 60_000)[0].run());
+    await act(async () => shownButton("Try again").click());
+    await act(async () => answerCheck({ state: "settled" }));
+    const { HostedBrowserError } = await import("../../../lib/exomem-hosted/hosted-browser");
+    const ended = Object.assign(Object.create(HostedBrowserError.prototype), { status: 401 });
+    await act(async () => answerCheck(Promise.reject(ended)));
+    assert.match(text(), /Sign in again to continue/);
+    assert.notEqual(shownButton("Sign in again").getAttribute("aria-busy"), "true");
+  }));
+
+it("says seconds for the payment and minutes for the start, and lets go only of the start", () =>
+  withCheckout("txn_returned", async ({ text }) => {
+    await act(async () => answerCheck({ state: "settled" }));
+    assert.match(text(), /Confirming your payment takes a few seconds/);
+    assert.doesNotMatch(text(), /close this page/);
+    await act(async () => answerCheck({ state: "settled" }));
+    assert.match(text(), /Starting your Evermatter takes a few minutes/);
+    assert.match(text(), /You can close this page and come back/);
+  }));
 
 it("keeps a payment shown as paid when this page's own script fails afterwards", async () => {
   let endScript: (loads: boolean) => void = () => {};

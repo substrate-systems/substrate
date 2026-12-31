@@ -14,6 +14,15 @@ export const CLIENT_PLATFORM_LISTING_URLS = {
   openai: "https://chatgpt.com/plugins/plugin_asdk_app_6abe2a682100819192eac21debffc1d4",
 } as const;
 
+/**
+ * Where each platform's users manage connectors, as the vendor's own help pages link it.
+ * `EXOMEM_CONNECTOR_SETTINGS_URLS` replaces either when a vendor moves its page.
+ */
+export const CLIENT_PLATFORM_SETTINGS_URLS = {
+  claude: "https://claude.ai/customize/connectors",
+  openai: "https://chatgpt.com/plugins",
+} as const satisfies Record<keyof typeof CLIENT_PLATFORM_NAMES, string>;
+
 // The approved letter glyphs map to the schema's closed client_platform set.
 export const CLIENT_PLATFORM_GLYPHS = { claude: "C", openai: "G" } as const;
 

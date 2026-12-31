@@ -55,6 +55,7 @@ import type { Lifecycle } from "./home-state";
  * ended and the memory is kept · paused / suspended: the cell is stopped ·
  * trouble: the cell should run and does not · export_pause: an export holds it ·
  * hold_pause: maintenance holds it (a backup, an upgrade) and ends by itself ·
+ * returning: a memory that worked before starts again, after either pause ·
  * unknown: the account could not be read, so Home claims no state for it.
  */
 export type HomeVariant =
@@ -66,6 +67,7 @@ export type HomeVariant =
   | "trouble"
   | "export_pause"
   | "hold_pause"
+  | "returning"
   | "unread"
   | "unknown";
 
@@ -146,6 +148,7 @@ export function homeMode(
       if (lifecycle.code === "CELL_PAUSED_FOR_EXPORT")
         return { kind: "home", variant: "export_pause" };
       if (lifecycle.code === "CELL_PAUSED_FOR_HOLD") return { kind: "home", variant: "hold_pause" };
+      if (lifecycle.code === "CELL_RETURNING") return { kind: "home", variant: "returning" };
       return { kind: "home", variant: "trouble" };
     case "unread":
       return { kind: "home", variant: "unread" };
@@ -388,6 +391,11 @@ export function statusCopy(
       return {
         headline: "Paused for maintenance",
         statusLine: "It ends by itself, and your assistants are back after it.",
+      };
+    case "returning":
+      return {
+        headline: "Your Evermatter is coming back",
+        statusLine: "Ready in a moment. Nothing was lost.",
       };
     case "unread":
       // The lost notice carries the retry, so the status says only what is known.
