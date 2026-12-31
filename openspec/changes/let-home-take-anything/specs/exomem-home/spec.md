@@ -50,6 +50,20 @@ After the upload, Home SHALL read the cell's filing view and show its state: wor
 - **WHEN** the cell reports `done` for an import of 40 files, 38 filed and 2 left out
 - **THEN** Home shows 38 filed and lists the 2 left-out files with their reasons, and asks for no assistant step
 
+### Requirement: Home says how many items of an app export it found and how many are in
+
+When the filing view counts the items of an app export, Home SHALL say in the format's own words how many it found, while the import is filing or paused. When filing is done, Home SHALL lead with how many are in the person's Evermatter, SHALL say how many could not be read or were left out, and SHALL keep the file counts below. Home SHALL say that items are in only from the view's own count of a finished import. When the view carries no such counts, Home SHALL show the file counts alone.
+
+#### Scenario: An export finishes with one unreadable conversation
+
+- **WHEN** the filing view is `done` with 30 ChatGPT conversations, 29 of them in the vault and 1 failed
+- **THEN** Home leads with "29 of 30 ChatGPT conversations are in your Evermatter", says "1 could not be read", and shows the filed files below
+
+#### Scenario: A server of an earlier version
+
+- **WHEN** the filing view carries no counts of an export
+- **THEN** Home shows the filed files as before and names no export
+
 ### Requirement: Home falls back on a cell without the filer
 
 When the cell does not offer the filing view, Home SHALL show that the files are staged and SHALL offer the assistant prompt it shows today.

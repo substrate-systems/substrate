@@ -124,6 +124,32 @@ const FilingNeed = z.object({
   bytes: Count.nullable().optional(),
 });
 
+const Words = z.string().min(1).max(200);
+
+/**
+ * What the stage holds of one app-export format, such as the conversations of a ChatGPT export:
+ * the numbered files of one export are one row, and the counts are of its items, not of files.
+ */
+const FilingExport = z.object({
+  /** The format's key in the cell's registry; Home branches on no key and shows none. */
+  format: Words,
+  /** The format's label in the cell's registry. */
+  label: Words,
+  /** The words for one item and for several; null for a format that a vault added without them. */
+  item_names: z.object({ one: Words, other: Words }).nullable().default(null),
+  /** Items found so far, with the unreadable ones. */
+  items: Count,
+  /** Items that a Source holds, stored now or before; null until filing is done. */
+  in_vault: Count.nullable(),
+  /** Items that could not be read. */
+  failed: Count,
+  /** The export is still being read, so the counts can grow. */
+  reading: z.boolean(),
+  /** The export could not be read to its end, so it held more than the counts say. */
+  partial: z.boolean(),
+});
+export type FilingExport = z.infer<typeof FilingExport>;
+
 export const filingRecord = z.object({
   /** `unknown`: the filer has no record for this stage, so no counts are known. */
   state: z.enum(["working", "parked", "done", "discarded", "unknown"]),
@@ -131,6 +157,12 @@ export const filingRecord = z.object({
   as_of: Timestamp.optional(),
   progress: FilingProgress.nullable().default(null),
   left_out: FilingLeftOut.nullable().default(null),
+  /**
+   * The app exports in the stage; empty when it holds none or the cell is of a version that does
+   * not count them. Counts in another shape are dropped alone: Home then shows the file counts,
+   * where a refusal would hide the whole record.
+   */
+  exports: z.array(FilingExport).default([]).catch([]),
   /** Why filing stopped; set while parked. */
   stop: z.object({ code: Code }).nullable().default(null),
   needs: z.array(FilingNeed).max(16).default([]),

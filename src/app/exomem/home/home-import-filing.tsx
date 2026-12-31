@@ -1,10 +1,10 @@
 "use client";
 
 import { productHref } from "@/lib/exomem/product-href";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Button, ButtonLink } from "@/components/exomem/Button";
 import { stagedImportFolder } from "@/lib/exomem/cloud-import-contract";
-import type { FilingRecord, FilingView } from "@/lib/exomem/cloud-filing-contract";
+import type { FilingExport, FilingRecord, FilingView } from "@/lib/exomem/cloud-filing-contract";
 import type { HomeStorage } from "./home-api";
 import { byteSize, count, filesWord, hourMinute } from "./home-format";
 import { ImportReference, Meter, StagedImportStorage } from "./home-import-panels";
@@ -153,6 +153,43 @@ function leftOutSuffix({ left_out }: Progress): string {
   return left_out > 0 ? ` · ${count(left_out)} left out` : "";
 }
 
+/** "30 ChatGPT conversations", in the cell's words; "30 items from …" for a format without them. */
+function itemsWord({ label, item_names: names }: FilingExport, value: number, of = value): string {
+  const one = of === 1;
+  const word = names ? (one ? names.one : names.other) : `${one ? "item" : "items"} from ${label}`;
+  return `${value === of ? count(value) : `${count(value)} of ${count(of)}`} ${word}`;
+}
+
+/** The exports with an item found: before the first one there is nothing to say. */
+function foundExports(filing: FilingRecord): FilingExport[] {
+  return filing.exports.filter((entry) => entry.items > 0);
+}
+
+/**
+ * The plain sentence for one export. Only the cell's count of a finished import says that items
+ * are in the vault; before it, or when it counts none, Home says what was found.
+ */
+function exportSentence(entry: FilingExport): string {
+  if (!entry.in_vault) {
+    return `Found ${itemsWord(entry, entry.items)}${entry.reading && entry.in_vault === null ? " so far" : ""}`;
+  }
+  const verb = entry.in_vault === 1 ? "is" : "are";
+  return `${itemsWord(entry, entry.in_vault, entry.items)} ${verb} in your Evermatter`;
+}
+
+/** What the sentence leaves open: the items that are not in, and an export with an unread rest. */
+function exportShortfall({ items, in_vault, failed, partial, reading }: FilingExport): string {
+  const leftOut = in_vault === null ? 0 : Math.max(0, items - failed - in_vault);
+  const unread = partial || (reading && in_vault !== null);
+  return [
+    failed > 0 && `${count(failed)} could not be read`,
+    leftOut > 0 && `${count(leftOut)} left out`,
+    unread && "The export was not read to its end",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 /** The Home row's one line for an import the cell files, or null when filing says nothing new. */
 export function filingRowText(read: FilingRead | null): string | null {
   if (!read) return null;
@@ -162,16 +199,21 @@ export function filingRowText(read: FilingRead | null): string | null {
   if (view.state === "unavailable") return "Uploaded · filing status unavailable";
   const filing = view.filing;
   const { progress } = filing;
+  const exported = foundExports(filing).map(exportSentence);
   switch (filing.state) {
     case "unknown":
       return "Uploaded · filing not started";
     case "working":
       return progress
-        ? `Filing · ${filedCount(progress)} filed${leftOutSuffix(progress)}`
+        ? ["Filing", ...exported, `${filedCount(progress)} filed`].join(" · ") +
+            leftOutSuffix(progress)
         : "Filing · counts not reported yet";
     case "parked":
       return pausedTitle(filing);
     case "done":
+      if (exported.length > 0) {
+        return exported.join(" · ") + (progress ? leftOutSuffix(progress) : "");
+      }
       return progress
         ? `Filed ${filedCount(progress)}${leftOutSuffix(progress)}`
         : "Filing done · counts not reported";
@@ -183,6 +225,8 @@ export function filingRowText(read: FilingRead | null): string | null {
 function FilingCounts({ filing }: { filing: FilingRecord }) {
   const { progress, rate } = filing;
   const done = filing.state === "done";
+  // Once done, the headline states the filed count, unless the exports' sentences lead.
+  const showFiled = !done || foundExports(filing).length > 0;
   const checked = filing.as_of ? (
     <div>
       <dt>Checked</dt>
@@ -200,8 +244,7 @@ function FilingCounts({ filing }: { filing: FilingRecord }) {
   const perMinute = rate?.files_per_minute ?? 0;
   return (
     <dl className={dialog.totals}>
-      {/* Once done, the headline states the filed count and the list the left-out one. */}
-      {!done && (
+      {showFiled && (
         <div>
           <dt>Filed</dt>
           <dd>{filedCount(progress)}</dd>
@@ -223,6 +266,7 @@ function FilingCounts({ filing }: { filing: FilingRecord }) {
           <dd>{count(progress.failed)}</dd>
         </div>
       )}
+      {/* Once done, the list states the left-out count. */}
       {!done && progress.left_out > 0 && (
         <div>
           <dt>Left out</dt>
@@ -241,6 +285,22 @@ function FilingCounts({ filing }: { filing: FilingRecord }) {
       {checked}
     </dl>
   );
+}
+
+/** What an import found in each app export, and once done, how much of it is in the vault. */
+function ExportCounts({ filing }: { filing: FilingRecord }) {
+  const lead = filing.state === "done";
+  return foundExports(filing).map((entry) => {
+    const shortfall = exportShortfall(entry);
+    return (
+      <Fragment key={entry.format}>
+        <p className={lead ? local.headline : dialog.text} role="status">
+          {exportSentence(entry)}
+        </p>
+        {shortfall && <p className={dialog.text}>{shortfall}</p>}
+      </Fragment>
+    );
+  });
 }
 
 /**
@@ -461,9 +521,12 @@ export function ImportFiling({
     case "done":
       return (
         <>
-          <p className={local.headline} role="status">
-            {progress ? `Filed ${filedCount(progress)}` : "Filing done"}
-          </p>
+          <ExportCounts filing={filing} />
+          {foundExports(filing).length === 0 && (
+            <p className={local.headline} role="status">
+              {progress ? `Filed ${filedCount(progress)}` : "Filing done"}
+            </p>
+          )}
           <FilingCounts filing={filing} />
           <FinishedLeftOut filing={filing} />
         </>
@@ -476,6 +539,7 @@ export function ImportFiling({
             {filing.state === "working" ? "Filing" : pausedTitle(filing)}
           </p>
           {filing.state === "parked" && <ParkedNext filing={filing} importId={importId} />}
+          <ExportCounts filing={filing} />
           {/* Without the stage's size, there is no whole to measure progress against. */}
           {progress?.total != null && (
             <Meter value={progress.filed} total={progress.total} label="Filed" />

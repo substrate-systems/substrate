@@ -531,6 +531,132 @@ for (const { name, answer, shows, hides } of filingCases) {
   });
 }
 
+// One row of the cell's `exports`: a ChatGPT export of 30 conversations that is still filing.
+const chats = {
+  format: "chatgpt-conversations",
+  label: "ChatGPT conversations",
+  item_names: { one: "ChatGPT conversation", other: "ChatGPT conversations" },
+  items: 30,
+  in_vault: null as number | null,
+  failed: 0,
+  skipped: 0,
+  reading: false,
+  partial: false,
+};
+const filed = {
+  ...working,
+  state: "done",
+  progress: { ...working.progress, total: 37, filed: 37, left_out: 0, remaining: 0 },
+};
+
+const exportCases: { name: string; filing: unknown; shows: string[]; hides: string[] }[] = [
+  {
+    name: "still being read",
+    filing: { ...working, exports: [{ ...chats, items: 1204, reading: true }] },
+    shows: [
+      "Filing · Found 1,204 ChatGPT conversations so far · 12 of 40 files filed",
+      "FilingFound 1,204 ChatGPT conversations so far",
+      "Filed12 of 40 files",
+    ],
+    hides: ["in your Evermatter", "could not be read"],
+  },
+  {
+    name: "read and still filing",
+    filing: { ...working, exports: [chats] },
+    shows: ["Found 30 ChatGPT conversations", "Filed12 of 40 files"],
+    hides: ["so far", "in your Evermatter"],
+  },
+  {
+    name: "before the first item, which says nothing of the export",
+    filing: { ...working, exports: [{ ...chats, items: 0, reading: true }] },
+    shows: ["Filing · 12 of 40 files filed"],
+    hides: ["Found", "ChatGPT"],
+  },
+  {
+    name: "paused, with what was found and the next step",
+    filing: {
+      ...parked("INSUFFICIENT_SPACE", [{ need: "free_space", bytes: null }]),
+      exports: [chats],
+    },
+    shows: ["Filing paused: vault full", "Found 30 ChatGPT conversations"],
+    hides: ["in your Evermatter"],
+  },
+  {
+    name: "done, with every conversation in",
+    filing: { ...filed, exports: [{ ...chats, in_vault: 30 }] },
+    shows: ["30 ChatGPT conversations are in your Evermatter", "Filed37 of 37 files"],
+    hides: ["Found", "could not be read", "left out", "Filed 37"],
+  },
+  {
+    name: "done, with one conversation in all",
+    filing: { ...filed, exports: [{ ...chats, items: 1, in_vault: 1 }] },
+    shows: ["1 ChatGPT conversation is in your Evermatter"],
+    hides: ["conversations"],
+  },
+  {
+    name: "done, with some unreadable and some left out",
+    filing: { ...filed, exports: [{ ...chats, in_vault: 27, failed: 2 }] },
+    shows: [
+      "27 of 30 ChatGPT conversations are in your Evermatter",
+      "2 could not be read · 1 left out",
+    ],
+    hides: ["Found"],
+  },
+  {
+    name: "done, with none counted as in: what was found, and never that they are in",
+    filing: { ...filed, exports: [{ ...chats, in_vault: 0 }] },
+    shows: ["Found 30 ChatGPT conversations", "30 left out"],
+    hides: ["in your Evermatter", "so far"],
+  },
+  {
+    name: "done, with an export cut off before its end",
+    filing: { ...filed, exports: [{ ...chats, in_vault: 30, partial: true }] },
+    shows: [
+      "30 ChatGPT conversations are in your Evermatter",
+      "The export was not read to its end",
+    ],
+    hides: ["left out"],
+  },
+  {
+    name: "done, with two exports, one of a format that names no items",
+    filing: {
+      ...filed,
+      exports: [
+        { ...chats, in_vault: 30 },
+        { ...chats, format: "club", label: "Club mail", item_names: null, items: 5, in_vault: 5 },
+      ],
+    },
+    shows: [
+      "30 ChatGPT conversations are in your Evermatter · 5 items from Club mail are in your Evermatter",
+    ],
+    hides: ["Found"],
+  },
+  {
+    name: "counts in a shape Home does not know, which leave the file counts as they are",
+    filing: { ...filed, exports: [{ format: "chatgpt-conversations", items: "thirty" }] },
+    shows: ["Filed 37 of 37 files"],
+    hides: ["ChatGPT", "in your Evermatter", "cannot read"],
+  },
+  {
+    name: "a server of an earlier version, which sends no counts of an export",
+    filing: filed,
+    shows: ["Filed 37 of 37 files"],
+    hides: ["Found", "in your Evermatter", "Filed37"],
+  },
+];
+
+for (const { name, filing, shows, hides } of exportCases) {
+  it(`an app export's items: ${name}`, async () => {
+    const api = importApiDouble(await identityToRecipient(await generateIdentity()));
+    staged(api);
+    api.answerFiling(() => ({ state: "live", filing }));
+    const page = await home({ api });
+    await page.click("Add files…");
+    await page.until(() => shows.every((text) => page.text().includes(text)), shows.join(" · "));
+    for (const text of hides) assert.ok(!page.text().includes(text), `shows "${text}"`);
+  });
+}
+
 const wakes = (api: ReturnType<typeof importApiDouble>) =>
   api.requests.filter(({ body }) => body?.call === "wake").length;
 
