@@ -1566,7 +1566,21 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
             { path: "Takeout/tool.dmg", code: "ineligible" },
           ],
           truncated: false,
+          files: 2,
         },
+        exports: [
+          {
+            format: "chatgpt",
+            label: "ChatGPT",
+            item_names: { one: "conversation", other: "conversations" },
+            items: 30,
+            in_vault: 30,
+            failed: 0,
+            skipped: 0,
+            reading: false,
+            partial: false,
+          },
+        ],
         stop: null,
         needs: [],
         rate: null,
@@ -1675,7 +1689,8 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
 
       const woken = await wake(browserRequest(alice, "POST", path, {}));
       assert.equal(woken.status, 200);
-      assert.deepEqual(await json(woken), { state: "live", filing: record });
+      // This record comes from a cell that does not count app exports yet.
+      assert.deepEqual(await json(woken), { state: "live", filing: { ...record, exports: [] } });
       assert.equal(cell.calls[0]!.tool, "manage_memory");
       assert.deepEqual(cell.calls[0]!.arguments, {
         operation: "imports.file",

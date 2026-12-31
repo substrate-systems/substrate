@@ -10,6 +10,7 @@
 ## 3. Result
 
 - [x] 3.1 Read the cell's filing view through the Home owner channel and show working, paused, done and unknown, with counts and left-out reasons. Fall back to the assistant prompt when the cell refuses the view. Verify: component tests for each state against a synthetic API, and a Chrome DevTools pass of each state.
+- [x] 3.2 Show the items that the filing view counts for an app export: found while filing, in the person's Evermatter when done, with the unreadable and left-out ones. Verify: component tests for each state, for a server that sends no counts and for counts of another shape.
 
 ## 4. Delivery
 

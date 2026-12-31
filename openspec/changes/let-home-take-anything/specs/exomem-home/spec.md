@@ -50,6 +50,43 @@ After the upload, Home SHALL read the cell's filing view and show its state: wor
 - **WHEN** the cell reports `done` for an import of 40 files, 38 filed and 2 left out
 - **THEN** Home shows 38 filed and lists the 2 left-out files with their reasons, and asks for no assistant step
 
+### Requirement: Home says how many items of an app export it found and how many are in
+
+While an import files or is paused, Home SHALL say how many items of an app export the filing view found. When filing is done, Home SHALL lead with how many are in the person's Evermatter, also when none is, then say what could not be read, was left out or was not read to its end. It SHALL say that items are in only for a finished import. Each number SHALL name its unit: the format's items, or files. Without such counts Home SHALL show the file counts alone.
+
+#### Scenario: An export finishes with one unreadable conversation
+
+- **WHEN** the filing view is `done` with 30 ChatGPT conversations, 29 of them in the vault and 1 failed, and with 4 left-out entries, 3 of them files
+- **THEN** Home leads with "29 of 30 ChatGPT conversations are in your Evermatter", says "1 ChatGPT conversation could not be read" and "3 other files left out", and shows the filed files below
+
+#### Scenario: No item is in
+
+- **WHEN** the filing view is `done` with 4 Evernote notes and none of them in the vault
+- **THEN** Home leads with "None of the 4 Evernote notes are in your Evermatter"
+
+#### Scenario: A server of an earlier version
+
+- **WHEN** the filing view carries no counts of an export
+- **THEN** Home shows the filed files as before and names no export
+
+### Requirement: Home names the unit of the left-out total only when the view gives it
+
+When filing is done, Home SHALL take the number of left-out files from the filing view's count. Without that count Home SHALL show the left-out total with no unit.
+
+#### Scenario: The view does not say how many left-out entries are files
+
+- **WHEN** the filing view is `done` with 3 left-out entries and no count of the files among them
+- **THEN** Home says "3 left out" and never "3 files"
+
+### Requirement: The end of filing is announced
+
+Home SHALL keep one status region in the import dialog through all filing states, and change its text only.
+
+#### Scenario: Filing ends while the dialog is open
+
+- **WHEN** the filing view goes from `working` to `done`
+- **THEN** the status region that said "Filing" is still on the page and holds the finished sentence
+
 ### Requirement: Home falls back on a cell without the filer
 
 When the cell does not offer the filing view, Home SHALL show that the files are staged and SHALL offer the assistant prompt it shows today.

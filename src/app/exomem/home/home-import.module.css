@@ -74,6 +74,16 @@
   font-family: var(--font-mono-exo);
   font-size: 15px;
   color: var(--fg-primary);
+  /* One line for each app export; a long word wraps. */
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.exportNotes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
 }
 
 .parts {
