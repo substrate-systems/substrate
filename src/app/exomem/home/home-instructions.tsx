@@ -13,7 +13,7 @@ import { ASSISTANTS, pasteFor, type Assistant } from "./assistant-instructions";
 import type { LevelContext } from "./home-api";
 import { CopyLine } from "./home-apps";
 import { Section } from "./home-chrome";
-import { count } from "./home-format";
+import { count, list } from "./home-format";
 import type { LevelsView } from "./home-view";
 import styles from "./home.module.css";
 
@@ -60,13 +60,17 @@ function AssistantInstructions({
   const [showFull, setShowFull] = useState(false);
   const [showMore, setShowMore] = useState(false);
   const paste = level && pasteFor(assistant, level.key);
-  const meta = [`Paste in · ${assistant.file ?? assistant.where?.join(" → ")}`];
+  const confirm = assistant.confirm ? `, then “${assistant.confirm}”` : "";
+  const meta = [`Paste in · ${assistant.file ?? assistant.where?.join(" → ")}${confirm}`];
   if (level?.note) meta.push(level.note);
   return (
     <div className={`${styles.row} ${styles.instructionRow}`}>
       <div className={styles.rowText}>
         <span className={styles.rowTitle}>{assistant.name}</span>
         <span className={styles.rowMeta}>{meta.join(" · ")}</span>
+        {assistant.onPhone && (
+          <span className={styles.rowMeta}>{`On a phone · ${assistant.onPhone.join(" → ")}`}</span>
+        )}
       </div>
       {level && paste && (
         <div className={styles.instructionCopies}>
@@ -79,6 +83,11 @@ function AssistantInstructions({
             {showFull ? "Hide the full text" : "Read the full text"}
           </Toggle>
           {showFull && <pre className={styles.fullText}>{paste.text}</pre>}
+          {paste.more && assistant.shorterField && (
+            <span className={styles.rowMeta}>
+              {`On ${assistant.shorterField.plans}, this text leaves out the rules for ${list(paste.leftOut)}.`}
+            </span>
+          )}
           {paste.more && assistant.longerField && (
             <Toggle open={showMore} onToggle={() => setShowMore(!showMore)}>
               {`On ${assistant.name} ${assistant.longerField.plans}, add this too`}

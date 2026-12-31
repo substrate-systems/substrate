@@ -28,7 +28,13 @@ test("each assistant's Copy hands over its whole paste, and Add another app link
 
   // ChatGPT has one field: one Copy, and what only a longer field holds waits behind a question.
   const chatgpt = ASSISTANTS.find((assistant) => assistant.id === "chatgpt")!;
-  await expect(section.getByText(/→ ChatGPT instructions · Maximal$/)).toBeVisible();
+  await expect(section.getByText(/→ ChatGPT instructions, then “Save” · Maximal$/)).toBeVisible();
+  await expect(section.getByText(/^On a phone · .* → Custom Instructions$/)).toBeVisible();
+  await expect(
+    section.getByText(
+      "On Free and Go, this text leaves out the rules for your skills, facts from your work and files that you give it."
+    )
+  ).toBeVisible();
   await expect(section.getByText(/Field \d of/)).toHaveCount(0);
   await section.getByRole("button", { name: "Copy the ChatGPT instructions" }).click();
   await expect
