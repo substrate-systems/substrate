@@ -99,6 +99,11 @@ export function count(value: number): string {
   return new Intl.NumberFormat(LOCALE).format(value);
 }
 
+/** Several things in one sentence: "one, two and three". */
+export function list(things: readonly string[]): string {
+  return new Intl.ListFormat(LOCALE).format(things);
+}
+
 /** "1 file", "1,204 files". */
 export function filesWord(value: number): string {
   return `${count(value)} file${value === 1 ? "" : "s"}`;

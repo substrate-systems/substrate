@@ -2,7 +2,7 @@
  * of setup and consent, and the emails before a deletion link to it. */
 export const HOME_YOUR_DATA_ANCHOR = "your-data";
 
-/** The id of Home's "Instructions" section. "Add another app" links to it. */
+/** The id of an app's "Instructions" row. A link to the section of the one-page Home still leads to it. */
 export const HOME_INSTRUCTIONS_ANCHOR = "instructions";
 
 /** The id of Home's "Connected services" section. The gateway links to it from a Soundiiz refusal. */

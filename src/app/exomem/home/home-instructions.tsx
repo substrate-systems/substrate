@@ -11,9 +11,9 @@ import {
   type InvolvementLevelKey,
 } from "@/components/exomem/involvement-levels";
 import { HOME_INSTRUCTIONS_ANCHOR } from "@/lib/exomem/home-anchors";
-import { ASSISTANTS, fieldsFor, type Assistant } from "./assistant-instructions";
+import { ASSISTANTS, pasteFor, type Assistant } from "./assistant-instructions";
 import type { HomeApp, LevelContext } from "./home-api";
-import { count } from "./home-format";
+import { count, list } from "./home-format";
 import type { LevelsView } from "./home-view";
 import styles from "./home.module.css";
 
@@ -60,11 +60,30 @@ function savedLevel(levels: LevelsView, context: LevelContext): InvolvementLevel
     : null;
 }
 
-function place(assistant: Assistant, fields = 1) {
-  if (assistant.file) return assistant.file;
-  const where = assistant.where ?? [];
-  // With more than one paste, the guide's field label names only the first field.
-  return (fields > 1 ? where.slice(0, -1) : where).join(" › ");
+function place(assistant: Assistant) {
+  const confirm = assistant.confirm ? `, then “${assistant.confirm}”` : "";
+  return `${assistant.file ?? assistant.where?.join(" › ")}${confirm}`;
+}
+
+function Toggle({
+  open,
+  onToggle,
+  children,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  children: string;
+}) {
+  return (
+    <button
+      type="button"
+      className={`${styles.textToggle} ${phone.hitArea}`}
+      aria-expanded={open}
+      onClick={onToggle}
+    >
+      {children}
+    </button>
+  );
 }
 
 /** "Copied" only once the clipboard took the text; a refusal keeps "Copy". */
@@ -72,11 +91,10 @@ function useCopy() {
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
-  const copy = (value: string, onTaken?: () => void) => {
+  const copy = (value: string) => {
     navigator.clipboard?.writeText(value).then(
       () => {
         setCopied(true);
-        onTaken?.();
         window.clearTimeout(timer.current);
         timer.current = window.setTimeout(() => setCopied(false), COPIED_MS);
       },
@@ -128,8 +146,8 @@ export function CopyButton({ value, children }: { value: string; children: strin
 }
 
 /**
- * The text an assistant takes, one copy for each field it has. While no level can be read the
- * person picks which level's text to copy.
+ * The text an assistant takes, and what only a longer field of it holds, behind a question. While no
+ * level can be read the person picks which level's text to copy.
  */
 export function InstructionTexts({
   assistant,
@@ -143,11 +161,15 @@ export function InstructionTexts({
 }) {
   const [picked, setPicked] = useState<InvolvementLevelKey | null>(null);
   const [showFull, setShowFull] = useState(unfolded);
+  const [showMore, setShowMore] = useState(false);
   const level = savedLevel(levels, assistant.context) ?? picked;
-  const fields = level ? fieldsFor(assistant, level) : [];
+  const paste = level && pasteFor(assistant, level);
   return (
     <div className={styles.instructionCopies}>
-      <span className={styles.rowMeta}>Paste in · {place(assistant, fields.length)}</span>
+      <span className={styles.rowMeta}>Paste in · {place(assistant)}</span>
+      {assistant.onPhone && (
+        <span className={styles.rowMeta}>{`On a phone · ${assistant.onPhone.join(" › ")}`}</span>
+      )}
       {levels.state !== "live" && levels.state !== "loading" && (
         <>
           <span className={styles.rowMeta}>Pick a level to copy its text.</span>
@@ -160,35 +182,42 @@ export function InstructionTexts({
           />
         </>
       )}
-      {level && (
+      {level && paste && (
         <>
-          {fields.map((field, index) => (
-            <CopyLine
-              key={index}
-              text={
-                fields.length > 1
-                  ? `Field ${index + 1} of ${fields.length} · ${count(field.length)} characters`
-                  : `${involvementLevel(level).label} instructions · ${count(field.length)} characters`
-              }
-              value={field}
-              label={
-                fields.length > 1
-                  ? `field ${index + 1} of the ${assistant.name} instructions`
-                  : `the ${assistant.name} instructions`
-              }
-            />
-          ))}
+          <CopyLine
+            text={`${involvementLevel(level).label} instructions · ${count(paste.text.length)} characters`}
+            value={paste.text}
+            label={`the ${assistant.name} instructions`}
+          />
           {!unfolded && (
-            <button
-              type="button"
-              className={`${styles.textToggle} ${phone.hitArea}`}
-              aria-expanded={showFull}
-              onClick={() => setShowFull(!showFull)}
-            >
+            <Toggle open={showFull} onToggle={() => setShowFull(!showFull)}>
               {showFull ? "Hide the full text" : "Read the full text"}
-            </button>
+            </Toggle>
           )}
-          {showFull && <pre className={styles.fullText}>{fields.join("\n\n")}</pre>}
+          {showFull && <pre className={styles.fullText}>{paste.text}</pre>}
+          {paste.more && assistant.shorterField && (
+            <span className={styles.rowMeta}>
+              {`On ${assistant.shorterField.plans}, this text leaves out the rules for ${list(paste.leftOut)}.`}
+            </span>
+          )}
+          {paste.more && assistant.longerField && (
+            <Toggle open={showMore} onToggle={() => setShowMore(!showMore)}>
+              {`On ${assistant.name} ${assistant.longerField.plans}, add this too`}
+            </Toggle>
+          )}
+          {paste.more && showMore && (
+            <>
+              <span className={styles.rowMeta}>
+                Paste it below the first text, in the same place.
+              </span>
+              <CopyLine
+                text={`More instructions · ${count(paste.more.length)} characters`}
+                value={paste.more}
+                label={`more ${assistant.name} instructions`}
+              />
+              <pre className={styles.fullText}>{paste.more}</pre>
+            </>
+          )}
         </>
       )}
     </div>
@@ -198,19 +227,14 @@ export function InstructionTexts({
 /** The instructions of one connected app: where they go, their text to read, and a copy. */
 export function InstructionsRow({ app, levels }: { app: HomeApp; levels: LevelsView }) {
   const [reading, setReading] = useState(false);
-  const [next, setNext] = useState(0);
   const { copied, copy } = useCopy();
   const assistant = assistantOf(app);
   const level = savedLevel(levels, app.context);
-  const fields = level ? fieldsFor(assistant, level) : [];
-  // One press for each field, in the order the app asks for them.
-  const field = next % Math.max(1, fields.length);
-  const label = fields.length > 1 ? `Copy ${field + 1} of ${fields.length}` : "Copy";
   return (
     <div className={`${styles.row} ${styles.rowWraps}`} id={HOME_INSTRUCTIONS_ANCHOR}>
       <span className={styles.rowText}>
         <span className={styles.rowTitle}>Instructions</span>
-        <span className={styles.rowMeta}>{place(assistant, fields.length)}</span>
+        <span className={styles.rowMeta}>{place(assistant)}</span>
       </span>
       <span className={styles.rowActions}>
         <Button
@@ -222,24 +246,22 @@ export function InstructionsRow({ app, levels }: { app: HomeApp; levels: LevelsV
         >
           Read
         </Button>
-        {fields.length > 0 && (
+        {level && (
           <Button
             size="row"
             aria-label={
               copied
                 ? `Copied: the ${app.displayName} instructions`
-                : fields.length > 1
-                  ? `${label}: the ${app.displayName} instructions`
-                  : `Copy the ${app.displayName} instructions`
+                : `Copy the ${app.displayName} instructions`
             }
             aria-live="polite"
-            onClick={() => copy(fields[field], () => setNext(field + 1))}
+            onClick={() => copy(pasteFor(assistant, level).text)}
           >
             <span className={styles.copyLabel}>
               <span aria-hidden="true" className={styles.copyReserve}>
-                {fields.length > 1 ? label : "Copied"}
+                Copied
               </span>
-              <span>{copied ? "Copied" : label}</span>
+              <span>{copied ? "Copied" : "Copy"}</span>
             </span>
           </Button>
         )}

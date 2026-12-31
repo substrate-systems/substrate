@@ -29,7 +29,10 @@
 .copy code {
   flex: 1;
   min-width: 0;
+  /* A long command takes more than one line, and keeps clear of the border. */
+  padding: 12px 0;
   font: 16px/24px var(--font-mono-exo);
+  overflow-wrap: anywhere;
   user-select: all;
 }
 

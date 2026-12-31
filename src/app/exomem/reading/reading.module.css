@@ -189,9 +189,17 @@
   transition: text-decoration-color 0.2s;
 }
 
-.content [data-prose] strong {
+.content [data-prose] :is(h3, strong) {
   color: var(--fg-primary);
   font-weight: 500;
+}
+
+.content [data-prose] > * + h3 {
+  margin-top: 30px;
+}
+
+.content [data-prose] > h3 + * {
+  margin-top: 8px;
 }
 
 .content [data-prose] li {
@@ -250,9 +258,11 @@
   border-left: 1.5px solid var(--exo-border-input);
 }
 
-.content [data-prose] code {
+/* Not in a line to copy, which has a box of its own (../landing/CopyLine.module.css). */
+.content [data-prose] code:not(:where([data-line] code)) {
   padding: 4px 8px;
   border-radius: 7px;
+  box-decoration-break: clone;
   background: var(--bg-hover);
   color: var(--fg-primary);
   font: 15px/1 var(--font-mono-exo);
@@ -293,7 +303,21 @@
 }
 
 .content [data-prose] button[data-copies] {
+  text-align: left;
   cursor: copy;
+}
+
+.content [data-prose] [data-copies] svg {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  margin-left: 6px;
+  fill: none;
+  stroke: var(--fg-secondary);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: -4px;
 }
 
 .content [data-prose] [data-copies="done"] code {
@@ -378,6 +402,11 @@
     order: 1;
     height: 170px;
     margin: 20px 0 8px;
+  }
+
+  /* A phone shows the address, its sign and the full stop after it on one line. */
+  .content [data-prose] [data-copies] code {
+    font-size: 13px;
   }
 
   .content [data-prose] :is(th, td) {

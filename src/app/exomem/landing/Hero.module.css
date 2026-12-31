@@ -23,12 +23,19 @@ div.actions {
 }
 
 .worksWith {
-  display: flex;
-  align-items: center;
-  height: 58px;
+  display: grid;
+  align-content: center;
+  min-height: 58px;
   padding: 0 12px;
   color: var(--fg-secondary);
   font-size: 16px;
+  line-height: 26px;
+  text-align: left;
+}
+
+.worksWith a {
+  justify-self: start;
+  color: var(--fg-primary);
 }
 
 @media (max-width: 699px) {
@@ -55,7 +62,7 @@ div.actions {
   }
 
   .worksWith {
-    height: auto;
+    min-height: 0;
     padding: 0;
   }
 }
