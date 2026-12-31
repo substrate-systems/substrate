@@ -29,8 +29,20 @@ const Data = z.object({
 
 const parsed = Data.parse(data);
 
-export type Assistant = z.infer<typeof Assistant>;
-export const ASSISTANTS: readonly Assistant[] = parsed.assistants;
+/**
+ * ChatGPT has one field, “ChatGPT instructions”, which holds 1,500 characters on Free and Go and
+ * 5,000 on Plus or higher (OpenAI's help article 8096356, read on 31 December 2026). The copied
+ * file still names the field that ChatGPT had before. Remove `where` here when it has the new name.
+ */
+export const CHATGPT = {
+  where: ["Settings", "Personalization", "Custom instructions", "ChatGPT", "ChatGPT instructions"],
+  longerField: { plans: "Plus or higher", limit: 5000 },
+};
+
+export type Assistant = z.infer<typeof Assistant> & { longerField?: typeof CHATGPT.longerField };
+export const ASSISTANTS: readonly Assistant[] = parsed.assistants.map((assistant) =>
+  assistant.id === "chatgpt" ? { ...assistant, ...CHATGPT } : assistant
+);
 
 /** The texts a person pastes at a level, in the order the Evermatter guide gives. */
 export function pasteParts(level: InvolvementLevelKey): string[] {
@@ -41,22 +53,16 @@ export function pasteParts(level: InvolvementLevelKey): string[] {
 }
 
 /**
- * The text for each field the assistant has, in order. Parts stay whole: where a
- * field has a limit, consecutive parts share a field only while they fit, so an
- * assistant with a 1,500-character field gets one paste per field.
+ * The one text to paste into an assistant. Where its field cannot hold every part, the text is the
+ * level block alone, which has all the rules for recall and for saving; `more` is then what to add
+ * on the plans with a longer field.
  */
-export function fieldsFor(assistant: Assistant, level: InvolvementLevelKey): string[] {
+export function pasteFor(
+  assistant: Assistant,
+  level: InvolvementLevelKey
+): { text: string; more: string | null } {
   const parts = pasteParts(level);
-  const limit = assistant.field_limit;
-  if (!limit) return [parts.join("\n\n")];
-  const fields: string[] = [];
-  for (const part of parts) {
-    const last = fields.at(-1);
-    if (last !== undefined && last.length + 2 + part.length <= limit) {
-      fields[fields.length - 1] = `${last}\n\n${part}`;
-    } else {
-      fields.push(part);
-    }
-  }
-  return fields;
+  const all = parts.join("\n\n");
+  if (all.length <= (assistant.field_limit ?? Infinity)) return { text: all, more: null };
+  return { text: INSTRUCTION_BLOCKS[level], more: parts.slice(0, -1).join("\n\n") };
 }

@@ -9,7 +9,7 @@ import {
   type InvolvementLevelKey,
 } from "@/components/exomem/involvement-levels";
 import { HOME_INSTRUCTIONS_ANCHOR } from "@/lib/exomem/home-anchors";
-import { ASSISTANTS, fieldsFor, type Assistant } from "./assistant-instructions";
+import { ASSISTANTS, pasteFor, type Assistant } from "./assistant-instructions";
 import type { LevelContext } from "./home-api";
 import { CopyLine } from "./home-apps";
 import { Section } from "./home-chrome";
@@ -28,11 +28,25 @@ function savedLevel(levels: LevelsView, context: LevelContext): Level | null {
   return { key: row.level, note: label };
 }
 
-function place(assistant: Assistant, fields: number) {
-  if (assistant.file) return assistant.file;
-  const where = assistant.where ?? [];
-  // With more than one paste, the guide's field label names only the first field.
-  return (fields > 1 ? where.slice(0, -1) : where).join(" → ");
+function Toggle({
+  open,
+  onToggle,
+  children,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  children: string;
+}) {
+  return (
+    <button
+      type="button"
+      className={`${styles.textToggle} ${phone.hitArea}`}
+      aria-expanded={open}
+      onClick={onToggle}
+    >
+      {children}
+    </button>
+  );
 }
 
 function AssistantInstructions({
@@ -44,9 +58,9 @@ function AssistantInstructions({
   level: Level | null;
 }) {
   const [showFull, setShowFull] = useState(false);
-  const fields = level ? fieldsFor(assistant, level.key) : [];
-  const label = level ? involvementLevel(level.key).label : "";
-  const meta = [`Paste in · ${place(assistant, fields.length)}`];
+  const [showMore, setShowMore] = useState(false);
+  const paste = level && pasteFor(assistant, level.key);
+  const meta = [`Paste in · ${assistant.file ?? assistant.where?.join(" → ")}`];
   if (level?.note) meta.push(level.note);
   return (
     <div className={`${styles.row} ${styles.instructionRow}`}>
@@ -54,33 +68,35 @@ function AssistantInstructions({
         <span className={styles.rowTitle}>{assistant.name}</span>
         <span className={styles.rowMeta}>{meta.join(" · ")}</span>
       </div>
-      {fields.length > 0 && (
+      {level && paste && (
         <div className={styles.instructionCopies}>
-          {fields.map((field, index) => (
-            <CopyLine
-              key={index}
-              text={
-                fields.length > 1
-                  ? `Field ${index + 1} of ${fields.length} · ${count(field.length)} characters`
-                  : `${label} instructions · ${count(field.length)} characters`
-              }
-              value={field}
-              label={
-                fields.length > 1
-                  ? `field ${index + 1} of the ${assistant.name} instructions`
-                  : `the ${assistant.name} instructions`
-              }
-            />
-          ))}
-          <button
-            type="button"
-            className={`${styles.textToggle} ${phone.hitArea}`}
-            aria-expanded={showFull}
-            onClick={() => setShowFull(!showFull)}
-          >
+          <CopyLine
+            text={`${involvementLevel(level.key).label} instructions · ${count(paste.text.length)} characters`}
+            value={paste.text}
+            label={`the ${assistant.name} instructions`}
+          />
+          <Toggle open={showFull} onToggle={() => setShowFull(!showFull)}>
             {showFull ? "Hide the full text" : "Read the full text"}
-          </button>
-          {showFull && <pre className={styles.fullText}>{fields.join("\n\n")}</pre>}
+          </Toggle>
+          {showFull && <pre className={styles.fullText}>{paste.text}</pre>}
+          {paste.more && assistant.longerField && (
+            <Toggle open={showMore} onToggle={() => setShowMore(!showMore)}>
+              {`On ${assistant.name} ${assistant.longerField.plans}, add this too`}
+            </Toggle>
+          )}
+          {paste.more && showMore && (
+            <>
+              <span className={styles.rowMeta}>
+                Paste it below the first text, in the same place.
+              </span>
+              <CopyLine
+                text={`More instructions · ${count(paste.more.length)} characters`}
+                value={paste.more}
+                label={`more ${assistant.name} instructions`}
+              />
+              <pre className={styles.fullText}>{paste.more}</pre>
+            </>
+          )}
         </div>
       )}
     </div>
