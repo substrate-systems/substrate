@@ -55,10 +55,12 @@ function LostNotice({ since }: { since?: string | null }) {
 
 /** The notices of the pages behind the first one. */
 export function PageNotices({ facts }: { facts: HomeFacts }) {
+  const { factors } = useHome();
   return (
     <div className={`${styles.notices} ${styles.pageNotices}`}>
       <PageMessage />
       <LostNotice since={facts.lostTime} />
+      {factors.reset}
     </div>
   );
 }

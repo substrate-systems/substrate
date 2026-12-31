@@ -3,17 +3,18 @@
 import { useSyncExternalStore } from "react";
 
 // "Live view": saves and reads light up in the drawing behind Home. A choice about this screen,
-// so it stays in this browser, and off until someone turns it on.
+// so it stays in this browser, and off until someone turns it on. The browser keeps the account
+// that did, as it does for the theme: another account that signs in here starts with it off.
 const KEY = "evermatter-live-view";
 const listeners = new Set<() => void>();
-/** The choice, where the browser keeps none for us. */
-let kept: boolean | null = null;
+/** The account, where the browser keeps none for us. */
+let kept: string | null = null;
 
-function read(): boolean {
+function onFor(): string | null {
   try {
-    return window.localStorage.getItem(KEY) === "on";
+    return window.localStorage.getItem(KEY);
   } catch {
-    return kept ?? false;
+    return kept;
   }
 }
 
@@ -29,16 +30,23 @@ function subscribe(notify: () => void) {
   };
 }
 
-export function setLiveView(on: boolean) {
-  kept = on;
+/** `account`: its support reference, which never changes. */
+export function setLiveView(account: string, on: boolean) {
+  kept = on ? account : null;
   try {
-    window.localStorage.setItem(KEY, on ? "on" : "off");
+    if (on) window.localStorage.setItem(KEY, account);
+    else window.localStorage.removeItem(KEY);
   } catch {
     /* It holds until the page goes. */
   }
   for (const notify of listeners) notify();
 }
 
-export function useLiveView(): boolean {
-  return useSyncExternalStore(subscribe, read, () => false);
+/** Off for an account that is not known yet. */
+export function useLiveView(account: string | null): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => account !== null && onFor() === account,
+    () => false
+  );
 }

@@ -1,3 +1,4 @@
+import { NEUTRAL_SIGN } from "./home-view";
 import styles from "./home.module.css";
 
 /**
@@ -9,7 +10,7 @@ export function AppSign({
   size = "row",
   active = false,
 }: {
-  /** A letter (`appGlyph`), or null for an app that is still to be added. */
+  /** What `appGlyph` gives, or null for an app that is still to be added. */
   sign: string | null;
   /** row: 36 px · line: 22 px, in a line of text · card: 46 px · tile: 60 px · dock: 64 px · first: 84 px. */
   size?: "row" | "line" | "card" | "tile" | "dock" | "first";
@@ -24,7 +25,7 @@ export function AppSign({
       data-active={active || undefined}
       aria-hidden="true"
     >
-      {sign ?? "+"}
+      {sign === NEUTRAL_SIGN ? <span className={styles.signWord}>{sign}</span> : (sign ?? "+")}
     </span>
   );
 }

@@ -169,15 +169,18 @@ function Panels({ facts }: { facts: HomeFacts }) {
         onStorage={facts.canAddStorage ? openStorage : undefined}
       />
       <Account />
-      <Section title="This page">
-        <Switch
-          surface="panel"
-          label="Live view"
-          description="Saves and reads light up"
-          checked={liveView}
-          onChange={setLiveView}
-        />
-      </Section>
+      {/* The choice is one account's, so it waits until Home knows whose page this is. */}
+      {account && (
+        <Section title="This page">
+          <Switch
+            surface="panel"
+            label="Live view"
+            description="Saves and reads light up"
+            checked={liveView}
+            onChange={(on) => setLiveView(account.supportReference, on)}
+          />
+        </Section>
+      )}
       {/* The last one: it shows only once its services have answered, and moves nothing. */}
       {channelOn && owner && (
         <HomeConnectedServices

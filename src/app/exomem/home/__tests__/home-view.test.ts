@@ -13,6 +13,7 @@ import {
 import type { Lifecycle } from "../home-state";
 import {
   activityFacts,
+  appGlyph,
   appMeta,
   appState,
   banner,
@@ -1115,6 +1116,26 @@ describe("a connected app's name", () => {
     assert.equal(
       appMeta(app({ displayNameSource: "operator" }), clock, false, true),
       "signed in · connected 5 October"
+    );
+  });
+
+  it("gives a letter only to a product or a name that we vouch for", () => {
+    const stranger = { platform: null, displayName: "Claude" };
+    assert.equal(appGlyph(app()), "C");
+    assert.equal(appGlyph(app({ platform: "openai", displayName: "ChatGPT" })), "G");
+    assert.equal(
+      appGlyph(app({ platform: null, displayName: "Notes", displayNameSource: "operator" })),
+      "N"
+    );
+    for (const displayNameSource of [
+      "client_metadata",
+      "redirect_scheme",
+      "redirect_host",
+    ] as const)
+      assert.equal(appGlyph(app({ ...stranger, displayNameSource })), "MCP", displayNameSource);
+    assert.equal(
+      appGlyph(app({ ...stranger, kind: "local", displayNameSource: "client_metadata" })),
+      ">_"
     );
   });
 

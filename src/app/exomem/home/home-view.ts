@@ -581,11 +581,21 @@ export function notices(
 
 // --- Connected apps ---
 
+/** The sign of an app that we cannot name ourselves, as on the consent page. */
+export const NEUTRAL_SIGN = "MCP";
+
+/**
+ * A letter only for a product or a name that we vouch for. The first letter of a name, or of an
+ * address, that the app chose would give a stranger's "Claude" the sign of Claude.
+ */
 export function appGlyph(app: HomeApp): string {
   if (app.kind === "local") return ">_";
   if (app.platform === "claude" || app.platform === "openai")
     return CLIENT_PLATFORM_GLYPHS[app.platform];
-  return app.displayName.trim().charAt(0).toUpperCase() || "+";
+  return (
+    (app.displayNameSource === "operator" && app.displayName.trim().charAt(0).toUpperCase()) ||
+    NEUTRAL_SIGN
+  );
 }
 
 // A product display rule, not data: elapsed time rather than calendar days, so an
@@ -602,6 +612,18 @@ export function appSilence(app: HomeApp, clock: Clock, served: boolean): string 
   if (!last || !served || app.session.state !== "signed_in") return null;
   if (clock.now - Date.parse(last) < QUIET_AFTER_MS) return null;
   return `not used since ${dayMonth(last, clock.timeZone)} · reconnect it in the app if that’s unexpected`;
+}
+
+/** What stands with a name that the app gave itself, in every state: where its access goes. */
+export function appClaim(app: HomeApp): string | null {
+  if (!displayNameClaimedByApp(app.displayNameSource)) return null;
+  const destination =
+    app.kind === "local"
+      ? "this computer"
+      : app.redirectHosts
+          .map((host) => (app.redirectSchemes.includes(host) ? schemeCopy(host) : host))
+          .join(", ");
+  return `name from the app · sends access to ${destination}`;
 }
 
 /**
@@ -631,17 +653,8 @@ export function appMeta(app: HomeApp, clock: Clock, reviewer: boolean, served: b
     if (app.lastUsedAt)
       parts.push(appSilence(app, clock, served) ?? `used ${dayWord(app.lastUsedAt, clock)}`);
   }
-  // A name the app gave itself stays marked in every state — a signed-out
-  // row still names where reconnecting sends access.
-  if (displayNameClaimedByApp(app.displayNameSource)) {
-    const destination =
-      app.kind === "local"
-        ? "this computer"
-        : app.redirectHosts
-            .map((host) => (app.redirectSchemes.includes(host) ? schemeCopy(host) : host))
-            .join(", ");
-    parts.push("name from the app", `sends access to ${destination}`);
-  }
+  const claim = appClaim(app);
+  if (claim) parts.push(claim);
   return parts.join(" · ");
 }
 

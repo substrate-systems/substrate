@@ -321,9 +321,10 @@ test("with Live view on, new activity highlights only its authenticated app for 
       },
     ],
   });
-  await page.addInitScript(() => window.localStorage.setItem("evermatter-live-view", "on"));
+  await openHome(page, owner, "/settings");
+  await page.getByRole("switch", { name: /^Live view/ }).click();
   await page.clock.install();
-  await openHome(page, owner);
+  await page.goto("/exomem/home");
   await expect(page.getByText(/First connection recalled 2 notes/)).toBeVisible();
   const signOf = (name: RegExp) =>
     page

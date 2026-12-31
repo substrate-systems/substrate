@@ -55,7 +55,10 @@ export function useHomeFactors({
   /** A removal under the lock ran an unlock, which can cancel a live request: reread the lock. */
   onLockStale: () => void;
 }): {
+  /** For Home's first page: the most urgent notice, `reset` before all others. */
   recommendation: ReactNode;
+  /** A reset of the sign-in that waits, or its cancellation: the other pages show it too. */
+  reset: ReactNode;
   section: ReactNode;
   /** What signs the owner in, for the row that opens the section; null while it is not known. */
   summary: string | null;
@@ -112,7 +115,8 @@ export function useHomeFactors({
     signalUserDetails(webauthn.rpId, webauthn.userHandle, email);
   }, [enabled, email, read]);
 
-  if (!enabled) return { recommendation: null, section: null, summary: null, dialog: null };
+  if (!enabled)
+    return { recommendation: null, reset: null, section: null, summary: null, dialog: null };
 
   const factors = read.state === "ready" ? read.factors : null;
   const card = factors?.card ?? null;
@@ -359,7 +363,13 @@ export function useHomeFactors({
       />
     ) : null;
 
-  return { recommendation, section, summary: card && signInSummary(card), dialog };
+  return {
+    recommendation,
+    reset: resetNotice,
+    section,
+    summary: card && signInSummary(card),
+    dialog,
+  };
 }
 
 /** "Passkey, app", "2 passkeys", "Email code". */

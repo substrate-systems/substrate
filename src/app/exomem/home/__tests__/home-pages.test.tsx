@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { act } from "react";
-import { CLAUDE, home, NONE, openDialog } from "./home-fixture";
+import { CLAUDE, FACTORS, home, NONE, openDialog, OWNER } from "./home-fixture";
 
 const STATUS = "/api/evermatter/status";
 const LIVE = "/api/evermatter/cloud/home/live";
@@ -13,7 +13,7 @@ function event(seconds: number) {
   return { app_id: CLAUDE.id, client: "claude-ai", action: "saved", items: 1, at };
 }
 
-it("an app lights up only while Live view is on, and the choice stays in this browser", async (t) => {
+it("an app lights up only while Live view is on, and the choice stays in this browser for this account", async (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: Date.now() });
   let events = [event(0)];
   const page = await home(NONE, undefined, undefined, undefined, {
@@ -40,12 +40,123 @@ it("an app lights up only while Live view is on, and the choice stays in this br
   assert.equal(lit(), 0);
   await act(async () => live!.click());
   assert.equal(live!.getAttribute("aria-checked"), "true");
-  assert.equal(window.localStorage.getItem("evermatter-live-view"), "on");
+  assert.equal(window.localStorage.getItem("evermatter-live-view"), OWNER.supportReference);
   await next(2);
   assert.ok(lit() > 0);
   await act(async () => live!.click());
   assert.equal(lit(), 0);
   assert.equal(page.requests.filter((path) => path === LIVE).length, 3);
+});
+
+it("Live view starts off for another account in the same browser, and for the choice of before", async () => {
+  const live = () =>
+    [...document.querySelectorAll('[role="switch"]')]
+      .find((control) => control.textContent?.startsWith("Live view"))
+      ?.getAttribute("aria-checked");
+  const page = await home(NONE, undefined, undefined, undefined, { page: "settings" });
+  const chosen = async (stored: string) => {
+    await act(async () => {
+      window.localStorage.setItem("evermatter-live-view", stored);
+      window.dispatchEvent(
+        new page.dom.window.StorageEvent("storage", { key: "evermatter-live-view" })
+      );
+    });
+    return live();
+  };
+  assert.equal(await chosen(OWNER.supportReference), "true");
+  assert.equal(await chosen("EX-OTHER"), "false");
+  assert.equal(await chosen("on"), "false");
+});
+
+it("a stranger's app has the neutral sign and says where its access goes, before its pane opens", async () => {
+  const stranger = {
+    ...CLAUDE,
+    id: "stranger",
+    platform: null,
+    displayNameSource: "client_metadata",
+    redirectHosts: ["app.example.test"],
+  };
+  const page = await home(NONE, undefined, undefined, undefined, {
+    page: "overview",
+    apps: [CLAUDE, stranger],
+  });
+  const signs = () =>
+    [...document.querySelectorAll("a, button")]
+      .filter((entry) => entry.querySelector("b")?.textContent === "Claude")
+      .map((entry) => entry.querySelector('[aria-hidden="true"]')?.textContent);
+  const claim = "name from the app · sends access to app.example.test";
+  assert.deepEqual(signs(), ["C", "MCP"]);
+  await page.open("apps");
+  assert.deepEqual(signs(), ["C", "MCP"]);
+  assert.ok(!page.text().includes(claim));
+  await act(async () =>
+    document
+      .querySelectorAll<HTMLButtonElement>('[aria-label="Your apps"] button[aria-pressed]')[1]
+      .click()
+  );
+  assert.ok(!openDialog());
+  assert.ok(document.getElementById("home-app")?.textContent?.includes(claim));
+});
+
+it("an app whose sign-in cannot be read is not called connected", async () => {
+  const page = await home(NONE, undefined, undefined, undefined, {
+    page: "apps",
+    apps: [{ ...CLAUDE, session: { state: "unknown", since: null } }],
+  });
+  const row = page.button("Connection");
+  assert.match(row?.textContent ?? "", /Sign-in unknown/);
+  assert.doesNotMatch(row?.textContent ?? "", /Connected/);
+  await act(async () => row!.click());
+  assert.match(openDialog()?.textContent ?? "", /sign-in unknown · connected 1 January/);
+  assert.doesNotMatch(openDialog()?.textContent ?? "", /Connected/);
+});
+
+for (const reset of [
+  { state: "waiting", requestedAt: "2026-01-01T00:00:00Z", dueAt: "2026-01-04T00:00:00Z" },
+  {
+    state: "cancelled",
+    requestedAt: "2026-01-01T00:00:00Z",
+    endedAt: "2026-01-02T00:00:00Z",
+    blockedUntil: "2026-01-09T00:00:00Z",
+    cancelReason: "factor_check",
+  },
+])
+  it(`a ${reset.state} reset of the sign-in shows once on each page`, async () => {
+    const authenticatorApp = {
+      state: "active",
+      createdAt: "2026-01-01T00:00:00Z",
+      confirmedAt: "2026-01-01T00:00:00Z",
+    };
+    const recovery = { completedAt: "2026-01-01T00:00:00Z", apps: [], more: 0 };
+    const card = { ...FACTORS.card, authenticatorApp, recovery, reset: reset as object | null };
+    const page = await home(
+      NONE,
+      undefined,
+      { ...FACTORS, factorsOn: true, resetAvailable: true, card },
+      undefined,
+      { page: "overview" }
+    );
+    const label = reset.state === "waiting" ? "Check a factor" : "Allow a reset again";
+    const shown = () =>
+      [...document.querySelectorAll("button")].filter((button) => button.textContent === label)
+        .length;
+    for (const next of ["overview", "apps", "settings"] as const) {
+      await page.open(next);
+      assert.equal(shown(), 1, next);
+    }
+  });
+
+it("the notice after a recovery stays on Overview", async () => {
+  const recovery = { completedAt: "2026-01-01T00:00:00Z", apps: [], more: 0 };
+  const card = { ...FACTORS.card, recovery };
+  const page = await home(NONE, undefined, { ...FACTORS, factorsOn: true, card }, undefined, {
+    page: "overview",
+  });
+  assert.ok(page.button("Done"));
+  for (const next of ["apps", "settings"] as const) {
+    await page.open(next);
+    assert.ok(!page.button("Done"), next);
+  }
 });
 
 it("What’s new opens from any page, and Got it takes only the mark away", async () => {

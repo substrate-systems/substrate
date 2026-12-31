@@ -2,7 +2,7 @@
 
 ### Requirement: Home shows what changed since the owner last looked
 
-When the owner's cell serves release notes, Home SHALL show a "What's new" entry in its header, marked as not read. The entry SHALL open the notes of each release newer than the dismissed version and not newer than the running version, newest release day first. Before the owner's first dismissal, Home SHALL show only releases dated after the day the cell was created. Home SHALL show no entry when no release qualifies, when the cell image serves no notes, or when the cell cannot be reached.
+When the owner's cell serves release notes, Home SHALL show a "What's new" entry in its header, marked as not read, that opens the notes of each release newer than the dismissed version, up to the running version, newest release day first. Before the first dismissal, Home SHALL show only releases dated after the day the cell was created. Home SHALL show no entry when no release qualifies (except from "Got it" to a reload), when the cell image serves no notes, or when the cell cannot be reached.
 
 #### Scenario: A new release carries a note
 
@@ -35,7 +35,7 @@ Home SHALL show each note as its short title, which opens its sentence. A note s
 
 ### Requirement: The owner dismisses What's new
 
-The opened notes SHALL offer "Got it", which records the version Home rendered for the owner's tenant. The record SHALL keep the higher of the stored and posted versions and SHALL refuse a value that is not a release version. After a dismissal the mark SHALL go and the notes SHALL stay readable until the page goes. A reload SHALL show no notes up to that version.
+The opened notes SHALL offer "Got it", which records the version Home rendered for the owner's tenant. The record SHALL keep the higher of the stored and posted versions and SHALL refuse a value that is not a release version. After a dismissal the mark SHALL go and the notes SHALL stay readable, under an entry without the mark, until Home reloads. A reload SHALL show no notes up to that version.
 
 #### Scenario: Owner presses Got it
 

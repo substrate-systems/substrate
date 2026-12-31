@@ -285,6 +285,11 @@
   color: var(--fg-secondary);
 }
 
+/* The neutral sign is a word, which has to fit where a letter stands. */
+.signWord {
+  font-size: 0.7em;
+}
+
 .sign[data-active] {
   border-color: color-mix(in srgb, var(--exo-amber) 50%, transparent);
   color: var(--exo-amber-text);

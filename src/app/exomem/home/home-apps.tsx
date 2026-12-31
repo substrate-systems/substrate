@@ -15,7 +15,7 @@ import { LevelSwitch } from "./home-levels";
 import { PageNotices } from "./home-notices";
 import { useHome } from "./home-provider";
 import { Row, RowButton } from "./home-rows";
-import { appGlyph, appMeta, appsByContext, appSilence, appState } from "./home-view";
+import { appClaim, appGlyph, appMeta, appsByContext, appSilence, appState } from "./home-view";
 import pages from "./home-pages.module.css";
 import styles from "./home.module.css";
 
@@ -23,6 +23,13 @@ const DISCONNECT_CONFIRM = "It loses access until you connect it again.";
 const DISCONNECT_FAILED = "That didn’t finish. Try again in a minute.";
 const CONTEXT_FAILED = "That didn’t save. Try again in a minute.";
 const PANEL_ID = "home-app";
+
+/** What the row "Connection" says of an app. A state that Home could not read is not "Connected". */
+const CONNECTION: Record<HomeApp["session"]["state"], string> = {
+  signed_in: "Connected",
+  signed_out: "Signed out",
+  unknown: "Sign-in unknown",
+};
 
 const KINDS: { value: LevelContext; label: string }[] = [
   { value: "conversation", label: "Chat app" },
@@ -92,6 +99,7 @@ function Connected({ app, facts, onGone }: { app: HomeApp; facts: HomeFacts; onG
   const [step, setStep] = useState<"rest" | "confirm" | "working" | "failed">("rest");
   const press = useRef<HTMLButtonElement>(null);
   const asking = step !== "rest";
+  const signedIn = app.session.state === "signed_in";
 
   async function disconnect() {
     // It stays the shown one, also when it was only the first of the list.
@@ -104,7 +112,9 @@ function Connected({ app, facts, onGone }: { app: HomeApp; facts: HomeFacts; onG
   return (
     <div className={`${styles.row} ${styles.rowWraps}`}>
       <span className={styles.rowText}>
-        <span className={styles.rowTitle}>{asking ? "Disconnect?" : "Connected"}</span>
+        <span className={styles.rowTitle}>
+          {asking ? "Disconnect?" : signedIn ? "Connected" : "Connection"}
+        </span>
         <span className={styles.rowMeta} role={step === "failed" ? "alert" : undefined}>
           {step === "failed"
             ? DISCONNECT_FAILED
@@ -222,6 +232,7 @@ function Connection({ app, facts }: { app: HomeApp; facts: HomeFacts }) {
     gone.current = false;
     title.current?.focus({ preventScroll: true });
   }, [off, open]);
+  const claim = appClaim(app);
   const state = notConnected(app, facts, off, Boolean(billing?.checkoutAvailable));
   if (state)
     return (
@@ -230,7 +241,7 @@ function Connection({ app, facts }: { app: HomeApp; facts: HomeFacts }) {
           <span ref={title} tabIndex={-1} className={`${styles.rowTitle} ${styles.focusAnchor}`}>
             Connection
           </span>
-          <span className={styles.rowMeta}>{state}</span>
+          <span className={styles.rowMeta}>{claim ? `${state} · ${claim}` : state}</span>
         </span>
       </div>
     );
@@ -239,8 +250,8 @@ function Connection({ app, facts }: { app: HomeApp; facts: HomeFacts }) {
     <>
       <RowButton
         title="Connection"
-        meta={appSilence(app, clock, facts.served)}
-        value={signedOut ? "Signed out" : "Connected"}
+        meta={[claim, appSilence(app, clock, facts.served)].filter(Boolean).join(" · ")}
+        value={CONNECTION[app.session.state]}
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
       />

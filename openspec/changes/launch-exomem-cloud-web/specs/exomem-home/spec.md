@@ -48,12 +48,78 @@ The signed-in Home surface SHALL render one of preparing, awaiting-payment, read
 #### Scenario: Tenant is ready
 
 - **WHEN** the entitlement and the cell's readiness both permit service
-- **THEN** Home presents connecting an assistant as the primary action, with the tenant's Cloud connector address
+- **THEN** on the first visit, the apps to connect stand first on Overview, before the way to Settings
+- **AND** each of them opens the steps that connect it, where the way without a plugin gives the tenant's Cloud connector address
 
 #### Scenario: Tenant is suspended
 
 - **WHEN** manual or entitlement suspension is active
 - **THEN** Home explains the available recovery and account actions, and never attempts to route around suspension
+
+### Requirement: Home names a signed-in app that has gone quiet
+
+While the cell serves app calls, the row "Connection" on a signed-in app's panel, and the pane behind it, SHALL read "not used since `<date>`" and "reconnect it in the app if that’s unexpected" once its last recorded use is 72 hours old, computed at render time. Home SHALL NOT make this claim without a readable last use, and the line SHALL NOT sign the app out, send an email or add a query.
+
+#### Scenario: Signed-in app unused for three days
+
+- **WHEN** a signed-in app's last recorded use is 72 hours or more ago
+- **THEN** the row and the pane read "not used since `<date>`" and "reconnect it in the app if that’s unexpected", in the pane instead of "used `<date>`"
+
+#### Scenario: Weekend gap
+
+- **WHEN** a signed-in app's last recorded use is three calendar days ago but less than 72 hours ago
+- **THEN** the pane reads "used `<date>`" and the row makes no quiet claim
+
+#### Scenario: No recorded use
+
+- **WHEN** a signed-in app has no recorded last use
+- **THEN** the row and the pane say nothing about use and make no quiet claim
+
+#### Scenario: Cell serves no calls
+
+- **WHEN** the cell is paused, suspended or otherwise not serving app calls
+- **THEN** the pane reads "used `<date>`" and neither it nor the row makes a quiet claim, since the gateway records no use while it refuses calls
+
+#### Scenario: Not signed in
+
+- **WHEN** the row reads "Signed out" or "Sign-in unknown"
+- **THEN** the row and the pane keep that state's copy, whatever the last use
+
+### Requirement: Home's app rows say whether each app can still reach the Exomem
+
+The row "Connection" on each connected app's panel SHALL say whether the app
+can still reach the Exomem, computed at render time from the database:
+"Connected" while a token family under the grant holds a usable credential,
+else "Signed out". The pane behind the row SHALL add the day the last live
+family ended and the remedy "open `<app>` and connect again". A state that
+cannot be read SHALL show as "Sign-in unknown", never as connected. Every
+app's state SHALL come from the one list query.
+
+#### Scenario: App is signed in
+
+- **WHEN** the app's grant has at least one unrevoked token family holding a
+  usable credential — an unconsumed, unexpired refresh token, or for a
+  family without refresh an unexpired access token
+- **THEN** the row reads "Connected", and the pane reads "signed in" with the connected and used dates
+
+#### Scenario: An unexpired family row whose credential lapsed
+
+- **WHEN** a family's row is unrevoked and unexpired but its last unconsumed
+  refresh token has expired
+- **THEN** the row does not read "Connected"
+
+#### Scenario: Every family ended
+
+- **WHEN** no family under the app's grant holds a usable credential
+- **THEN** the row reads "Signed out", and the app's sign on Overview and in the
+  tabs has "signed out" under it
+- **AND** the pane reads "signed out since `<date>`" or "signed out" and tells the
+  owner to open the app and connect again
+
+#### Scenario: State cannot be read
+
+- **WHEN** the app's sign-in state is absent or unreadable
+- **THEN** the row reads "Sign-in unknown", the pane reads "sign-in unknown", and neither claims that the app is connected
 
 ## ADDED Requirements
 
@@ -97,9 +163,19 @@ A tile, a menu entry or a bar entry SHALL appear only when its page exists and i
 - **THEN** its existing controls use the current frame and actual account data
 - **AND** the deferred map card creates no blank slot or dead navigation action
 
+### Requirement: The web behind Home is decoration
+
+Home SHALL omit the deferred map preview without reserving empty space or substituting sample graph data. The web behind the pages is decoration, the same for every owner. Home SHALL NOT present it as the owner's notes, and it SHALL carry no count and no label.
+
+#### Scenario: Owner opens Home with an empty memory
+
+- **WHEN** an owner whose memory holds no note opens Home
+- **THEN** the web lies behind the page as for every owner, hidden from assistive technology
+- **AND** no text or number on the page refers to it
+
 ### Requirement: The owner's work outlives a page of Home
 
-Work that the owner started, such as an upload, an export request, a level change or an open dialog, SHALL go on when the owner goes to another page of Home.
+When the owner changes the page, these SHALL go on with their dialogs: an upload, a pasted draft, an export, an email change, a sign-in change, a storage purchase, a level change, a disconnect, a deletion request, "What's new" and the pane that connects an app. Every other pane SHALL close with its page. What it had sent SHALL still count, and Home SHALL show it at the next read.
 A link that names a part of the earlier one-page Home SHALL lead to the page that holds that part.
 
 #### Scenario: Owner changes the page during an upload
@@ -112,6 +188,12 @@ A link that names a part of the earlier one-page Home SHALL lead to the page tha
 - **WHEN** the owner opens the pane that connects an app, and an app is authorized after the pane's first read of the list
 - **THEN** the pane names that app as connected, and the app stands on Overview and Apps without a reload
 
+#### Scenario: Owner leaves the setup of the tenant lock
+
+- **WHEN** the setup of the tenant lock shows a recovery code and the owner goes to another page
+- **THEN** the setup ends and the tenant lock stays off
+- **AND** a later setup shows a new recovery code, which the owner types back before the lock can turn on
+
 #### Scenario: Owner follows an old link
 
 - **WHEN** an owner opens Home with the fragment of "Your data"
@@ -119,12 +201,17 @@ A link that names a part of the earlier one-page Home SHALL lead to the page tha
 
 ### Requirement: Home moves only for real activity and only with Live view on
 
-The wordmark, the drawing and the app signs SHALL respond only to newly observed real activity, only while the owner has turned Live view on in that browser, and SHALL remain still under reduced motion.
+The wordmark, the drawing and the app signs SHALL show activity only when it is real and newly observed, and only while Live view is on. Live view SHALL be off until the owner turns it on, and the choice SHALL hold for that account in that browser. Two movements show no activity and need no Live view: the drawing leans to the mouse pointer, and a change of pages moves. Under reduced motion all of these SHALL remain still.
 
 #### Scenario: Live view is off
 
 - **WHEN** new activity arrives and the owner never turned Live view on in this browser
-- **THEN** Home shows the activity as text and nothing lights up or moves
+- **THEN** Home shows the activity as text and nothing lights up or moves for it
+
+#### Scenario: A second account uses the same browser
+
+- **WHEN** one account turned Live view on and another account signs in to the same browser
+- **THEN** Live view is off for the second account until its owner turns it on
 
 #### Scenario: Initial activity history loads
 
@@ -137,12 +224,13 @@ Home SHALL link to the current released Claude and OpenAI Cloud plugin ZIPs and 
 
 #### Scenario: Both providers are already connected
 
-- **WHEN** the owner opens "Add another app" after connecting both providers
-- **THEN** Home still offers both Cloud plugin downloads and the manual connection instructions
+- **WHEN** the owner opens "Add an app" after connecting both providers
+- **THEN** the pane still lists both, each marked "Connected"
+- **AND** choosing one offers its Cloud plugin download and, under "Connect without the plugin", the address and the instructions
 
 #### Scenario: The owner opens the published OpenAI plugin
 
-- **WHEN** the owner opens "Add another app"
+- **WHEN** the owner opens "Add an app" and chooses ChatGPT
 - **THEN** Home links directly to the published ChatGPT listing and keeps the ZIP upload path available
 - **AND** Home does not claim that a newer ZIP has been approved for that listing
 
@@ -267,7 +355,7 @@ When an export will stop a cell that serves assistants, which is a running or re
 
 ### Requirement: A level stands with its app and names the others it reaches
 
-Home SHALL show the level with each connected app, and with an app that the owner is about to connect. Before the owner changes it, Home SHALL name the other connected apps that follow the same level.
+Home SHALL show the level with each connected app that is not signed out, and in the steps that connect an app by its address. The steps for a plugin, and an ended Home, SHALL show no level. While the level can change, Home SHALL name the other connected apps that follow it.
 
 #### Scenario: Two chat apps are connected
 
@@ -276,17 +364,18 @@ Home SHALL show the level with each connected app, and with an app that the owne
 
 ### Requirement: Levels on Home read and write the same store the assistant uses
 
-Home SHALL show the level for each context (chat apps and coding agents) and SHALL let the owner change it. Home SHALL use the same preference as the assistant's `memory_settings` tool, for the owner audience. A write SHALL name the levels that the owner saw, and SHALL be refused with the current state when Home reads other levels before it writes. Home SHALL NOT overwrite an operator override. When the cell is unavailable, Home SHALL say so and SHALL offer no switch.
+Home SHALL show a level, and let the owner change it, at each connected app that uses it: one for chat apps, one for coding agents. Home SHALL use the same preference as the assistant's `memory_settings` tool, for the owner audience. A write SHALL name the levels that the owner saw, and SHALL be refused with the current state when Home reads other levels before it writes. Home SHALL NOT overwrite an operator override. When the cell is unavailable, Home SHALL say so and SHALL offer no switch.
 
 #### Scenario: Owner sets a level on Home
 
-- **WHEN** an owner sets chat apps to Light on Home
-- **THEN** the assistant's next settings read for the same tenant shows that level
+- **WHEN** an owner sets the level of a connected chat app to Light on Home
+- **THEN** every other connected chat app shows Light on Home too
+- **AND** the assistant's next settings read for the same tenant shows that level
 
 #### Scenario: Assistant sets a level
 
 - **WHEN** an assistant sets coding agents to Off
-- **THEN** Home shows Off on its next load
+- **THEN** Home shows Off at each connected coding agent on its next load
 
 #### Scenario: Levels changed since the owner saw them
 
@@ -310,17 +399,37 @@ Home SHALL show the level for each context (chat apps and coding agents) and SHA
 
 ### Requirement: Home's app rows say when each app was last used
 
-Each connected app row SHALL say when the app connected and, once the gateway has recorded a call, on which day the app last reached the Exomem: "used today", "used yesterday" or "used" with the date. A quiet app reads "not used since" instead. Home SHALL count the day in the reader's time zone. A row with no recorded call MUST say nothing about use. An app connected within the last hour SHALL read "connected just now" or "connected 12 minutes ago"; a reviewer's row keeps the date.
+Under an app's sign, on Overview and in the tabs, Home SHALL give the day of its last use in the reader's time zone: "today", "yesterday" or the date. The pane behind "Connection" SHALL say when the app connected and that it was "used" on that day. Without a recorded call, both MUST say nothing about use. Within an hour of connecting, the pane SHALL read "connected just now" or "connected 12 minutes ago"; a reviewer's keeps the date. A signed-out app SHALL show that state in place of these days.
 
 #### Scenario: App used today
 
 - **WHEN** the gateway recorded a call from the app earlier on the reader's current day
-- **THEN** the row reads "connected 5 October · used today"
+- **THEN** "today" stands under the app's sign, and the pane reads "connected 5 October · used today"
+- **AND** the row "Connection" says nothing about use
 
 #### Scenario: App never called
 
 - **WHEN** the gateway has recorded no call from the app
-- **THEN** the row reads "connected 5 October" and nothing about use
+- **THEN** the pane reads "connected 5 October", and neither it nor the sign says anything about use
+
+### Requirement: An app that names itself does not look like one that Home knows
+
+While an app's name comes from the app itself, the row "Connection" on its panel SHALL say "name from the app · sends access to {destination}", in every state. The sign of a web app SHALL be a letter only for a platform that Home verified or a name that the operator gave. Every other web app SHALL have the neutral sign of the consent page.
+
+#### Scenario: A stranger's app calls itself Claude
+
+- **WHEN** an unverified web app that declares the name "Claude" is connected
+- **THEN** Overview and the tabs of Apps show it with the neutral sign
+- **AND** its panel says that the name is from the app and where its access goes, before any pane opens
+
+### Requirement: Every page of Home shows a reset of the sign-in
+
+A waiting reset of the sign-in, or its cancellation, SHALL show on Overview, Apps and Settings, with its action. The notice about apps that a recovery disconnected SHALL show on Overview only, once no reset shows there.
+
+#### Scenario: A reset waits while the owner is on Settings
+
+- **WHEN** a reset waits and the owner opens Settings
+- **THEN** Settings shows the notice with the control that checks a factor
 
 ### Requirement: The live activity line is content free
 
@@ -335,8 +444,8 @@ Its graph event SHALL use that app's position in the displayed list as its origi
 
 #### Scenario: Two connections share a provider
 
-- **WHEN** a new event identifies the second of two connected grants from the same provider
-- **THEN** only that grant's app tile receives the amber border and glyph for three seconds
+- **WHEN** a new event identifies the second of two connected grants from the same provider while Live view is on
+- **THEN** only that grant's app sign receives the amber border and glyph for three seconds
 - **AND** the graph starts the event from that app's position
 
 #### Scenario: An event has no matching actor

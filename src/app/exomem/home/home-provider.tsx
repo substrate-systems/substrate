@@ -226,7 +226,7 @@ function useHomeWork({
   const [shownApp, showApp] = useState<string | null>(null);
   /** The app whose way in is open, over whichever page asked for it. */
   const [connecting, connect] = useState<Connectable | null>(null);
-  const liveView = useLiveView();
+  const liveView = useLiveView(account?.supportReference ?? null);
   // The drawing, the logo and the app light up only for someone who asked for it.
   const pulse =
     liveView && reads.inHome && lostAt === null && !activityReadFailed ? activityPulse : null;
