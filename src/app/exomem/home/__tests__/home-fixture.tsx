@@ -15,6 +15,7 @@ before(() => {
     "../home-frame.module.css",
     "../home-web.module.css",
     "../home-pages.module.css",
+    "../home-placeholders.module.css",
     "../home-storage.module.css",
     "../home-import.module.css",
     "../account-email-change.module.css",

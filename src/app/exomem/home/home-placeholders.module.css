@@ -1,0 +1,54 @@
+/* What stands where Home's content will be, in the content's own measures. */
+.line {
+  position: relative;
+  display: block;
+  max-width: 100%;
+}
+
+.line::before {
+  position: absolute;
+  top: calc(50% - 6px);
+  left: 0;
+  width: 100%;
+  height: 12px;
+  border-radius: 6px;
+  background: var(--bg-hover);
+  content: "";
+}
+
+.block {
+  width: 100%;
+  background: var(--bg-hover);
+}
+
+.add {
+  width: 66px;
+}
+
+.away {
+  visibility: hidden;
+}
+
+.packs {
+  display: grid;
+  gap: 8px;
+}
+
+/* A quick answer shows no grey at all: the room is kept from the start, and the grey comes after
+   200 ms. */
+.waits {
+  animation: greyComes var(--dur-state) ease calc(var(--since, 0s) + 0.2s) backwards;
+}
+
+/* Home · a part that is still loading */
+@keyframes greyComes {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .waits {
+    animation: none;
+  }
+}

@@ -161,12 +161,6 @@
   max-width: 640px;
 }
 
-.checking {
-  margin: 0;
-  color: var(--fg-secondary);
-  font: 400 15px/24px var(--font-sans-exo);
-}
-
 /* "Add" beside the headline, and what the upload does. */
 .importEntry {
   display: flex;
