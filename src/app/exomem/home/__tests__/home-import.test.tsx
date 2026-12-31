@@ -166,8 +166,8 @@ async function home(options: {
     [...dom.window.document.querySelectorAll("button")].find(
       (element) => element.textContent === label
     );
-  const until = async (ready: () => unknown, what: string) => {
-    for (let waited = 0; waited < 5_000; waited += 20) {
+  const until = async (ready: () => unknown, what: string, limit = 5_000) => {
+    for (let waited = 0; waited < limit; waited += 20) {
       if (ready()) return;
       await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     }
@@ -211,7 +211,22 @@ async function home(options: {
     dom.window.document
       .querySelector('[role="progressbar"][aria-label="Filed"]')
       ?.getAttribute("aria-valuenow");
-  return { browser, text, button, link, until, click, choose, type, leftOut, show, filedProgress };
+  /** The dialog's live regions: what a screen reader announces when its text changes. */
+  const regions = () => [...dom.window.document.querySelectorAll('dialog [role="status"]')];
+  return {
+    browser,
+    text,
+    button,
+    regions,
+    link,
+    until,
+    click,
+    choose,
+    type,
+    leftOut,
+    show,
+    filedProgress,
+  };
 }
 
 it("closing the dialog keeps the import running, and a pause shows how to resume", async () => {
@@ -325,7 +340,7 @@ it("a zip and two PDFs: the preflight counts the zip's entries under its folder 
   assert.match(page.text(), /4 files · 21 bytes/);
   assert.match(page.text(), /notes\/notes\.zip2 files/);
   assert.match(page.text(), /Files2 files/);
-  assert.match(page.text(), /Left out: 1/);
+  assert.match(page.text(), /Left out: 1 file/);
   assert.deepEqual(page.leftOut(), ["notes/private.txtEncrypted in the zip"]);
 });
 
@@ -461,7 +476,7 @@ const filingCases: { name: string; answer: unknown; shows: string[]; hides: stri
     name: "working before the cell has reported counts",
     answer: { state: "live", filing: { ...working, progress: null } },
     shows: ["Filing · counts not reported yet", "Counts not reported yet"],
-    hides: ["Filed", "Remaining", "Already in Evermatter"],
+    hides: ["Filed", "Remaining", "Already there"],
   },
   {
     name: "paused for free space, with the space it needs and the next step",
@@ -546,8 +561,16 @@ const chats = {
 const filed = {
   ...working,
   state: "done",
-  progress: { ...working.progress, total: 37, filed: 37, left_out: 0, remaining: 0 },
+  progress: {
+    ...working.progress,
+    total: 37,
+    filed: 37,
+    skipped_duplicates: 0,
+    left_out: 0,
+    remaining: 0,
+  },
 };
+const leftOut = (left_out: number) => ({ ...filed, progress: { ...filed.progress, left_out } });
 
 const exportCases: { name: string; filing: unknown; shows: string[]; hides: string[] }[] = [
   {
@@ -585,7 +608,7 @@ const exportCases: { name: string; filing: unknown; shows: string[]; hides: stri
     name: "done, with every conversation in",
     filing: { ...filed, exports: [{ ...chats, in_vault: 30 }] },
     shows: ["30 ChatGPT conversations are in your Evermatter", "Filed37 of 37 files"],
-    hides: ["Found", "could not be read", "left out", "Filed 37"],
+    hides: ["Found", "could not be read", "left out", "Filed 37", "Already there"],
   },
   {
     name: "done, with one conversation in all",
@@ -598,24 +621,82 @@ const exportCases: { name: string; filing: unknown; shows: string[]; hides: stri
     filing: { ...filed, exports: [{ ...chats, in_vault: 27, failed: 2 }] },
     shows: [
       "27 of 30 ChatGPT conversations are in your Evermatter",
-      "2 could not be read · 1 left out",
+      "2 ChatGPT conversations could not be read · 1 ChatGPT conversation left out",
     ],
     hides: ["Found"],
   },
   {
-    name: "done, with none counted as in: what was found, and never that they are in",
-    filing: { ...filed, exports: [{ ...chats, in_vault: 0 }] },
-    shows: ["Found 30 ChatGPT conversations", "30 left out"],
-    hides: ["in your Evermatter", "so far"],
+    name: "done, with none in",
+    filing: { ...filed, exports: [{ ...chats, in_vault: 0, failed: 30 }] },
+    shows: [
+      "None of the 30 ChatGPT conversations are in your Evermatter · 30 ChatGPT conversations could not be read",
+    ],
+    hides: ["Found", "so far", "left out"],
+  },
+  {
+    name: "done, with its only conversation not in",
+    filing: { ...filed, exports: [{ ...chats, items: 1, in_vault: 0, failed: 1 }] },
+    shows: ["The ChatGPT conversation is not in your Evermatter"],
+    hides: ["Found", "None"],
+  },
+  {
+    name: "done, with every conversation in and other files left out",
+    filing: { ...leftOut(12), exports: [{ ...chats, in_vault: 30 }] },
+    shows: [
+      "30 ChatGPT conversations are in your Evermatter · 12 other files left out",
+      "Left out: 12 files",
+    ],
+    hides: ["could not be read"],
+  },
+  {
+    name: "done, with unreadable and skipped items apart from the left-out files",
+    filing: { ...leftOut(6), exports: [{ ...chats, in_vault: 29, failed: 1, skipped: 2 }] },
+    shows: [
+      "29 of 30 ChatGPT conversations are in your Evermatter · 1 ChatGPT conversation could not be read · 2 ChatGPT conversations skipped · 3 other files left out",
+      "Left out: 6 files and items",
+    ],
+    hides: [],
+  },
+  {
+    name: "done, with a conversation left out, so the counts do not prove how many other files are",
+    filing: { ...leftOut(5), exports: [{ ...chats, in_vault: 29 }] },
+    shows: ["1 ChatGPT conversation left out · 5 files and items left out in all"],
+    hides: ["other file"],
   },
   {
     name: "done, with an export cut off before its end",
-    filing: { ...filed, exports: [{ ...chats, in_vault: 30, partial: true }] },
+    filing: { ...leftOut(1), exports: [{ ...chats, in_vault: 30, partial: true }] },
+    shows: [
+      "30 ChatGPT conversations are in your Evermatter · Not read to the end: ChatGPT conversations",
+      "Left out: 1 file or item",
+    ],
+    hides: ["1 left out", "other file", "in all"],
+  },
+  {
+    name: "done, with an export cut off before its first item",
+    filing: { ...leftOut(1), exports: [{ ...chats, items: 0, in_vault: 0, partial: true }] },
+    shows: ["Filed 37 of 37 files · Not read to the end: ChatGPT conversations"],
+    hides: ["1 left out", "in your Evermatter", "None"],
+  },
+  {
+    name: "done, with an import that was there before",
+    filing: {
+      ...filed,
+      progress: { ...filed.progress, filed: 0, skipped_duplicates: 37 },
+      exports: [{ ...chats, in_vault: 30 }],
+    },
     shows: [
       "30 ChatGPT conversations are in your Evermatter",
-      "The export was not read to its end",
+      "Filed0 of 37 files",
+      "Already there, not added again37 files",
     ],
     hides: ["left out"],
+  },
+  {
+    name: "a count of items in before filing is done, which Home does not state",
+    filing: { ...working, exports: [{ ...chats, in_vault: 30 }] },
+    shows: ["Found 30 ChatGPT conversations"],
+    hides: ["in your Evermatter"],
   },
   {
     name: "done, with two exports, one of a format that names no items",
@@ -628,6 +709,7 @@ const exportCases: { name: string; filing: unknown; shows: string[]; hides: stri
     },
     shows: [
       "30 ChatGPT conversations are in your Evermatter · 5 items from Club mail are in your Evermatter",
+      "30 ChatGPT conversations are in your Evermatter\n5 items from Club mail are in your Evermatter",
     ],
     hides: ["Found"],
   },
@@ -654,6 +736,32 @@ for (const { name, filing, shows, hides } of exportCases) {
     await page.click("Add files…");
     await page.until(() => shows.every((text) => page.text().includes(text)), shows.join(" · "));
     for (const text of hides) assert.ok(!page.text().includes(text), `shows "${text}"`);
+  });
+}
+
+for (const [name, exports, end] of [
+  [
+    "an app export",
+    [{ ...chats, in_vault: 30 }],
+    "30 ChatGPT conversations are in your Evermatter",
+  ],
+  ["plain files", [], "Filed 37 of 37 files"],
+] as const) {
+  it(`the end of filing changes the text of the status region that is there: ${name}`, async () => {
+    const api = importApiDouble(await identityToRecipient(await generateIdentity()));
+    staged(api);
+    let filing: unknown = { ...working, exports: exports.map(() => chats) };
+    api.answerFiling(() => ({ state: "live", filing }));
+    const page = await home({ api });
+    await page.click("Add files…");
+    const regions = () => page.regions().map((region) => region.textContent);
+    await page.until(() => regions().includes("Filing"), "the filing state");
+    const before = page.regions();
+    filing = { ...filed, exports };
+    await page.until(() => regions().includes(end), "the end of filing", 12_000);
+    assert.deepEqual(regions(), [end]);
+    assert.equal(before.length, 1);
+    assert.ok(page.regions()[0] === before[0], "the status region was replaced");
   });
 }
 
@@ -810,7 +918,7 @@ it("filing finishes without an assistant: the row and the dialog show the filed 
   // The row says it before the dialog opens.
   await page.until(() => page.text().includes("Filed 30 of 40 files · 8 left out"), "the row");
   await page.click("Add files…");
-  await page.until(() => page.text().includes("Left out: 8"), "the left-out count");
+  await page.until(() => page.text().includes("Left out: 8 files"), "the left-out count");
   assert.deepEqual(page.leftOut(), [
     "Takeout/.DS_StoreHidden, or added after the scan",
     "Takeout/setup.exeFile type not supported",
@@ -818,7 +926,7 @@ it("filing finishes without an assistant: the row and the dialog show the filed 
   ]);
   assert.match(page.text(), /Not listed: 5/);
   assert.match(page.text(), /Hidden, or added after the scan5/);
-  assert.match(page.text(), /Already in Evermatter2/);
+  assert.match(page.text(), /Already there, not added again2 files/);
   assert.ok(!page.text().includes("Copy review instructions"));
   // Filing that has finished stops asking the cell, and a finished stage is not woken.
   const reads = api.requests.filter(({ path }) =>

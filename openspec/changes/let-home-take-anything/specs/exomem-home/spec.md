@@ -52,17 +52,31 @@ After the upload, Home SHALL read the cell's filing view and show its state: wor
 
 ### Requirement: Home says how many items of an app export it found and how many are in
 
-When the filing view counts the items of an app export, Home SHALL say in the format's own words how many it found, while the import is filing or paused. When filing is done, Home SHALL lead with how many are in the person's Evermatter, SHALL say how many could not be read or were left out, and SHALL keep the file counts below. Home SHALL say that items are in only from the view's own count of a finished import. When the view carries no such counts, Home SHALL show the file counts alone.
+While an import files or is paused, Home SHALL say how many items of an app export the filing view found. When filing is done, Home SHALL lead with how many are in the person's Evermatter, also when none is, then say what could not be read, was left out or was not read to its end. It SHALL say that items are in only for a finished import. Each number SHALL name its unit: the format's items, or files. Without such counts Home SHALL show the file counts alone.
 
 #### Scenario: An export finishes with one unreadable conversation
 
-- **WHEN** the filing view is `done` with 30 ChatGPT conversations, 29 of them in the vault and 1 failed
-- **THEN** Home leads with "29 of 30 ChatGPT conversations are in your Evermatter", says "1 could not be read", and shows the filed files below
+- **WHEN** the filing view is `done` with 30 ChatGPT conversations, 29 of them in the vault and 1 failed, and with 3 other left-out files
+- **THEN** Home leads with "29 of 30 ChatGPT conversations are in your Evermatter", says "1 ChatGPT conversation could not be read" and "3 other files left out", and shows the filed files below
+
+#### Scenario: No item is in
+
+- **WHEN** the filing view is `done` with 4 Evernote notes and none of them in the vault
+- **THEN** Home leads with "None of the 4 Evernote notes are in your Evermatter"
 
 #### Scenario: A server of an earlier version
 
 - **WHEN** the filing view carries no counts of an export
 - **THEN** Home shows the filed files as before and names no export
+
+### Requirement: The end of filing is announced
+
+Home SHALL keep one status region in the import dialog through all filing states, and change its text only.
+
+#### Scenario: Filing ends while the dialog is open
+
+- **WHEN** the filing view goes from `working` to `done`
+- **THEN** the status region that said "Filing" is still on the page and holds the finished sentence
 
 ### Requirement: Home falls back on a cell without the filer
 

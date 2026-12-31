@@ -143,6 +143,8 @@ const FilingExport = z.object({
   in_vault: Count.nullable(),
   /** Items that could not be read. */
   failed: Count,
+  /** Items that the format's own rule leaves out, such as spam; not among `items`. */
+  skipped: Count,
   /** The export is still being read, so the counts can grow. */
   reading: z.boolean(),
   /** The export could not be read to its end, so it held more than the counts say. */

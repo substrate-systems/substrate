@@ -1,7 +1,7 @@
 "use client";
 
 import { productHref } from "@/lib/exomem/product-href";
-import { Fragment, useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button, ButtonLink } from "@/components/exomem/Button";
 import { stagedImportFolder } from "@/lib/exomem/cloud-import-contract";
 import type { FilingExport, FilingRecord, FilingView } from "@/lib/exomem/cloud-filing-contract";
@@ -153,41 +153,102 @@ function leftOutSuffix({ left_out }: Progress): string {
   return left_out > 0 ? ` · ${count(left_out)} left out` : "";
 }
 
-/** "30 ChatGPT conversations", in the cell's words; "30 items from …" for a format without them. */
-function itemsWord({ label, item_names: names }: FilingExport, value: number, of = value): string {
-  const one = of === 1;
-  const word = names ? (one ? names.one : names.other) : `${one ? "item" : "items"} from ${label}`;
-  return `${value === of ? count(value) : `${count(value)} of ${count(of)}`} ${word}`;
+/** The cell's word for so many items; "items from …" for a format without one. */
+function itemNoun({ label, item_names: names }: FilingExport, value: number): string {
+  if (names) return value === 1 ? names.one : names.other;
+  return `${value === 1 ? "item" : "items"} from ${label}`;
 }
 
-/** The exports with an item found: before the first one there is nothing to say. */
-function foundExports(filing: FilingRecord): FilingExport[] {
-  return filing.exports.filter((entry) => entry.items > 0);
+/** "30 ChatGPT conversations". */
+function itemsWord(entry: FilingExport, value: number): string {
+  return `${count(value)} ${itemNoun(entry, value)}`;
+}
+
+/** The items of a finished import that are in the vault; null until filing is done and counted. */
+function itemsIn(entry: FilingExport, done: boolean): number | null {
+  return done && entry.in_vault !== null ? Math.min(entry.in_vault, entry.items) : null;
+}
+
+/** The items of a finished import that were read and still are not in the vault. */
+function itemsMissing(entry: FilingExport, done: boolean): number {
+  const inVault = itemsIn(entry, done);
+  return inVault === null ? 0 : Math.max(0, entry.items - entry.failed - inVault);
+}
+
+/** An export with a rest that nobody counted. */
+function cutOff(entry: FilingExport, done: boolean): boolean {
+  return entry.partial || (done && entry.reading);
+}
+
+/** What was found, and once filing is done, how much of it is in; null before the first item. */
+function exportSentence(entry: FilingExport, done: boolean): string | null {
+  if (entry.items === 0) return null;
+  const inVault = itemsIn(entry, done);
+  if (inVault === null) {
+    return `Found ${itemsWord(entry, entry.items)}${entry.reading && !done ? " so far" : ""}`;
+  }
+  const all = itemsWord(entry, entry.items);
+  if (inVault === 0) {
+    return entry.items === 1
+      ? `The ${itemNoun(entry, 1)} is not in your Evermatter`
+      : `None of the ${all} are in your Evermatter`;
+  }
+  const some = inVault < entry.items ? `${count(inVault)} of ${all}` : all;
+  return `${some} ${inVault === 1 ? "is" : "are"} in your Evermatter`;
+}
+
+/** What that sentence leaves open, each number with its items: unreadable, left out, skipped, unread. */
+function exportShortfall(entry: FilingExport, done: boolean): string[] {
+  const missing = itemsMissing(entry, done);
+  const parts: string[] = [];
+  if (entry.failed > 0) parts.push(`${itemsWord(entry, entry.failed)} could not be read`);
+  if (missing > 0) parts.push(`${itemsWord(entry, missing)} left out`);
+  if (done && entry.skipped > 0) parts.push(`${itemsWord(entry, entry.skipped)} skipped`);
+  if (cutOff(entry, done)) parts.push(`Not read to the end: ${entry.label}`);
+  return parts;
 }
 
 /**
- * The plain sentence for one export. Only the cell's count of a finished import says that items
- * are in the vault; before it, or when it counts none, Home says what was found.
+ * The unit of a finished import's left-out count, which holds files, unreadable or skipped items
+ * of an export, and one entry for the unread rest of a cut-off export file. `files` is how many
+ * are files, or null when the counts do not prove it.
  */
-function exportSentence(entry: FilingExport): string {
-  if (!entry.in_vault) {
-    return `Found ${itemsWord(entry, entry.items)}${entry.reading && entry.in_vault === null ? " so far" : ""}`;
-  }
-  const verb = entry.in_vault === 1 ? "is" : "are";
-  return `${itemsWord(entry, entry.in_vault, entry.items)} ${verb} in your Evermatter`;
+function leftOutUnits(filing: FilingRecord, total: number): { files: number | null; word: string } {
+  const { exports } = filing;
+  const items = exports.reduce((sum, { failed, skipped }) => sum + failed + skipped, 0);
+  const proven = exports.every(
+    (entry) => entry.in_vault !== null && itemsMissing(entry, true) === 0 && !cutOff(entry, true)
+  );
+  if (items === 0 && proven) return { files: total, word: filesWord(total) };
+  const files = proven && total >= items ? total - items : null;
+  if (files === 0) return { files, word: `${count(total)} item${total === 1 ? "" : "s"}` };
+  return { files, word: `${count(total)} ${total === 1 ? "file or item" : "files and items"}` };
 }
 
-/** What the sentence leaves open: the items that are not in, and an export with an unread rest. */
-function exportShortfall({ items, in_vault, failed, partial, reading }: FilingExport): string {
-  const leftOut = in_vault === null ? 0 : Math.max(0, items - failed - in_vault);
-  const unread = partial || (reading && in_vault !== null);
-  return [
-    failed > 0 && `${count(failed)} could not be read`,
-    leftOut > 0 && `${count(leftOut)} left out`,
-    unread && "The export was not read to its end",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+/** What a finished import left out beyond the items that `exportShortfall` names. */
+function otherLeftOut(filing: FilingRecord): string[] {
+  const total = filing.progress?.left_out ?? 0;
+  const { files, word } = leftOutUnits(filing, total);
+  if (files !== null) {
+    return files > 0 ? [`${count(files)} other file${files === 1 ? "" : "s"} left out`] : [];
+  }
+  const named = filing.exports.reduce(
+    (sum, entry) =>
+      sum +
+      entry.failed +
+      entry.skipped +
+      itemsMissing(entry, true) +
+      (cutOff(entry, true) ? 1 : 0),
+    0
+  );
+  return total > named ? [`${word} left out in all`] : [];
+}
+
+/** The headline of a finished import: one line for each export, or the filed files without one. */
+function doneSentences(filing: FilingRecord): string[] {
+  const lines = filing.exports.flatMap((entry) => exportSentence(entry, true) ?? []);
+  if (lines.length > 0) return lines;
+  return [filing.progress ? `Filed ${filedCount(filing.progress)}` : "Filing done"];
 }
 
 /** The Home row's one line for an import the cell files, or null when filing says nothing new. */
@@ -199,20 +260,26 @@ export function filingRowText(read: FilingRead | null): string | null {
   if (view.state === "unavailable") return "Uploaded · filing status unavailable";
   const filing = view.filing;
   const { progress } = filing;
-  const exported = foundExports(filing).map(exportSentence);
   switch (filing.state) {
     case "unknown":
       return "Uploaded · filing not started";
     case "working":
       return progress
-        ? ["Filing", ...exported, `${filedCount(progress)} filed`].join(" · ") +
-            leftOutSuffix(progress)
+        ? [
+            "Filing",
+            ...filing.exports.flatMap((entry) => exportSentence(entry, false) ?? []),
+            `${filedCount(progress)} filed`,
+          ].join(" · ") + leftOutSuffix(progress)
         : "Filing · counts not reported yet";
     case "parked":
       return pausedTitle(filing);
     case "done":
-      if (exported.length > 0) {
-        return exported.join(" · ") + (progress ? leftOutSuffix(progress) : "");
+      if (filing.exports.length > 0) {
+        return [
+          ...doneSentences(filing),
+          ...filing.exports.flatMap((entry) => exportShortfall(entry, true)),
+          ...otherLeftOut(filing),
+        ].join(" · ");
       }
       return progress
         ? `Filed ${filedCount(progress)}${leftOutSuffix(progress)}`
@@ -226,7 +293,7 @@ function FilingCounts({ filing }: { filing: FilingRecord }) {
   const { progress, rate } = filing;
   const done = filing.state === "done";
   // Once done, the headline states the filed count, unless the exports' sentences lead.
-  const showFiled = !done || foundExports(filing).length > 0;
+  const showFiled = !done || filing.exports.some(({ items }) => items > 0);
   const checked = filing.as_of ? (
     <div>
       <dt>Checked</dt>
@@ -256,10 +323,12 @@ function FilingCounts({ filing }: { filing: FilingRecord }) {
           <dd>{count(progress.remaining)}</dd>
         </div>
       )}
-      <div>
-        <dt>Already in Evermatter</dt>
-        <dd>{count(progress.skipped_duplicates)}</dd>
-      </div>
+      {progress.skipped_duplicates > 0 && (
+        <div>
+          <dt>Already there, not added again</dt>
+          <dd>{filesWord(progress.skipped_duplicates)}</dd>
+        </div>
+      )}
       {progress.failed > 0 && (
         <div>
           <dt>Failed</dt>
@@ -287,18 +356,18 @@ function FilingCounts({ filing }: { filing: FilingRecord }) {
   );
 }
 
-/** What an import found in each app export, and once done, how much of it is in the vault. */
-function ExportCounts({ filing }: { filing: FilingRecord }) {
-  const lead = filing.state === "done";
-  return foundExports(filing).map((entry) => {
-    const shortfall = exportShortfall(entry);
+/** While filing: what was found in each app export. Always: what is missing of it. */
+function ExportNotes({ filing }: { filing: FilingRecord }) {
+  const done = filing.state === "done";
+  return filing.exports.map((entry) => {
+    const found = done ? null : exportSentence(entry, false);
+    const shortfall = exportShortfall(entry, done).join(" · ");
+    if (!found && !shortfall) return null;
     return (
-      <Fragment key={entry.format}>
-        <p className={lead ? local.headline : dialog.text} role="status">
-          {exportSentence(entry)}
-        </p>
+      <div key={entry.format} className={local.exportNotes}>
+        {found && <p className={dialog.text}>{found}</p>}
         {shortfall && <p className={dialog.text}>{shortfall}</p>}
-      </Fragment>
+      </div>
     );
   });
 }
@@ -311,17 +380,20 @@ export function LeftOutList({
   total,
   items,
   reasons,
+  word = filesWord(total),
 }: {
   total: number;
   items: { path: string; reason: string }[];
   reasons?: { reason: string; files: number }[];
+  /** The total with its unit, when the list holds more than files. */
+  word?: string;
 }) {
   if (total === 0) return null;
   const shown = items.slice(0, LEFT_OUT_SHOWN);
   const unlisted = total - shown.length;
   return (
     <details className={local.leftOut}>
-      <summary>Left out: {count(total)}</summary>
+      <summary>Left out: {word}</summary>
       <ul>
         {shown.map(({ path, reason }) => (
           <li key={path}>
@@ -432,19 +504,101 @@ function ParkedNext({ filing, importId }: { filing: FilingRecord; importId: stri
 function FinishedLeftOut({ filing }: { filing: FilingRecord }) {
   const { left_out: leftOut, progress } = filing;
   if (!leftOut) {
-    return progress ? <LeftOutList total={progress.left_out} items={[]} /> : null;
+    return progress ? (
+      <LeftOutList
+        total={progress.left_out}
+        items={[]}
+        word={leftOutUnits(filing, progress.left_out).word}
+      />
+    ) : null;
   }
   const reasons = Object.entries(leftOut.by_reason).map(([code, files]) => ({
     reason: leftOutReason(code),
     files,
   }));
+  const total = reasons.reduce((sum, { files }) => sum + files, 0);
   return (
     <LeftOutList
-      total={reasons.reduce((total, { files }) => total + files, 0)}
+      total={total}
+      word={leftOutUnits(filing, total).word}
       items={leftOut.items.map(({ path, code }) => ({ path, reason: leftOutReason(code) }))}
       reasons={reasons}
     />
   );
+}
+
+/** The status text of one read, whether it leads the panel, and what stands below it. */
+function filingPanel(
+  read: FilingRead | null,
+  stagedBytes: number,
+  storage: HomeStorage | null,
+  now: number
+): { status: string; lead?: boolean; body?: ReactNode } {
+  if (!read) return { status: "Reading the filing status…" };
+  const { view, importId } = read;
+  const checked = `checked ${hourMinute(read.readAt)}`;
+  if (!view) return { status: `Filing status could not be read · ${checked}` };
+  if (view.state === "not_offered") {
+    return {
+      status: "Files staged.",
+      body: (
+        <>
+          <ImportReviewHandoff key={importId} importId={importId} />
+          <StagedImportStorage stagedBytes={stagedBytes} storage={storage} now={now} />
+        </>
+      ),
+    };
+  }
+  if (view.state === "unavailable") {
+    return {
+      status: `Filing status unavailable: ${UNAVAILABLE_TITLES[view.reason]} · ${checked}`,
+    };
+  }
+  const filing = view.filing;
+  const { progress } = filing;
+  switch (filing.state) {
+    case "unknown":
+      return {
+        status: `Filing not started · ${checked}`,
+        body: (
+          <details>
+            <summary className={dialog.text}>File with an assistant instead</summary>
+            <ImportReviewHandoff key={importId} importId={importId} />
+          </details>
+        ),
+      };
+    case "discarded":
+      return { status: "Filing stopped: staged files removed" };
+    case "done":
+      return {
+        status: doneSentences(filing).join("\n"),
+        lead: true,
+        body: (
+          <>
+            <ExportNotes filing={filing} />
+            <FilingCounts filing={filing} />
+            <FinishedLeftOut filing={filing} />
+          </>
+        ),
+      };
+    case "working":
+    case "parked":
+      return {
+        status: filing.state === "working" ? "Filing" : pausedTitle(filing),
+        lead: true,
+        body: (
+          <>
+            {filing.state === "parked" && <ParkedNext filing={filing} importId={importId} />}
+            <ExportNotes filing={filing} />
+            {/* Without the stage's size, there is no whole to measure progress against. */}
+            {progress?.total != null && (
+              <Meter value={progress.filed} total={progress.total} label="Filed" />
+            )}
+            <FilingCounts filing={filing} />
+          </>
+        ),
+      };
+  }
 }
 
 /**
@@ -463,89 +617,14 @@ export function ImportFiling({
   storage: HomeStorage | null;
   now: number;
 }) {
-  if (!read) {
-    return (
-      <p className={dialog.text} role="status">
-        Reading the filing status…
+  const { status, lead, body } = filingPanel(read, staged.bytes, storage, now);
+  return (
+    <>
+      {/* One region for every state: a screen reader announces a change of its text, not a new region. */}
+      <p className={lead ? local.headline : dialog.text} role="status">
+        {status}
       </p>
-    );
-  }
-  const { view, importId } = read;
-  if (!view) {
-    return (
-      <p className={dialog.text} role="status">
-        Filing status could not be read · checked {hourMinute(read.readAt)}
-      </p>
-    );
-  }
-  if (view.state === "not_offered") {
-    return (
-      <>
-        <p className={dialog.text} role="status">
-          Files staged.
-        </p>
-        <ImportReviewHandoff key={importId} importId={importId} />
-        <StagedImportStorage stagedBytes={staged.bytes} storage={storage} now={now} />
-      </>
-    );
-  }
-  if (view.state === "unavailable") {
-    return (
-      <p className={dialog.text} role="status">
-        Filing status unavailable: {UNAVAILABLE_TITLES[view.reason]} · checked{" "}
-        {hourMinute(read.readAt)}
-      </p>
-    );
-  }
-  const filing = view.filing;
-  const { progress } = filing;
-  switch (filing.state) {
-    case "unknown":
-      return (
-        <>
-          <p className={dialog.text} role="status">
-            Filing not started · checked {hourMinute(read.readAt)}
-          </p>
-          <details>
-            <summary className={dialog.text}>File with an assistant instead</summary>
-            <ImportReviewHandoff key={importId} importId={importId} />
-          </details>
-        </>
-      );
-    case "discarded":
-      return (
-        <p className={dialog.text} role="status">
-          Filing stopped: staged files removed
-        </p>
-      );
-    case "done":
-      return (
-        <>
-          <ExportCounts filing={filing} />
-          {foundExports(filing).length === 0 && (
-            <p className={local.headline} role="status">
-              {progress ? `Filed ${filedCount(progress)}` : "Filing done"}
-            </p>
-          )}
-          <FilingCounts filing={filing} />
-          <FinishedLeftOut filing={filing} />
-        </>
-      );
-    case "working":
-    case "parked":
-      return (
-        <>
-          <p className={local.headline} role="status">
-            {filing.state === "working" ? "Filing" : pausedTitle(filing)}
-          </p>
-          {filing.state === "parked" && <ParkedNext filing={filing} importId={importId} />}
-          <ExportCounts filing={filing} />
-          {/* Without the stage's size, there is no whole to measure progress against. */}
-          {progress?.total != null && (
-            <Meter value={progress.filed} total={progress.total} label="Filed" />
-          )}
-          <FilingCounts filing={filing} />
-        </>
-      );
-  }
+      {body}
+    </>
+  );
 }
