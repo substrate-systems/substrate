@@ -428,7 +428,12 @@ export default function ViewerClient() {
           signedOut();
           return;
         }
-        setSelected(map?.nodes.find((note) => note.path === result.value.path) ?? null);
+        setSelected(
+          map?.nodes.find(
+            (note) =>
+              note.path === result.value.path || note.path === ref || note.memory_ref === ref
+          ) ?? null
+        );
         setPreview({ note: result.value, lost: false });
         setReader({ ref, note: result.value, lost: false });
         requestAnimationFrame(() => readerHeading.current?.focus());
@@ -559,9 +564,11 @@ export default function ViewerClient() {
                       : `Results for “${query}”`}
               </p>
               {search?.partial && <p>Some search results are unavailable. Try again later.</p>}
-              {searchState === "done" && search?.hits.length === 0 && !search.partial && (
-                <p>No notes found. Try a different word or phrase.</p>
-              )}
+              {search?.cutOff && <p>More notes may match. Try a narrower phrase.</p>}
+              {searchState === "done" &&
+                search?.hits.length === 0 &&
+                !search.partial &&
+                !search.cutOff && <p>No notes found. Try a different word or phrase.</p>}
               {search?.hits.map((hit) => (
                 <button key={hit.ref} type="button" onClick={() => openNote(hit.ref)}>
                   {hit.title ?? "Untitled note"}
@@ -649,12 +656,12 @@ export default function ViewerClient() {
                     ← map
                   </Button>
                   <span>{reader.note?.path}</span>
-                  {reader.note && (
+                  {reader.note?.path && (
                     <Button
                       variant="ghost"
                       onClick={() => {
                         void navigator.clipboard
-                          .writeText(reader.note!.path)
+                          .writeText(reader.note!.path!)
                           .then(() => setCopied(true))
                           .catch(() => setCopied(false));
                       }}
@@ -672,9 +679,16 @@ export default function ViewerClient() {
                         <h1 ref={readerHeading} tabIndex={-1}>
                           {title}
                         </h1>
+                        {reader.note.notes && (
+                          <NoteMarkdown body={reader.note.notes} title={title} onRead={openNote} />
+                        )}
+                        {reader.note.notesCut && <p>These notes are longer than shown.</p>}
                         <NoteMarkdown body={reader.note.body} title={title} onRead={openNote} />
-                        {reader.note.firstPartOnly && (
+                        {reader.note.leftOut === "later_parts" && (
                           <p>This is the first part of a longer text.</p>
+                        )}
+                        {reader.note.leftOut === "readings" && (
+                          <p>What was read from this file is not shown here.</p>
                         )}
                       </>
                     ) : reader.lost ? (

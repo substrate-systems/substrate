@@ -1875,6 +1875,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         ],
         continuation: "next-page",
         partial: true,
+        cutOff: false,
       });
       assert.equal(cell.calls[0]!.tool, "search_memory");
       assert.deepEqual(cell.calls[0]!.arguments, {
@@ -1887,43 +1888,40 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       });
     });
 
-    it("opens a passage by its page and reports a complete search as complete", async () => {
+    it("tells a complete search from one that changed or was cut off", async () => {
       const alice = await owner();
-      const cell = fakeCell(() => ({
-        result: {
-          hits: [
-            {
-              result_type: "semantic_unit",
-              parent_path: "Notes/other.md",
-              parent_title: "Other note",
-              parent_ref: "evermatter://memory/00000000-0000-4000-8000-000000000002",
-              id: "a-passage-is-not-a-page",
-              title: "The passage",
-              excerpt: "A specific finding.",
-            },
-          ],
-        },
-      }));
-      const response = await handleCloudViewerRequest(
-        browserRequest(alice, "POST", "/api/exomem/cloud/viewer/search", {
-          tenantId: alice.tenantId,
-          query: "finding",
-        }),
-        "search",
-        { fetchCell: cell.fetchCell, env: viewerEnv }
-      );
-      assert.equal(response.status, 200);
-      assert.deepEqual((await json(response)).value, {
-        hits: [
-          {
-            ref: "evermatter://memory/00000000-0000-4000-8000-000000000002",
-            title: "Other note",
-            excerpt: "A specific finding.",
-          },
+      const answers = [
+        [{ hits: [] }, { continuation: null, partial: false, cutOff: false }],
+        [
+          { hits: [], more_may_match: false },
+          { continuation: null, partial: false, cutOff: false },
         ],
-        continuation: null,
-        partial: false,
-      });
+        [
+          { hits: [], more_may_match: true, continuation: "next" },
+          { continuation: "next", partial: false, cutOff: false },
+        ],
+        // The ranking's end: more may match, but no further page exists.
+        [
+          { hits: [], more_may_match: true, offset: 80 },
+          { continuation: null, partial: false, cutOff: true },
+        ],
+        [
+          { hits: [], more_may_match: false, list_changed: true },
+          { continuation: null, partial: true, cutOff: false },
+        ],
+      ] as const;
+      for (const [result, shown] of answers) {
+        const response = await handleCloudViewerRequest(
+          browserRequest(alice, "POST", "/api/exomem/cloud/viewer/search", {
+            tenantId: alice.tenantId,
+            query: "finding",
+          }),
+          "search",
+          { fetchCell: fakeCell(() => ({ result })).fetchCell, env: viewerEnv }
+        );
+        assert.equal(response.status, 200);
+        assert.deepEqual((await json(response)).value, { hits: [], ...shown });
+      }
     });
 
     it("reports a refused search, or a result without a page, as unavailable", async () => {
@@ -1972,8 +1970,10 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         path: page.path,
         title: "Example",
         summary: "In short.",
+        notes: null,
+        notesCut: false,
         body: page.body,
-        firstPartOnly: false,
+        leftOut: null,
       };
       const whole = await read();
       assert.equal(whole.status, 200);
@@ -1986,14 +1986,26 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         options: { include_raw: false },
       });
 
-      // A long text comes in parts, without the hash of the whole page.
+      // A long extracted text comes in parts, without the page's path and hash.
+      const part = { ...page, path: undefined, content_hash: undefined };
       answer = {
-        ...page,
-        content_hash: undefined,
+        ...part,
         body_truncated: true,
-        window: { offset: 0, next_offset: 19 },
+        window: { offset: 0, next_offset: 19, total_chars: 40, part: 1, parts: 1 },
+        notes: "A description.",
+        notes_cut: "Longer than shown.",
       };
-      assert.deepEqual((await read()).body.value, { ...shown, firstPartOnly: true });
+      assert.deepEqual((await read()).body.value, {
+        ...shown,
+        path: null,
+        notes: "A description.",
+        notesCut: true,
+        leftOut: "later_parts",
+      });
+
+      // A picture's page leaves out what was read from the picture.
+      answer = { ...part, id: undefined, readings_note: "Left out." };
+      assert.deepEqual((await read()).body.value, { ...shown, path: null, leftOut: "readings" });
 
       // A reply that leaves the text out is not an empty note.
       answer = { ...page, body: undefined };

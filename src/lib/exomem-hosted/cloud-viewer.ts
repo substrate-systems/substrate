@@ -111,50 +111,51 @@ const PageHit = z
     }
     return { ref, title: hit.title || null, excerpt: hit.excerpt || null };
   });
-const UnitHit = z
-  .object({
-    result_type: z.literal("semantic_unit"),
-    parent_path: z.string().min(1),
-    parent_title: z.string().nullish(),
-    parent_ref: z.string().min(1).nullish(),
-    excerpt: z.string(),
-  })
-  .transform((hit) => ({
-    ref: hit.parent_ref ?? hit.parent_path,
-    title: hit.parent_title || null,
-    excerpt: hit.excerpt || null,
-  }));
-// A passage also passes as a page, so its own shape comes first.
 const SearchAnswer = z
   .object({
     result: z.object({
-      hits: z.array(z.union([UnitHit, PageHit])).max(20),
+      hits: z.array(PageHit).max(20),
       continuation: z.string().nullish(),
-      // One sentence for an assistant. It is there only when the server could not search everything.
+      // One sentence for an assistant. It is there when the server could not search everything.
       notice: z.string().nullish(),
+      more_may_match: z.boolean().nullish(),
+      list_changed: z.boolean().nullish(),
     }),
   })
   .transform(({ result }) => ({
     hits: result.hits,
     continuation: result.continuation ?? null,
-    partial: Boolean(result.notice),
+    // A ranking that changed between two pages may repeat a match or miss one.
+    partial: Boolean(result.notice) || result.list_changed === true,
+    // The server's ranking ended before the matches did, and no call can show the rest.
+    cutOff: result.more_may_match === true && !result.continuation,
   }));
 export type ViewerSearch = z.infer<typeof SearchAnswer>;
+// A read of part of a page names it by title and id, without its path.
 const NoteAnswer = z
   .object({
-    path: z.string(),
+    path: z.string().nullish(),
     title: z.string().nullish(),
     body: z.string(),
     frontmatter: z.object({ summary: z.unknown().optional() }),
     body_truncated: z.boolean().nullish(),
+    notes: z.string().nullish(),
+    notes_cut: z.string().nullish(),
+    readings_note: z.string().nullish(),
   })
   .transform((note) => ({
-    path: note.path,
+    path: note.path || null,
     title: note.title || null,
     summary: typeof note.frontmatter.summary === "string" ? note.frontmatter.summary : null,
+    // The page's own notes, such as a description, come beside the first part of a long text.
+    notes: note.notes || null,
+    notesCut: Boolean(note.notes_cut),
     body: note.body,
-    // A long text comes in parts, and this is the first one.
-    firstPartOnly: note.body_truncated === true,
+    leftOut: note.body_truncated
+      ? ("later_parts" as const)
+      : note.readings_note
+        ? ("readings" as const)
+        : null,
   }));
 export type ViewerNote = z.infer<typeof NoteAnswer>;
 

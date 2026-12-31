@@ -69,17 +69,21 @@ Search SHALL use assistant retrieval over titles and text, and note reads SHALL 
 - **WHEN** two admitted definitions use the same relation name
 - **THEN** the viewer preserves their distinct identities and descriptions
 
-#### Scenario: Search returns semantic units or a continuation
+#### Scenario: Search returns pages and a continuation
 
-- **WHEN** assistant retrieval returns its MCP list or envelope with semantic-unit matches
-- **THEN** the viewer uses each source-provided parent reference and title to open the note
-- **AND** a page match opens by its reference, else by its short id, else by its path
-- **AND** it offers the next opaque continuation without discarding existing results
+- **WHEN** assistant retrieval returns matches with a continuation
+- **THEN** each match opens its page by its reference, else by its short id, else by its path
+- **AND** the viewer offers the next opaque continuation without discarding existing results
 
 #### Scenario: Search is still warming
 
-- **WHEN** the source's answer carries a notice that it did not search everything
+- **WHEN** the source's answer carries a notice that it did not search everything, or says that its ranking changed between pages
 - **THEN** the viewer shows that results are incomplete instead of claiming that no notes match
+
+#### Scenario: The ranking ends before the matches do
+
+- **WHEN** the source says that more may match and gives no continuation
+- **THEN** the viewer says that more notes may match and suggests a narrower phrase
 
 ### Requirement: The supplied viewer remains accessible and read-only
 
@@ -93,7 +97,13 @@ Authorization loss SHALL clear that content instead of retaining it as an unreac
 #### Scenario: A note is longer than one answer
 
 - **WHEN** the source returns only the first part of a long text
-- **THEN** the reader shows that part and says that it is the first part
+- **THEN** the reader shows that part with the page's own notes, and says that it is the first part
+- **AND** it opens although the source gives no path
+
+#### Scenario: The source leaves out what was read from a picture
+
+- **WHEN** the source returns a page without the readings of its picture
+- **THEN** the reader shows the page and says that the readings are not shown
 
 #### Scenario: A note contains executable markup
 
