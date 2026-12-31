@@ -84,6 +84,8 @@ it("takes the focus to the title when the confirmation is refused", async () => 
     },
   });
   try {
+    // The refusal can be the echo of a deletion that has started and ended the sign-in.
+    assert.match(document.body.textContent!, /Deletion may have started/);
     assert.ok(document.body.textContent!.includes("request a fresh deletion email"));
     assert.equal(document.activeElement, document.querySelector("h1"));
   } finally {
@@ -152,7 +154,7 @@ for (const [signIn, status, title] of [
 // Catches a server fault shown as a plain error, although the deletion may have been saved.
 for (const [signIn, status, title, said] of [
   ["has ended", 401, "Your sign-in has ended", /Deletion may have started/],
-  ["still works", 200, "Delete your Evermatter?", /That didn’t finish. Try again./],
+  ["still works", 200, "Delete your Evermatter?", /Deletion hasn’t started yet, but it still may/],
 ] as const)
   it(`says what the reread shows after a server fault; the sign-in ${signIn}`, async () => {
     const page = await confirmDeletion({

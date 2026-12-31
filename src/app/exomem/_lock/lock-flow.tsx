@@ -64,7 +64,7 @@ import {
 } from "./lock-api";
 import { enrolPasskeyWrap, unlockPasskeyWrap } from "./passkey-prf";
 import { enrolPassword, passwordStrength, preparePasswordUnlock } from "./password";
-import { lostReply } from "./lock-request";
+import { lostReply, mayBeSaved } from "./lock-request";
 import { useLockGate } from "./use-lock-gate";
 import { useHeldRoot } from "./held-root";
 import styles from "./lock.module.css";
@@ -121,6 +121,13 @@ export function errorText(error: unknown, fallback = lockCopy.failed): string {
 }
 
 type LockGate = ReturnType<typeof useLockGate>;
+
+function holdsCode(status: LockStatus, code: CodeKeyInput) {
+  return status.activeCodeKeys.some(
+    (key) =>
+      key.kind === code.kind && key.version === code.version && key.publicKey === code.publicKey
+  );
+}
 
 async function proofFor<O extends LockCeremonyOperation>(input: {
   cellId: string;
@@ -322,6 +329,7 @@ export function SetupDialog({
   const [password, setPassword] = useState("");
   const [passwordAgain, setPasswordAgain] = useState("");
   const [emailCode, setEmailCode] = useState("");
+  const passedEmailCode = useRef<string | null>(null);
   const appCodes = useAppCodes(status);
   const [passkeys, setPasskeys] = useState<PasskeyView[] | null>(null);
   const [passkeyCandidates, setPasskeyCandidates] = useState<PasskeyEnrolmentCandidate[]>([]);
@@ -556,7 +564,11 @@ export function SetupDialog({
       lockCopy.emailChecking,
       async () => {
         const signal = gate.signal();
-        await passEmailCheck(emailCode);
+        // The server takes a passed code only once, so a retry does not send it again.
+        if (passedEmailCode.current !== emailCode) {
+          await passEmailCheck(emailCode);
+          passedEmailCode.current = emailCode;
+        }
         signal.throwIfAborted();
         const args = {
           recipient: await escrowRecipient(current.root, status.cellId, current.version),
@@ -584,16 +596,33 @@ export function SetupDialog({
           if (signal.aborted) return;
           await onDone();
         } catch (error) {
-          if (!lostReply(error)) throw error;
-          // The lock can be on although the reply never arrived.
-          setMessage(lockCopy.lostReply);
+          // The lock can be on although no answer says so.
+          const lost = lostReply(error);
+          if (lost) setMessage(lockCopy.lostReply);
           const fresh = await onDone();
-          if (signal.aborted || !fresh) return;
-          if (!fresh.enabled) return setMessage(lockCopy.failed);
+          if (signal.aborted) return;
+          // A read of another cell says nothing about this one.
+          if (fresh?.cellId !== status.cellId) {
+            if (lost) return;
+            throw error;
+          }
+          if (!fresh.enabled) {
+            if (lost) return setMessage(lockCopy.lockNotOnYet);
+            throw error;
+          }
+          // Only this window's own recovery code proves that its codes open the vault.
+          const { publicKey } = current.recovery.codeKey;
+          if (!fresh.activeCodeKeys.some((key) => key.publicKey === publicKey))
+            return setMessage(lockCopy.lockFromElsewhere);
         }
         setStep("done");
       },
-      (error) => (errorCode(error) === "FACTOR_REFUSED" ? lockCopy.emailWrong : null)
+      (error) =>
+        errorCode(error) === "FACTOR_REFUSED"
+          ? lockCopy.emailWrong
+          : errorCode(error) === "CEREMONY_EXPIRED"
+            ? lockCopy.emailCodeSpent
+            : null
     );
   }
 
@@ -1197,7 +1226,8 @@ function ManagePassword({
   version: number;
   email: string | null;
   gate: LockGate;
-  onDone: (outcome: "saved" | "unknown") => Promise<void>;
+  /** With an `error`, the method may be saved although the answer does not say so. */
+  onDone: (error?: unknown) => Promise<void>;
   onCancel: () => void;
 }) {
   const [password, setPassword] = useState("");
@@ -1248,11 +1278,11 @@ function ManagePassword({
       });
       if (signal.aborted) return;
       appCodes.passed();
-      await onDone("saved");
+      await onDone();
     } catch (error) {
       if (signal.aborted) return;
-      if (lostReply(error)) return onDone("unknown");
       appCodes.refused(errorCode(error));
+      if (mayBeSaved(error)) return onDone(error);
       setMessage(errorText(error, lockCopy.addMethodFailed));
     } finally {
       if (!signal.aborted) setBusy(false);
@@ -1303,7 +1333,8 @@ function ManagePasskey({
   root: Uint8Array;
   version: number;
   gate: LockGate;
-  onDone: (outcome: "saved" | "unknown") => Promise<void>;
+  /** With an `error`, the method may be saved although the answer does not say so. */
+  onDone: (error?: unknown) => Promise<void>;
   onCancel: () => void;
 }) {
   const [passkeys, setPasskeys] = useState<PasskeyView[] | null>(null);
@@ -1369,11 +1400,11 @@ function ManagePasskey({
       });
       if (signal.aborted) return;
       appCodes.passed();
-      await onDone("saved");
+      await onDone();
     } catch (error) {
       if (signal.aborted) return;
-      if (lostReply(error)) return onDone("unknown");
       appCodes.refused(errorCode(error));
+      if (mayBeSaved(error)) return onDone(error);
       setMessage(errorText(error, lockCopy.addMethodFailed));
     } finally {
       if (!signal.aborted) setBusy(false);
@@ -1423,7 +1454,7 @@ function ManageCode({
   email,
   gate,
   onDone,
-  onLostReply,
+  onUnsettled,
   onCancel,
 }: {
   kind: "recovery" | "contact";
@@ -1433,7 +1464,8 @@ function ManageCode({
   email: string | null;
   gate: LockGate;
   onDone: (codeKey: CodeKeyInput) => Promise<void>;
-  onLostReply?: (codeKey: CodeKeyInput) => Promise<void>;
+  /** The code may be saved although the answer does not say so. */
+  onUnsettled?: (error: unknown, codeKey: CodeKeyInput) => Promise<void>;
   onCancel?: () => void;
 }) {
   const [minted, setMinted] = useState<MintedRecovery | null>(null);
@@ -1509,8 +1541,9 @@ function ManageCode({
       await onDone(minted.codeKey);
     } catch (error) {
       if (signal.aborted) return;
-      if (lostReply(error) && onLostReply) return onLostReply(minted.codeKey);
       appCodes.refused(errorCode(error));
+      const taken = errorCode(error) === "CODE_KEY_CHANGE_REFUSED";
+      if (onUnsettled && (mayBeSaved(error) || taken)) return onUnsettled(error, minted.codeKey);
       setMessage(errorText(error));
     } finally {
       if (!signal.aborted) setBusy(false);
@@ -1658,8 +1691,9 @@ function ManageDialog({
       await onChanged();
     } catch (error) {
       if (signal.aborted) return;
-      if (lostReply(error)) return done("unknown");
       appCodes.refused(errorCode(error));
+      if (mayBeSaved(error))
+        return done(error, (fresh) => !fresh.wraps.some((wrap) => wrap.wrapId === wrapId));
       setMessage(errorText(error));
     } finally {
       if (!signal.aborted) setBusyWrap(null);
@@ -1673,29 +1707,23 @@ function ManageDialog({
     setMode(next);
   }
 
-  async function done(outcome: "saved" | "unknown", minted?: CodeKeyInput) {
+  /** Every saved method has a new wrap, also one that replaces another. */
+  function hasNewWrap(fresh: LockStatus) {
+    return fresh.wraps.some(
+      (wrap) => !status.wraps.some((before) => before.wrapId === wrap.wrapId)
+    );
+  }
+
+  /** Reads the methods after a change. With an `error`, the read tells whether it was saved. */
+  async function done(error?: unknown, saved = hasNewWrap, notYet = lockCopy.notSavedYet) {
     // A new version would mint another code while the saved one was still on screen.
     choose("checking");
     const signal = gate.signal();
     const fresh = await onChanged();
     if (signal.aborted) return;
     setMode("list");
-    if (outcome === "saved") return;
-    if (!fresh) return setMessage(lockCopy.lostReply);
-    if (!minted) {
-      // Every saved method has a new wrap, also one that replaces another.
-      const wraps = (read: LockStatus) => read.wraps.map((wrap) => wrap.wrapId).sort();
-      if (wraps(fresh).join() === wraps(status).join()) setMessage(lockCopy.failed);
-      return;
-    }
-    const active = (code: CodeKeyInput) =>
-      fresh.activeCodeKeys.some(
-        (key) =>
-          key.kind === code.kind && key.version === code.version && key.publicKey === code.publicKey
-      );
-    if (active(minted)) return;
-    const old = status.activeCodeKeys.find((key) => key.kind === minted.kind);
-    setMessage(old && active(old) ? lockCopy.newCodeNotConfirmed : lockCopy.failed);
+    if (error === undefined || (fresh && saved(fresh))) return;
+    setMessage(lostReply(error) && fresh ? notYet : errorText(error));
   }
 
   return (
@@ -1732,8 +1760,10 @@ function ManageDialog({
             version={version}
             email={email}
             gate={gate}
-            onDone={() => done("saved")}
-            onLostReply={(key) => done("unknown", key)}
+            onDone={() => done()}
+            onUnsettled={(error, key) =>
+              done(error, (fresh) => holdsCode(fresh, key), lockCopy.newCodeNotConfirmed)
+            }
             onCancel={() => choose("list")}
           />
         ) : (
@@ -1873,7 +1903,7 @@ export function LostDialog({
           current.sessionId === status.sessionId
         ) {
           if (current.wait?.operation === operation) setStarted(current.wait);
-          else setMessage(lockCopy.failed);
+          else setMessage(lockCopy.notSavedYet);
         }
         return;
       }
@@ -2005,7 +2035,9 @@ export function TenantLockHome({
     try {
       const status = await readLockStatus();
       setRead({ state: "ready", status, stale: false });
-      setWaitNote((note) => (note !== "unknown" ? note : status.wait ? "failed" : "none"));
+      setWaitNote((note) =>
+        note === "unknown" || note === "failed" ? (status.wait ? "failed" : "none") : note
+      );
       return status;
     } catch (error) {
       if (

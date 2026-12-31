@@ -1,4 +1,8 @@
-import { postPrivateJson, serverRefused } from "@/lib/exomem-hosted/hosted-browser";
+import {
+  HostedBrowserError,
+  postPrivateJson,
+  serverRefused,
+} from "@/lib/exomem-hosted/hosted-browser";
 
 // Allow more than the database checkout limit. Deletion also waits for billing and reconciliation.
 export const LOCK_REQUEST_MS = 20_000;
@@ -16,6 +20,17 @@ export async function postLockChange(
     if (serverRefused(error)) throw error;
     throw new TypeError("No complete answer", { cause: error });
   }
+}
+
+/**
+ * Whether the change may have been saved although this answer does not say so. A browser can send
+ * a finished request again by itself; the proof is then used up, so the echo is refused.
+ */
+export function mayBeSaved(error: unknown) {
+  return (
+    lostReply(error) ||
+    (error instanceof HostedBrowserError && error.code === "CEREMONY_PROOF_REFUSED")
+  );
 }
 
 export function lostReply(error: unknown) {

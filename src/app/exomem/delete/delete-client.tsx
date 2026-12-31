@@ -33,6 +33,8 @@ type State = "checking" | "ready" | "deleting" | "pending" | "signed-out" | "unr
 
 const TITLE = "Delete your Evermatter?";
 const LINK_SPENT = "This deletion link is incomplete or has expired.";
+const NOT_STARTED =
+  "Deletion hasn’t started yet, but it still may. If it does, we email you when it is finished.";
 const SIGN_IN_FIRST = "Sign in to Evermatter on this device, then request a fresh deletion email.";
 
 // The page the deletion email opens: what is removed and what is kept, and one confirmation.
@@ -89,8 +91,8 @@ export default function DeleteClient() {
     if (read === "unread") return setState("unread");
     // Another account's sign-in says nothing about this deletion.
     if (read === "ended" || csrfCookie() !== lostSession.current) return signInEnded();
-    // A deletion ends the sign-in in the same step, so the person can try again.
-    setMessage(lockCopy.failed);
+    // A deletion ends the sign-in in the same step, but a request can still be on its way.
+    setMessage(NOT_STARTED);
     setState("ready");
   }
 
@@ -111,11 +113,11 @@ export default function DeleteClient() {
         60_000
       );
     } catch (error) {
-      if (lostReply(error)) {
-        lostSession.current = csrf;
-        // Deletion revokes the session, but a sign-in can also end for other reasons.
-        void readAfterLostReply();
-      }
+      const signedOut = error instanceof HostedBrowserError && error.status === 401;
+      // Deletion revokes the session, but a sign-in can also end for other reasons. A browser can
+      // send the request again by itself, and the echo of a started deletion is a 401.
+      if (signedOut || lostReply(error)) lostSession.current = csrf;
+      if (lostReply(error)) void readAfterLostReply();
       throw error;
     }
   }
@@ -157,7 +159,7 @@ export default function DeleteClient() {
       return null;
     } catch (error) {
       if (error instanceof HostedBrowserError && error.status === 401) {
-        if (lostSession.current !== null) signInEnded();
+        signInEnded();
         return { code: null, text: SIGN_IN_FIRST };
       }
       return {
@@ -204,6 +206,7 @@ export default function DeleteClient() {
             <StepNotice attention announce>
               Deletion may have started. If it has, we email you when it is finished.
             </StepNotice>
+            <StepNote>If you can still sign in, request a fresh deletion email from Home.</StepNote>
           </>
         ) : state === "unread" ? (
           <>

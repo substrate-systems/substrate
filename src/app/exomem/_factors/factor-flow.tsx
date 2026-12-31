@@ -288,6 +288,24 @@ export function FactorFlow({
     return { fresh, home: recovering.current && fresh?.session === "owner" };
   }
 
+  /** After a lost answer to a new method: the card does not hold it, or could not be read. */
+  function showUnsettled(fresh: SecurityCard | null) {
+    const notYet = latest.current.settled.codeKey
+      ? lockCopy.newCodeNotConfirmed
+      : lockCopy.notSavedYet;
+    setStep({ kind: "failed", message: fresh ? notYet : lockCopy.lostReply, retry: true });
+  }
+
+  /** The confirmation of an app that got no clear answer. */
+  const lostApp = useRef<{ id: string; firstFactor: boolean } | null>(null);
+  function showAddedApp(fresh: SecurityCard) {
+    const app = fresh.authenticatorApp;
+    // The card lists an app that still waits for its confirmation too.
+    if (!app?.confirmedAt || app.id !== lostApp.current?.id) return false;
+    setStep({ kind: "app_added", firstFactor: lostApp.current.firstFactor });
+    return true;
+  }
+
   function settle(change: Partial<Settled>) {
     const next = { ...latest.current.settled, ...change };
     latest.current.settled = next;
@@ -387,19 +405,30 @@ export function FactorFlow({
     await onChanged();
   }
 
-  /** Sends a change. When the reply leaves the outcome open, the card tells whether it was made. */
-  async function change(send: () => Promise<void>, made: (fresh: SecurityCard) => boolean) {
+  /**
+   * Sends a change. When the reply leaves the outcome open, the card tells whether it was made. A
+   * browser can send a finished request again by itself, so a refusal can leave it open too.
+   */
+  async function change(
+    send: () => Promise<void>,
+    made: (fresh: SecurityCard) => boolean,
+    { notYet, rereadRefusal }: { notYet: string; rereadRefusal: boolean }
+  ) {
     try {
       await send();
     } catch (error) {
-      if (serverRefused(error)) throw error;
+      const refused = serverRefused(error);
+      if (refused && !rereadRefusal) throw error;
       const fresh = await onChanged("open");
+      // The person may have closed this dialog and opened another one.
+      if (!gate.active()) return;
       if (fresh && made(fresh)) return onClose();
-      const message = fresh ? flowCopy.failed : lockCopy.lostReply;
+      if (refused) throw error;
+      const message = fresh ? notYet : lockCopy.lostReply;
       return setStep({ kind: "failed", message, retry: !!fresh });
     }
     await finish(false);
-    onClose();
+    if (gate.active()) onClose();
   }
 
   /** Removes the task's passkey or app, with the cell's proof and app codes under the lock. */
@@ -409,12 +438,14 @@ export function FactorFlow({
       const { id } = task.passkey;
       await change(
         () => removePasskey(id, lock),
-        (fresh) => !fresh.passkeys.some((key) => key.id === id)
+        (fresh) => !fresh.passkeys.some((key) => key.id === id),
+        { notYet: lockCopy.notSavedYet, rereadRefusal: true }
       );
     } else {
       await change(
         () => removeApp(lock),
-        (fresh) => !fresh.authenticatorApp
+        (fresh) => !fresh.authenticatorApp,
+        { notYet: lockCopy.notSavedYet, rereadRefusal: true }
       );
     }
   }
@@ -429,7 +460,9 @@ export function FactorFlow({
           return send(key);
         }, sent),
       (fresh) =>
-        fresh.codeKeys.some((key) => key.kind === sent.kind && key.version === sent.version)
+        fresh.codeKeys.some((key) => key.kind === sent.kind && key.version === sent.version),
+      // A refusal can mean that another code took the version, so no read turns it into a success.
+      { notYet: lockCopy.newCodeNotConfirmed, rereadRefusal: false }
     );
   }
 
@@ -483,6 +516,7 @@ export function FactorFlow({
               if (fresh && refused && options.rp.id) {
                 signalUnknownCredential(options.rp.id, response.id);
               }
+              if (!home && !refused) return showUnsettled(fresh);
               if (!home) throw error;
             }
             // The save that lost its reply also ended the recovery.
@@ -498,9 +532,12 @@ export function FactorFlow({
           });
           return;
         }
-        case "add_app":
+        case "add_app": {
+          const { fresh } = lostApp.current ? await readOutcome("open") : { fresh: null };
+          if (fresh && showAddedApp(fresh)) return;
           setStep({ kind: "app", enrolment: await startApp() });
           return;
+        }
         case "remove_passkey":
         case "remove_app":
           return await removeWith(null);
@@ -511,7 +548,8 @@ export function FactorFlow({
         case "remove_contact":
           return await change(
             () => revokeCodeKey(task.codeKeyId),
-            (fresh) => !fresh.codeKeys.some((key) => key.id === task.codeKeyId)
+            (fresh) => !fresh.codeKeys.some((key) => key.id === task.codeKeyId),
+            { notYet: lockCopy.notSavedYet, rereadRefusal: true }
           );
         case "rename_passkey":
           return;
@@ -705,12 +743,22 @@ export function FactorFlow({
               return "done";
             } catch (error) {
               if (!gate.active()) return "done";
-              // The confirmation that lost its reply can have ended the recovery.
-              if (recovering.current && !serverRefused(error)) {
-                if ((await readOutcome("open")).home) {
-                  onRecovered();
-                  return "done";
-                }
+              // The app can be saved although the answer does not say so, and with it a recovery
+              // can have ended.
+              lostApp.current = {
+                id: step.enrolment.authenticatorId,
+                firstFactor: !hasFactor(latest.current.card),
+              };
+              const { fresh, home } = await readOutcome("open");
+              if (!gate.active()) return "done";
+              if (home) {
+                onRecovered();
+                return "done";
+              }
+              if (fresh && showAddedApp(fresh)) return "done";
+              if (!serverRefused(error)) {
+                showUnsettled(fresh);
+                return "done";
               }
               const refused = refusalCode(error);
               if (refused === "FACTOR_REFUSED") return "wrong";

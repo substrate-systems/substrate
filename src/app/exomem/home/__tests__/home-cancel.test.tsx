@@ -249,13 +249,13 @@ const oldCode = { kind: "recovery", version: 1, publicKey: "ef".repeat(32) };
 const otherCode = { ...replacement, publicKey: "cd".repeat(32) };
 // What the reread shows after the reply is lost, and what the list then says; null is no message.
 for (const [method, outcome, change, message] of [
-  ["password", "is unchanged", {}, lockCopy.failed],
-  ["passkey", "is unchanged", {}, lockCopy.failed],
-  ["remove", "is unchanged", {}, lockCopy.failed],
+  ["password", "is unchanged", {}, lockCopy.notSavedYet],
+  ["passkey", "is unchanged", {}, lockCopy.notSavedYet],
+  ["remove", "is unchanged", {}, lockCopy.notSavedYet],
   ["remove", "has the change", { wraps: [] }, null],
   ["code", "has the change", { activeCodeKeys: [replacement] }, null],
   ["code", "is unchanged", {}, lockCopy.newCodeNotConfirmed],
-  ["code", "has another new code", { activeCodeKeys: [otherCode] }, lockCopy.failed],
+  ["code", "has another new code", { activeCodeKeys: [otherCode] }, lockCopy.newCodeNotConfirmed],
   ["code", "can’t be read", null, lockCopy.lostReply],
 ] as const) {
   it(`a lost Manage ${method} reply returns to the list when the lock ${outcome}`, async () => {
@@ -273,11 +273,43 @@ for (const [method, outcome, change, message] of [
     assert.ok(!page.button(lockCopy.confirm));
     await reread(change ? success({ ...before, ...change }) : Response.json({}, { status: 503 }));
     assert.ok(page.button(lockCopy.replaceRecovery));
-    for (const text of [lockCopy.lostReply, lockCopy.failed, lockCopy.newCodeNotConfirmed])
+    for (const text of [
+      lockCopy.lostReply,
+      lockCopy.failed,
+      lockCopy.notSavedYet,
+      lockCopy.newCodeNotConfirmed,
+    ])
       assert.equal(page.text().includes(text), text === message, text);
     assert.equal(page.posts.filter((path) => path === request).length, 1);
   });
 }
+
+// Catches a refusal of the browser's own second copy shown as a failure of the finished change.
+for (const [method, change] of [
+  ["password", { wraps: [...status.wraps, { method: "password", wrapId: "new" }] }],
+  ["remove", { wraps: [] }],
+  ["code", { activeCodeKeys: [replacement] }],
+] as const)
+  for (const saved of [true, false])
+    it(`a used-up proof for Manage ${method} asks the lock, which ${saved ? "has" : "lacks"} the change`, async () => {
+      const request = lock + (method === "remove" ? "/wraps/remove" : "/wraps");
+      const before = { ...status, activeCodeKeys: [oldCode] };
+      const page = await open(before);
+      const answer = page.pause(request);
+      prepare.resolve();
+      sign.resolve();
+      await manage(page, method);
+      const reread = page.pause(lock);
+      await answer(
+        Response.json(
+          { success: false, error: { code: "CEREMONY_PROOF_REFUSED", message: "used" } },
+          { status: 403 }
+        )
+      );
+      await reread(success({ ...before, ...(saved ? change : {}) }));
+      assert.ok(page.button(lockCopy.replaceRecovery));
+      assert.equal(page.text().includes(lockCopy.proofRefused), !saved);
+    });
 
 async function finalStep() {
   const page = await open({ ...status, enabled: false, wraps: [] });
@@ -347,7 +379,7 @@ for (const read of ["finishes setup", "fails"]) {
     await answer(new TypeError("lost reply"));
     assert.ok(page.text().includes(lockCopy.lostReply));
     if (read === "finishes setup") {
-      await reread(success({ ...status, wait: null }));
+      await reread(success({ ...status, activeCodeKeys: [replacement], wait: null }));
       assert.ok(
         document.querySelector("dialog[open]")!.textContent!.includes(lockCopy.enabledBody)
       );
@@ -363,20 +395,47 @@ for (const read of ["finishes setup", "fails"]) {
   });
 }
 
-for (const on of [true, false]) {
-  it(`after a server fault, enabling says what the reread shows: the lock is ${on ? "on" : "off"}`, async () => {
+for (const [shows, read, message] of [
+  ["it on with this window's codes", { activeCodeKeys: [replacement] }, lockCopy.enabledBody],
+  ["it on with other codes", { activeCodeKeys: [otherCode] }, lockCopy.lockFromElsewhere],
+  ["it off", { enabled: false }, lockCopy.lockNotOnYet],
+  [
+    "another account's lock",
+    { cellId: "zyxwvutsrqponm23", activeCodeKeys: [replacement] },
+    lockCopy.lostReply,
+  ],
+] as const) {
+  it(`after a server fault, enabling the lock says what the reread shows: ${shows}`, async () => {
     const page = await finalStep();
     const answer = page.pause(lock + "/enable");
     await page.submit(lockCopy.emailCheck);
     const reread = page.pause(lock);
     await answer(Response.json({ error: { code: "INTERNAL_ERROR" } }, { status: 500 }));
-    await reread(success({ ...status, enabled: on, wait: null }));
-    const shown = document.querySelector("dialog[open]")!.textContent!;
-    assert.equal(shown.includes(lockCopy.enabledBody), on);
-    assert.equal(shown.includes(lockCopy.failed), !on);
-    assert.ok(!shown.includes(lockCopy.lostReply));
+    await reread(success({ ...status, ...read, wait: null }));
+    const shown = document.querySelector("dialog[open]")?.textContent ?? "";
+    for (const text of [
+      lockCopy.enabledBody,
+      lockCopy.lockFromElsewhere,
+      lockCopy.lockNotOnYet,
+      lockCopy.lostReply,
+      lockCopy.failed,
+    ])
+      assert.equal(shown.includes(text), text === message, text);
   });
 }
+
+it("a retry of enabling the lock does not send the spent email code again", async () => {
+  const page = await finalStep();
+  const answer = page.pause(lock + "/enable");
+  await page.submit(lockCopy.emailCheck);
+  const reread = page.pause(lock);
+  await answer(Response.json({ error: { code: "INTERNAL_ERROR" } }, { status: 500 }));
+  await reread(success({ ...status, enabled: false, wait: null }));
+  await page.submit(lockCopy.emailCheck);
+  const sent = (path: string) => page.posts.filter((post) => post === path).length;
+  assert.equal(sent(lock + "/enable"), 2);
+  assert.equal(sent(factors + "/email-check/pass"), 1);
+});
 
 for (const stage of ["status", "signature", "sent"]) {
   const outcome = stage === "sent" ? "waits for the reply" : "sends no confirmation";
