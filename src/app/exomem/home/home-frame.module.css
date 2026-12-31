@@ -86,9 +86,11 @@
   height: 18px;
 }
 
-/* Its own flow, so that a page that goes stands to the pixel where it stood. */
+/* Its own flow, so that a page that goes stands to the pixel where it stood. Its layers stay its
+   own: none of them reaches over the header's menu. */
 .main {
   position: relative;
+  isolation: isolate;
   display: flow-root;
   flex: none;
   width: 100%;

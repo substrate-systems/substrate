@@ -352,6 +352,35 @@ for (const answered of [true, false])
     expect(await ownersData()).toBe(0);
   });
 
+test("the theme's menu opens over every page of Home, to the edge of each row", async ({
+  page,
+}) => {
+  const owner = await createOwner();
+  for (const platform of ["claude", "openai"] as const) await connectApp(owner, { platform });
+  for (const folder of ["", "/apps", "/settings"] as const) {
+    await openHome(page, owner, folder);
+    await page.getByRole("button", { name: /^Theme: / }).click();
+    const rows = page.getByRole("menuitemradio");
+    await expect(rows).toHaveCount(3);
+    // The menu comes in with a motion: what lies on top is asked again until it stands.
+    await expect
+      .poll(() =>
+        rows.evaluateAll((all) =>
+          all.every((row) => {
+            const box = row.getBoundingClientRect();
+            return [box.top + 2, box.bottom - 2].every((y) =>
+              [box.left + 6, box.right - 6].every((x) =>
+                row.contains(document.elementFromPoint(x, y))
+              )
+            );
+          })
+        )
+      )
+      .toBe(true);
+    await page.keyboard.press("Escape");
+  }
+});
+
 test("with Live view on, new activity highlights only its authenticated app for three seconds", async ({
   page,
 }) => {
