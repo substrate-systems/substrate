@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Switch } from "@/components/exomem/Switch";
 import { Collapse } from "@/components/exomem/Transitions";
+import { HOME_CONNECTED_SERVICES_ANCHOR } from "@/lib/exomem/home-anchors";
 import type { SoundiizSwitch } from "@/lib/exomem/cloud-source-connection-contract";
 import { productHref } from "@/lib/exomem/product-href";
 import { changeSoundiiz, NOT_RELEASED, readSoundiiz, SignedOutError } from "./home-api";
+import { Section } from "./home-chrome";
 import { HomeListening } from "./home-listening";
 import styles from "./home.module.css";
 
@@ -17,21 +19,29 @@ const UNCONFIRMED =
 type RowProps = {
   csrfToken: string;
   onSignedOut: () => void;
-  /** Says whether the row shows, so the heading shows only over a row. */
+  /** Says whether the row shows, so the section shows only with a row. */
   onShown: (shown: boolean) => void;
 };
 
-/** The services a person connects or turns on, under one heading that shows only with a row. */
+/** The services a person connects or turns on, in one section that shows only with a row. */
 export function HomeConnectedServices({ csrfToken, onSignedOut }: Omit<RowProps, "onShown">) {
   const [listening, setListening] = useState(false);
   const [soundiiz, setSoundiiz] = useState(false);
   const owner = { csrfToken, onSignedOut };
+  const shown = listening || soundiiz;
+  const jumped = useRef(false);
+  useEffect(() => {
+    // A link to this section: it has no place on the page until one of its rows shows.
+    if (!shown || jumped.current) return;
+    jumped.current = true;
+    if (window.location.hash === `#${HOME_CONNECTED_SERVICES_ANCHOR}`)
+      document.getElementById(HOME_CONNECTED_SERVICES_ANCHOR)?.scrollIntoView();
+  }, [shown]);
   return (
-    <>
-      {(listening || soundiiz) && <h3 className={styles.rowsTitle}>Connected services</h3>}
+    <Section id={HOME_CONNECTED_SERVICES_ANCHOR} title="Connected services" hidden={!shown}>
       <HomeListening {...owner} onShown={setListening} />
       <HomeSoundiiz {...owner} onShown={setSoundiiz} />
-    </>
+    </Section>
   );
 }
 
@@ -88,16 +98,15 @@ function HomeSoundiiz({ csrfToken, onSignedOut, onShown }: RowProps) {
   }
 
   return (
-    <div className={styles.rowGroup}>
-      <div className={styles.switchRow}>
-        <Switch
-          label="Send playlists to Soundiiz"
-          description={`${turning ? `Turning ${turning}…` : state === "on" ? "On." : "Off."} ${SENDS}`}
-          checked={state === "on"}
-          busy={turning !== null}
-          onChange={(on) => void change(on)}
-        />
-      </div>
+    <>
+      <Switch
+        surface="panel"
+        label="Send playlists to Soundiiz"
+        description={`${turning ? `Turning ${turning}…` : state === "on" ? "On." : "Off."} ${SENDS}`}
+        checked={state === "on"}
+        busy={turning !== null}
+        onChange={(on) => void change(on)}
+      />
       <div className={styles.inlineStatus}>
         <a className={styles.inlineButton} href={productHref("/exomem/privacy#providers")}>
           What Soundiiz gets
@@ -108,6 +117,6 @@ function HomeSoundiiz({ csrfToken, onSignedOut, onShown }: RowProps) {
           {failure}
         </div>
       </Collapse>
-    </div>
+    </>
   );
 }

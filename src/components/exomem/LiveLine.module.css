@@ -44,26 +44,35 @@
   }
 }
 
-/* Home's status line (Home board .lv / .lvt): a 6 px dot without glow on a slower pulse,
-   Plex Mono 12 in the board's muted ink (--fg-secondary), and each new event's text fades
-   in. A line that wraps on a phone keeps its dot centred on the first line. */
+/* Home's status line: the approved Home's text size, a dot at rest and the app's sign. The dot
+   takes the amber only while the event is new. A line that wraps on a phone keeps both on its
+   first line, and each new event's text fades in. */
 .home {
   align-items: flex-start;
   gap: 8px;
-  font-size: 12px;
-  color: var(--fg-secondary);
+  color: var(--fg-body);
+  font: 400 15px/24px var(--font-sans-exo);
 }
 
 .home .dot {
-  width: 6px;
-  height: 6px;
-  margin-top: calc((1lh - 6px) / 2);
+  margin-top: calc((1lh - 7px) / 2);
   box-shadow: none;
   animation: hpLv 2.4s ease-in-out infinite;
 }
 
+.home.paused .dot {
+  background: var(--fg-secondary);
+  animation: none;
+}
+
+.home .glyph {
+  height: 1lh;
+  display: grid;
+  align-items: center;
+}
+
 .home .text {
-  animation: hpIn 0.5s ease both;
+  animation: hpIn 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
 /* Home-Page · hpLv 2.4s ease-in-out infinite — live line dot */
@@ -77,15 +86,22 @@
   }
 }
 
-/* Home-Page · hpIn .5s ease both — live line text fades in */
+/* Home-Page · hpIn .5s — live line text fades in */
 @keyframes hpIn {
   from {
     opacity: 0;
-    transform: translateY(3px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
     transform: none;
+  }
+}
+
+@media (max-width: 699px) {
+  .home {
+    font-size: 14px;
+    line-height: 21px;
   }
 }
 

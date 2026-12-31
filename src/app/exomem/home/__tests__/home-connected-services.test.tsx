@@ -42,8 +42,12 @@ async function services(reads: Answer[], answers: Answer[] = [], listening: Answ
       control()!.click();
     });
   const shown = () => page.until(control, "the switch");
+  const heading = () =>
+    [...page.dom.window.document.querySelectorAll("section:not([hidden]) > h2")].some(
+      (element) => element.textContent === HEADING
+    );
   const calls = () => page.requests.filter((path) => path === SOUNDIIZ).length;
-  return { ...page, posts, control, state, press, shown, calls };
+  return { ...page, posts, control, state, press, shown, heading, calls };
 }
 
 describe("Home's connected services", () => {
@@ -54,20 +58,34 @@ describe("Home's connected services", () => {
       "both reads"
     );
     assert.equal(page.control(), undefined);
-    assert.ok(!page.text().includes(HEADING));
+    assert.ok(!page.heading());
   });
 
   it("shows the heading over the Soundiiz switch alone", async () => {
     const alone = await services([OFF]);
     await alone.shown();
-    assert.ok(alone.text().includes(HEADING));
+    assert.ok(alone.heading());
     assert.ok(!alone.text().includes("Listening history"));
+  });
+
+  it("a link to it scrolls there once it shows", async () => {
+    const page = await services([OFF]);
+    const targets: string[] = [];
+    page.dom.window.HTMLElement.prototype.scrollIntoView = function () {
+      targets.push(this.id);
+    };
+    await page.show(false);
+    window.history.replaceState(null, "", "#connected-services");
+    await page.show(true);
+    await page.shown();
+    assert.deepEqual(targets, ["connected-services"]);
+    assert.ok(!document.getElementById("connected-services")!.hidden);
   });
 
   it("shows the heading over listening history alone", async () => {
     const page = await services([NOT_OFFERED], [], { body: { state: "not_connected" } });
     await page.until(() => page.text().includes("Listening history"), "the row");
-    assert.ok(page.text().includes(HEADING));
+    assert.ok(page.heading());
     assert.equal(page.control(), undefined);
   });
 
@@ -122,7 +140,7 @@ describe("Home's connected services", () => {
     await page.shown();
     await page.press();
     await page.until(() => page.control() === undefined, "no switch");
-    assert.ok(!page.text().includes(HEADING));
+    assert.ok(!page.heading());
   });
 
   for (const [from, read] of [

@@ -19,6 +19,7 @@ import {
   type SourceConnectionChange,
 } from "./home-api";
 import { dayMonthYear } from "./home-format";
+import { Row } from "./home-rows";
 import dialog from "./home-storage.module.css";
 import styles from "./home.module.css";
 
@@ -261,23 +262,22 @@ export function HomeListening({
   }
 
   return (
-    <div className={styles.rowGroup}>
-      <div className={styles.row}>
-        <div className={styles.rowText}>
-          <span className={styles.rowTitle}>Listening history</span>
-          <span className={styles.rowBody}>
-            {view.state === "unavailable"
-              ? "We can’t check your ListenBrainz connection right now."
-              : view.state === "connected"
-                ? `ListenBrainz, connected as ${view.account}`
-                : view.state === "expired"
-                  ? `Your ListenBrainz connection as ${view.account} has run out. Connect again to go on.`
-                  : "Save the music you play, from ListenBrainz."}
-          </span>
-        </div>
+    <>
+      <Row
+        title="Listening history"
+        meta={
+          view.state === "unavailable"
+            ? "We can’t check your ListenBrainz connection right now."
+            : view.state === "connected"
+              ? `ListenBrainz, connected as ${view.account}`
+              : view.state === "expired"
+                ? `Your ListenBrainz connection as ${view.account} has run out. Connect again to go on.`
+                : "Save the music you play, from ListenBrainz."
+        }
+      >
         {view.state === "unavailable" && (
           <Button
-            size="account"
+            size="row"
             working={busy === "read"}
             onClick={async () => {
               setBusy("read");
@@ -290,7 +290,7 @@ export function HomeListening({
         )}
         {connected?.offered && (
           <Button
-            size="account"
+            size="row"
             working={busy === "start"}
             disabled={busy !== null}
             onClick={() => void startAgain()}
@@ -299,34 +299,29 @@ export function HomeListening({
           </Button>
         )}
         {(view.state === "not_connected" || view.state === "expired") && (
-          <Button size="account" onClick={() => open("form")}>
+          <Button size="row" onClick={() => open("form")}>
             {view.state === "expired" ? "Connect again…" : "Connect…"}
           </Button>
         )}
-      </div>
+      </Row>
       {connected && (
-        <div className={`${styles.row} ${styles.appRow}`}>
-          <div className={styles.rowText}>
-            <span className={styles.rowMeta}>
-              {`${connected.expiresSoon ? "Runs out" : "Connected until"} ${dayMonthYear(connected.expiresAt)}`}
-            </span>
-          </div>
-          <div className={styles.rowActions}>
-            {connected.offered && connected.expiresSoon && (
-              <Button size="account" disabled={busy !== null} onClick={() => open("form")}>
-                Connect again…
-              </Button>
-            )}
-            <button
-              type="button"
-              className={styles.linkButton}
-              disabled={busy !== null}
-              onClick={() => open("disconnect")}
-            >
-              Disconnect…
-            </button>
-          </div>
-        </div>
+        <Row
+          title={`${connected.expiresSoon ? "Runs out" : "Connected until"} ${dayMonthYear(connected.expiresAt)}`}
+        >
+          {connected.offered && connected.expiresSoon && (
+            <Button size="row" disabled={busy !== null} onClick={() => open("form")}>
+              Connect again…
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="row"
+            disabled={busy !== null}
+            onClick={() => open("disconnect")}
+          >
+            Disconnect…
+          </Button>
+        </Row>
       )}
       <Collapse open={message !== null}>
         <div className={styles.inlineStatus} role={message?.error ? "alert" : "status"}>
@@ -343,14 +338,7 @@ export function HomeListening({
         </div>
       </Collapse>
 
-      <Modal
-        open={step === "form"}
-        onClose={close}
-        title="Connect ListenBrainz"
-        width={420}
-        placement="top"
-        phoneFullWidth
-      >
+      <Modal open={step === "form"} onClose={close} title="Connect ListenBrainz" placement="side">
         <form
           className={dialog.content}
           onSubmit={(event: FormEvent<HTMLFormElement>) => {
@@ -414,9 +402,7 @@ export function HomeListening({
         open={step === "question"}
         onClose={close}
         title="Is this a new name?"
-        width={420}
-        placement="top"
-        phoneFullWidth
+        placement="side"
       >
         {question && (
           <>
@@ -450,9 +436,7 @@ export function HomeListening({
         open={step === "disconnect"}
         onClose={close}
         title="Disconnect ListenBrainz?"
-        width={400}
-        placement="top"
-        phoneFullWidth
+        placement="side"
       >
         <p className={styles.dialogText}>
           Your saved plays stay in your vault. Evermatter stops asking ListenBrainz within five
@@ -475,6 +459,6 @@ export function HomeListening({
           Cancel
         </Button>
       </Modal>
-    </div>
+    </>
   );
 }

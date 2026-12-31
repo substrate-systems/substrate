@@ -41,6 +41,47 @@
   font-size: 12.5px;
 }
 
+/* Home's pane (the approved Home, .op). The radio stays there for the keys and the reader. */
+.stacked {
+  position: relative;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 13px 15px;
+  border-color: var(--exo-border-card);
+  border-radius: 11px;
+  transition: border-color var(--dur-hover) ease;
+}
+
+.stacked:has(input:checked) {
+  box-shadow: inset 0 0 0 1px var(--fg-primary);
+}
+
+.stacked input {
+  position: absolute;
+  opacity: 0;
+}
+
+.stacked:has(input:focus-visible) {
+  border-color: var(--exo-amber);
+  box-shadow: 0 0 0 3px var(--exo-focus-ring);
+}
+
+.stacked .label {
+  font: 500 16px/24px var(--font-sans-exo);
+}
+
+.stacked .detail {
+  color: var(--fg-secondary);
+  font: 400 13px/20px var(--font-mono-exo);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .stacked:hover {
+    border-color: var(--fg-primary);
+  }
+}
+
 @media (forced-colors: active) {
   .row input {
     appearance: auto;

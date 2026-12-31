@@ -649,19 +649,19 @@ describe(
         const relisted = await listOwnerApps(owner);
         assert.equal(relisted.apps[0]?.context, "coding");
         // The gateway's own lookup reads the stored context, not the redirects.
-        const authority = await findCloudOAuthAccessToken(
-          connection.accessDigest,
-          [CLOUD_RESOURCE]
-        );
+        const authority = await findCloudOAuthAccessToken(connection.accessDigest, [
+          CLOUD_RESOURCE,
+        ]);
         assert.equal(authority?.client.clientContext, "coding");
 
         // The stored choice sits on the grant, so a metadata re-registration
         // of the shared client row never touches it. The fixture inserted the
         // row directly; the re-registration path only rewrites rows its own
         // auto-registration wrote.
-        await pool!.query("UPDATE exomem_oauth_clients SET auto_registered = true WHERE client_id = $1", [
-          client.clientId,
-        ]);
+        await pool!.query(
+          "UPDATE exomem_oauth_clients SET auto_registered = true WHERE client_id = $1",
+          [client.clientId]
+        );
         assert.ok(
           await registerAdmittedCimdClient(client.clientId, {
             fetchCimd: async () => ({
@@ -697,10 +697,9 @@ describe(
         // choice, because the choice lives on A's grant, not the shared row.
         assert.equal((await listOwnerApps(ownerA)).apps[0]?.context, "coding");
         assert.equal((await listOwnerApps(ownerB)).apps[0]?.context, "conversation");
-        const authorityB = await findCloudOAuthAccessToken(
-          connectionB.accessDigest,
-          [CLOUD_RESOURCE]
-        );
+        const authorityB = await findCloudOAuthAccessToken(connectionB.accessDigest, [
+          CLOUD_RESOURCE,
+        ]);
         assert.equal(authorityB?.client.clientContext, "conversation");
         const stored = await pool!.query(
           "SELECT client_context FROM exomem_oauth_clients WHERE client_id = $1",
@@ -736,9 +735,7 @@ describe(
         }
 
         // A disconnected app is no live grant; the same indistinguishable 404.
-        const disconnected = await disconnectRoute(
-          ...disconnectRequest(owner, second.grantId)
-        );
+        const disconnected = await disconnectRoute(...disconnectRequest(owner, second.grantId));
         assert.equal(disconnected.status, 200);
         const revoked = await contextRoute(
           ...contextRequest(owner, second.grantId, { context: "conversation" })
@@ -936,13 +933,14 @@ describe(
 
           assert.deepEqual(
             apps
-              .map(({ id, displayName, displayNameSource, kind, context, redirectHosts }) => ({
-                id,
-                displayName,
-                displayNameSource,
-                kind,
-                context,
-                redirectHosts,
+              .map((app) => ({
+                id: app.id,
+                displayName: app.displayName,
+                displayNameSource: app.displayNameSource,
+                kind: app.kind,
+                context: app.context,
+                redirectHosts: app.redirectHosts,
+                redirectSchemes: app.redirectSchemes,
               }))
               .sort((a, b) => a.id.localeCompare(b.id)),
             [
@@ -953,6 +951,7 @@ describe(
                 kind: "web",
                 context: "conversation",
                 redirectHosts: [new URL(named.redirectUri).hostname],
+                redirectSchemes: [],
               },
               {
                 id: grants.platformOnly,
@@ -961,6 +960,7 @@ describe(
                 kind: "web",
                 context: "conversation",
                 redirectHosts: [new URL(platformOnly.redirectUri).hostname],
+                redirectSchemes: [],
               },
               {
                 id: grants.operatorNamed,
@@ -969,6 +969,7 @@ describe(
                 kind: "web",
                 context: "conversation",
                 redirectHosts: ["cli.example.test"],
+                redirectSchemes: [],
               },
               {
                 id: grants.local,
@@ -977,6 +978,7 @@ describe(
                 kind: "local",
                 context: "coding",
                 redirectHosts: ["127.0.0.1"],
+                redirectSchemes: [],
               },
               {
                 id: grants.privateUse,
@@ -985,6 +987,7 @@ describe(
                 kind: "web",
                 context: "conversation",
                 redirectHosts: ["xclaude"],
+                redirectSchemes: ["xclaude"],
               },
             ].sort((a, b) => a.id.localeCompare(b.id))
           );

@@ -2,7 +2,7 @@
  * The person's Home switch for sending playlists to Soundiiz, as the gateway applies it to one call.
  * Off, or a switch that could not be read, answers the call here and the cell never sees it.
  */
-import { HOME_YOUR_DATA_ANCHOR } from "../lib/exomem/home-anchors";
+import { HOME_CONNECTED_SERVICES_ANCHOR } from "../lib/exomem/home-anchors";
 import {
   exomemHomeUrl,
   exomemPublicBaseUrlFromEnv,
@@ -28,7 +28,7 @@ export async function readSoundiizSwitch(
     if (await isOn(tenantId)) return { on: true };
     const home = exomemHomeUrl(
       personFacingAppOrigin(exomemPublicBaseUrlFromEnv()),
-      HOME_YOUR_DATA_ANCHOR
+      HOME_CONNECTED_SERVICES_ANCHOR
     );
     error = {
       code: "CONNECTED_SOURCE_NOT_TURNED_ON",

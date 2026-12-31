@@ -1,4 +1,4 @@
-import { expect } from "@playwright/test";
+import { expect, type Locator } from "@playwright/test";
 import { lockedCellRoutes } from "../../src/app/exomem/home/__tests__/home-lock-fixture";
 import { createOwner, signIn, test } from "./seed";
 
@@ -9,11 +9,10 @@ test("both Resubscribe actions take the owner to Setup", async ({ page }) => {
   await page.route("**/exomem/setup", (route) =>
     route.fulfill({ contentType: "text/html", body: "Setup" })
   );
-  const actions = page.getByRole("button", { name: "Resubscribe", exact: true });
-  for (const index of [0, 1]) {
-    await page.goto("/exomem/home");
-    await expect(actions).toHaveCount(2);
-    await actions.nth(index).click();
+  // One in the notice on Overview, and one in the plan's row.
+  for (const folder of ["", "/settings"]) {
+    await page.goto(`/exomem/home${folder}`);
+    await page.getByRole("button", { name: /Resubscribe$/ }).click();
     await expect(page).toHaveURL(/\/exomem\/setup$/);
   }
 });
@@ -61,21 +60,34 @@ test("closing sign-in and lock dialogs gives the keyboard back to the opener", a
   });
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const dialog = page.getByRole("dialog");
-  async function escapeTo(name: string, title: RegExp) {
-    await button(name).press("Enter");
+  /** Esc ends the dialog alone: what it came from shows again, with the focus on its opener. */
+  async function escapeTo(opener: Locator, title: RegExp, section?: string) {
+    await opener.press("Enter");
     await expect(dialog).toHaveAccessibleName(title);
     await page.keyboard.press("Escape");
-    await expect(dialog).toHaveCount(0);
-    await expect(button(name)).toBeFocused();
+    if (section) await expect(dialog).toHaveAccessibleName(section);
+    else await expect(dialog).toHaveCount(0);
+    await expect(opener).toBeFocused();
   }
   await page.goto("/exomem/home");
-  await escapeTo("Remove the authenticator app", /Remove the authenticator/);
-  await escapeTo("Check a factor", /Confirm it’s you/);
-  await escapeTo("Set up the lock", /Before you lock/);
+  await escapeTo(button("Check a factor"), /Confirm it’s you/);
+
+  await page.goto("/exomem/home/settings");
+  const signInRow = page.getByRole("button", { name: /^Sign-in/ });
+  await signInRow.press("Enter");
+  await escapeTo(button("Remove the authenticator app"), /Remove the authenticator/, "Sign-in");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(signInRow).toBeFocused();
+
+  const lockRow = page.getByRole("button", { name: /^Tenant lock/ });
+  await lockRow.press("Enter");
+  await escapeTo(button("Set up the lock"), /Before you lock/, "Tenant lock");
 
   enabled = true;
   await page.reload();
-  await escapeTo("Unlock…", /Unlock your vault/);
+  await lockRow.press("Enter");
+  await escapeTo(button("Unlock…"), /Unlock your vault/, "Tenant lock");
   await button("Unlock…").press("Enter");
   await button("I lost every unlock method").click();
   await expect(dialog).toHaveAccessibleName(/Request without an unlock secret/);

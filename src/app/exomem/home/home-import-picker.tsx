@@ -46,26 +46,6 @@ export function droppedItems(data: DataTransfer): Promise<PickedItem[]> {
   return entries ? pickedFromEntries(entries) : Promise.resolve(pickedFromFiles([...data.files]));
 }
 
-function UploadMark() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="26"
-      height="26"
-      aria-hidden="true"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={local.mark}
-    >
-      <path d="M12 15V4M7.5 8.5 12 4l4.5 4.5" />
-      <path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
-    </svg>
-  );
-}
-
 /**
  * Where the person adds files: a drop zone that also opens the pickers.
  * On a phone, the file picker can open the photo library.
@@ -132,7 +112,6 @@ export function ImportPicker({
         onPick(droppedItems(event.dataTransfer));
       }}
     >
-      {!compact && <UploadMark />}
       <span className={local.dropTitle}>
         {again ? (
           "Choose the same files again"
@@ -143,7 +122,7 @@ export function ImportPicker({
           </>
         ) : (
           <>
-            <span className={local.fine}>Drop files, folders or zips</span>
+            <span className={local.fine}>Drop photos, files, folders or zips</span>
             <span className={local.coarse}>Photos, files or zips</span>
           </>
         )}
@@ -151,7 +130,7 @@ export function ImportPicker({
       <div className={local.dropActions}>
         <Button
           ref={chooseButton}
-          size="account"
+          size="row"
           working={reading}
           onClick={() => files.current?.click()}
         >
@@ -165,7 +144,7 @@ export function ImportPicker({
           )}
         </Button>
         {!reading && canChooseFolder && (
-          <Button size="account" onClick={() => folder.current?.click()}>
+          <Button size="row" onClick={() => folder.current?.click()}>
             Choose a folder
           </Button>
         )}

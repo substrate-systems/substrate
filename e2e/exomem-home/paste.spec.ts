@@ -19,7 +19,7 @@ test("Home saves pasted text on the signed-in owner's cell and confirms reuse", 
   const other = await createOwner();
   await signIn(context, owner);
   await page.goto("/exomem/home");
-  await page.getByRole("button", { name: "Add…", exact: true }).click();
+  await page.getByRole("button", { name: "Add text or files", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(
     dialog.getByRole("button", { name: /Choose (files|photos or files)/ })
@@ -157,7 +157,7 @@ test("a lost receipt leaves the paste visible without a second write", async ({
   await page.clock.install();
   await signIn(context, owner);
   await page.goto("/exomem/home");
-  const add = page.getByRole("button", { name: "Add…", exact: true });
+  const add = page.getByRole("button", { name: "Add text or files", exact: true });
   await add.click();
   const dialog = page.getByRole("dialog");
   const text = "A paste that reached the cell before its reply was lost.";
@@ -185,9 +185,11 @@ test("a lost receipt leaves the paste visible without a second write", async ({
     [owner.cellId]
   );
   await page.clock.fastForward(31_000);
-  await expect(page.getByRole("button", { name: "Check again" })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Paste text" })).toHaveValue(text);
-  await expect(page.getByText("Save unconfirmed. Keep a copy of this text.")).toBeVisible();
+  await expect(page.locator("main").getByText("Check again", { exact: true })).toBeVisible();
+  // A memory that starts again keeps Home, so the pane stays with its text.
+  await expect(dialog.getByRole("textbox", { name: "Paste text" })).toHaveValue(text);
+  await expect(dialog.getByRole("button", { name: "Save text" })).toBeDisabled();
+  await expect(page.getByText("Save unconfirmed. Keep a copy of this text.")).toHaveCount(1);
   expect((await (await request.get(cellControl(owner.tenantId))).json()).pasteCalls).toEqual([
     text,
   ]);
@@ -205,8 +207,8 @@ test("Home reloads for a different account and drops the previous owner's draft 
   await request.post(cellControl(owner.tenantId), { data: { dropPasteReceipt: true } });
   await signIn(context, owner);
   await page.goto("/exomem/home");
-  await expect(page.getByRole("button", { name: "Disconnect First owner notes" })).toBeVisible();
-  await page.getByRole("button", { name: "Add…", exact: true }).click();
+  await expect(page.getByText("First owner notes", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Add text or files", exact: true }).click();
   const text = "A draft from the previous browser account.";
   await page.getByRole("textbox", { name: "Paste text" }).fill(text);
   await page.getByRole("button", { name: "Save text" }).click();
@@ -221,9 +223,9 @@ test("Home reloads for a different account and drops the previous owner's draft 
     (key) => localStorage.setItem(key, String(Date.now())),
     EXOMEM_SIGN_IN_EVENT_KEY
   );
-  await expect(page.getByRole("button", { name: "Disconnect Second owner notes" })).toBeVisible();
+  await expect(page.getByText("Second owner notes", { exact: true })).toBeVisible();
   await expect(page.getByText("First owner notes", { exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Add…", exact: true }).click();
+  await page.getByRole("button", { name: "Add text or files", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Paste text" })).toHaveValue("");
   expect(
     (await (await request.get(cellControl(other.tenantId))).json()).pasteCalls

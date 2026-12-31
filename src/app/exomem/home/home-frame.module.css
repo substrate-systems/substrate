@@ -1,0 +1,343 @@
+/* The frame of the approved Home: what stays while its pages change. A phone is 699 px and less,
+   as on the public pages and in the pane. */
+.frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  max-width: 1136px;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: 0 40px;
+  transition: transform 0.58s var(--ease-spring);
+}
+
+/* Over the page and one that goes: the theme's menu opens down over them. */
+.header {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  height: 75px;
+}
+
+.wordmark {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--fg-primary);
+}
+
+.menu,
+.pages {
+  display: flex;
+  align-items: center;
+}
+
+.menuItem {
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--fg-body);
+  font: 400 14.5px/44px var(--font-sans-exo);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.menuItem:hover {
+  color: var(--fg-primary);
+}
+
+.menuItem[aria-current="page"] {
+  background: linear-gradient(var(--fg-primary), var(--fg-primary)) 0 100% / 100% 1.5px no-repeat;
+  color: var(--fg-primary);
+}
+
+.unread {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--fg-primary);
+  vertical-align: 1px;
+}
+
+/* The control's drawing ends where the page's text ends. */
+.theme {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  margin-right: -12px;
+  place-items: center;
+}
+
+.theme button {
+  color: var(--fg-body);
+}
+
+.theme button > svg,
+.theme button > span > svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* Its own flow, so that a page that goes stands to the pixel where it stood. Its layers stay its
+   own: none of them reaches over the header's menu. */
+.main {
+  position: relative;
+  isolation: isolate;
+  display: flow-root;
+  flex: none;
+  width: 100%;
+  margin-bottom: 44px;
+}
+
+/* The page that goes, over the one that comes (home-move.tsx). */
+.going {
+  position: absolute;
+  z-index: 1;
+  display: flow-root;
+  pointer-events: none;
+}
+
+.going:empty {
+  display: none;
+}
+
+/* The ground of a tile on its way to a page. It has a size only while it moves. */
+.shape {
+  position: fixed;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: 0;
+  height: 0;
+  border: 1px solid var(--exo-border-card);
+  background: var(--bg-panel);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.foot {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 0 24px;
+  margin-top: auto;
+  padding: 18px 0 26px;
+  border-top: 1px solid var(--exo-rule);
+  background: var(--bg-base);
+}
+
+.foot > * {
+  padding: 10px 0;
+  border: 0;
+  background: none;
+  color: var(--fg-body);
+  font: 400 14px/20px var(--font-sans-exo);
+  text-decoration: underline;
+  text-decoration-color: var(--exo-border-strong);
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
+.foot > *:hover {
+  color: var(--fg-primary);
+  text-decoration-color: var(--fg-primary);
+}
+
+.icon {
+  flex: none;
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.bar {
+  display: none;
+}
+
+/* --- The way back and the title --- */
+
+.way {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  margin-top: 12px;
+  color: var(--fg-secondary);
+  font: 400 13.5px/20px var(--font-mono-exo);
+}
+
+.way a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.way a > b {
+  color: var(--fg-primary);
+  font-weight: 400;
+  text-decoration: underline;
+  text-decoration-color: var(--exo-border-strong);
+  text-underline-offset: 4px;
+}
+
+.way a:hover > b {
+  text-decoration-color: currentColor;
+}
+
+.way a:hover,
+.way [aria-current] {
+  color: var(--fg-primary);
+}
+
+.way > span:not([aria-current]) {
+  opacity: 0.6;
+}
+
+.back {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  margin-left: -12px;
+  place-items: center;
+  border-radius: 50%;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .way a:hover .back {
+    background: var(--bg-hover);
+  }
+}
+
+.title:focus-visible {
+  outline: none;
+}
+
+.title {
+  margin: 28px 0 26px;
+  font: 400 34px/40px var(--font-mono-exo);
+  letter-spacing: -0.02em;
+}
+
+/* The keyboard goes on here after a change of page: a place to read from, not a control. */
+h1.title:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+/* The header keeps its place between a page that scrolls and one that does not. */
+:global(html):has(.frame) {
+  scrollbar-gutter: stable;
+}
+
+/* --- The page stands back while a pane is open (Modal.module.css) --- */
+
+:global(body):has(:global(dialog[data-pane][open])) .frame {
+  transform: translateX(-22px) scale(0.985);
+  transition: transform 0.58s var(--ease-spring);
+}
+
+@media (max-width: 960px) {
+  .frame {
+    padding: 0 32px;
+  }
+
+  .menuItem {
+    padding: 0 9px;
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 699px) {
+  .frame {
+    padding: 0 18px;
+  }
+
+  .header {
+    height: 60px;
+  }
+
+  .pages {
+    display: none;
+  }
+
+  .way > span {
+    display: none;
+  }
+
+  .way a {
+    gap: 0;
+    padding-right: 10px;
+    font-size: 14px;
+  }
+
+  .title {
+    margin-top: 14px;
+    font-size: 28px;
+    line-height: 33px;
+  }
+
+  .frame:has(+ .bar) .foot {
+    padding-bottom: calc(84px + env(safe-area-inset-bottom));
+  }
+
+  .bar {
+    position: fixed;
+    z-index: 30;
+    inset: auto 0 0;
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    padding: 7px 4px calc(7px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--exo-border-card);
+    background: var(--bg-panel);
+  }
+
+  .bar a {
+    display: grid;
+    justify-items: center;
+    gap: 3px;
+    padding: 3px 0;
+    color: var(--fg-secondary);
+    font: 400 12px/16px var(--font-sans-exo);
+    text-decoration: none;
+  }
+
+  .bar a[aria-current="page"] {
+    color: var(--fg-primary);
+    font-weight: 500;
+  }
+
+  .bar .icon {
+    width: 23px;
+    height: 23px;
+    stroke-width: 1.4;
+  }
+
+  :global(body):has(:global(dialog[data-pane][open])) .frame {
+    transform: scale(0.97);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .frame,
+  :global(body):has(:global(dialog[data-pane][open])) .frame {
+    transform: none;
+    transition: none;
+  }
+}

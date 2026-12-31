@@ -37,6 +37,7 @@ import { lockStatus, unlockCodeWrap } from "../tenant-lock-unlock";
 import {
   authorizeLockedCellOperation,
   cancelTenantLockWait,
+  readTenantLockHomeWait,
   startTenantLockWait,
   sweepTenantLockWaits,
   type TenantLockWaitOperation,
@@ -270,6 +271,7 @@ describe(
         assert.equal(Date.parse(wait.closesAt) - Date.parse(wait.dueAt), 168 * 3_600_000);
         assert.deepEqual(await noticeCount("wait_started"), { mail: 1, home: 1 });
         assert.deepEqual((await lockStatus(ctx.actor)).wait, wait);
+        assert.deepEqual(await readTenantLockHomeWait(TENANT), wait);
         // One live request per tenant.
         await assert.rejects(startWait("delete"), { code: "TENANT_LOCK_WAIT_LIVE" });
       });
@@ -346,6 +348,7 @@ describe(
         await shiftWait(wait.waitId, 1);
         // Home reads a due wait as matured before the sweep marks it: the export already takes it.
         assert.equal((await lockStatus(ctx.actor)).wait?.state, "matured");
+        assert.equal((await readTenantLockHomeWait(TENANT))?.state, "matured");
         assert.deepEqual(await sweepTenantLockWaits(), { matured: 1, expired: 0 });
         assert.deepEqual(await sweepTenantLockWaits(), { matured: 0, expired: 0 });
         assert.equal((await waitRow(wait.waitId)).state, "matured");
@@ -357,6 +360,7 @@ describe(
         assert.deepEqual(await sweepTenantLockWaits(), { matured: 0, expired: 1 });
         assert.equal((await waitRow(wait.waitId)).state, "expired");
         assert.equal((await lockStatus(ctx.actor)).wait, null);
+        assert.equal(await readTenantLockHomeWait(TENANT), null);
       });
 
       it("sends only the used notice when a wait is used before the sweep marks it", async () => {

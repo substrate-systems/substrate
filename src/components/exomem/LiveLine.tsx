@@ -15,11 +15,12 @@ type LiveLineProps = {
    * a ticking time ("12 s ago" → "13 s ago") keeps the same key and holds still.
    */
   eventKey?: string;
-  glyph?: string;
+  /** Whose event it is: Home draws the app's sign after the dot, the viewer a letter for the dot. */
+  glyph?: ReactNode;
   active?: boolean;
 };
 
-/** A blinking amber dot and one line: the memory is in use right now. */
+/** A dot and one line about the memory's use. The dot blinks amber while it is in use right now. */
 export function LiveLine({
   children,
   paused = false,
@@ -38,12 +39,11 @@ export function LiveLine({
     .join(" ");
   return (
     <span className={classes}>
-      {glyph ? (
+      {(variant === "home" || !glyph) && <span className={styles.dot} aria-hidden="true" />}
+      {glyph && (
         <span className={styles.glyph} aria-hidden="true">
           {glyph}
         </span>
-      ) : (
-        <span className={styles.dot} aria-hidden="true" />
       )}
       <span key={eventKey} className={styles.text}>
         {children}

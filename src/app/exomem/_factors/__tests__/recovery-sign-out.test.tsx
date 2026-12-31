@@ -16,6 +16,7 @@ before(() => {
     mock.module(`../../../../components/exomem/${name}`, {
       namedExports: { [name]: () => null, fireAlive: () => {} },
     });
+  mock.module("../../home/home-web", { namedExports: { HomeWeb: () => null } });
 });
 after(() => mock.reset());
 

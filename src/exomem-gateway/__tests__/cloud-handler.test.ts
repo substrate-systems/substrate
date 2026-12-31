@@ -2338,7 +2338,10 @@ describe("Cloud acquire grant", () => {
         message,
         /^Sending playlists to Soundiiz is off for this memory, so nothing was/
       );
-      assert.match(message, / can turn it on, signed in to Home: https:\/\/\S+\/home#your-data$/);
+      assert.match(
+        message,
+        / can turn it on, signed in to Home: https:\/\/\S+\/home#connected-services$/
+      );
     });
   }
 

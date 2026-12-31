@@ -3,7 +3,8 @@ import { it } from "node:test";
 import { act } from "react";
 import { cardCopy, flowCopy } from "../../_factors/copy";
 import { lockCopy } from "../../_lock/copy";
-import { FACTORS, home, nextFrame, NONE } from "./home-fixture";
+import { FACTORS, home, nextFrame, NONE, openDialog } from "./home-fixture";
+import { lockedCellRoutes } from "./home-lock-fixture";
 
 const app = {
   id: "app",
@@ -20,6 +21,24 @@ async function pressInDialog(dialog: Element, label: string) {
   assert.ok(button);
   await act(async () => button.click());
 }
+
+const tapOutside = () =>
+  act(async () => {
+    for (const type of ["pointerdown", "click"])
+      openDialog()?.dispatchEvent(
+        new window.MouseEvent(type, { bubbles: true, clientX: 5, clientY: 5 })
+      );
+  });
+
+const typeAppCode = ({ window }: Awaited<ReturnType<typeof home>>["dom"]) =>
+  act(async () => {
+    const field = document.querySelector<HTMLInputElement>('input[name="authenticator-code"]')!;
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(
+      field,
+      "123456"
+    );
+    field.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
 
 it("removing a passkey returns focus to Sign-in when its Remove button goes away", async (t) => {
   const factors = {
@@ -41,6 +60,7 @@ it("removing a passkey returns focus to Sign-in when its Remove button goes away
     },
   };
   const page = await home(NONE, undefined, factors);
+  await page.showSection(cardCopy.title);
   const frame = nextFrame(t);
   page.api.answerFactorDelete(() => {
     factors.card.passkeys = [];
@@ -50,13 +70,13 @@ it("removing a passkey returns focus to Sign-in when its Remove button goes away
   assert.ok(remove);
   remove.focus();
   await act(async () => remove.click());
-  const dialog = document.querySelector("dialog[open]");
+  const dialog = openDialog();
   assert.ok(dialog);
   assert.equal(document.activeElement?.textContent, "Cancel");
   await pressInDialog(dialog, "Remove");
   await frame();
   assert.ok(!remove.isConnected);
-  assert.ok(!document.querySelector("dialog[open]"));
+  assert.ok(!openDialog());
   assert.equal(document.activeElement?.tagName, "H2");
   assert.equal(document.activeElement?.textContent, "Sign-in");
 });
@@ -76,13 +96,14 @@ it("a lost reply to removing the app closes the dialog when the reread finds no 
     factors.card.authenticatorApp = null;
     throw new TypeError("lost reply");
   });
+  await page.showSection(cardCopy.title);
   await page.click("Remove");
-  await pressInDialog(document.querySelector("dialog[open]")!, "Remove");
+  await pressInDialog(openDialog()!, "Remove");
   assert.deepEqual(
     page.api.factorDeletes.map((sent) => sent.path),
     [factorsPath + "/app"]
   );
-  assert.ok(!document.querySelector("dialog[open]"));
+  assert.ok(!openDialog());
   assert.ok(document.querySelector('button[aria-label="Add an authenticator app"]'));
 });
 
@@ -109,18 +130,20 @@ for (const saved of [true, false]) {
         return Promise.resolve(Response.json({ success: false }, { status: 502 }));
       },
     });
+    await page.showSection(cardCopy.title);
     await page.click(cardCopy.replace);
-    await pressInDialog(document.querySelector("dialog[open]")!, cardCopy.replace);
-    const minted = document.querySelector('dialog[open] [role="group"] p')!.textContent!;
+    await pressInDialog(openDialog()!, cardCopy.replace);
+    const minted = openDialog()!.querySelector('[role="group"] p')!.textContent!;
+    await tapOutside();
+    assert.ok(openDialog(), "a tap outside does not lose the code");
     await page.click(flowCopy.saved);
+    await tapOutside();
     await page.type(flowCopy.typeBackLabel("recovery"), minted);
     await page.submit(flowCopy.continue);
-    await page.until(
-      () => !document.querySelector("dialog[open]") || page.button(flowCopy.tryAgain),
-      "the outcome"
-    );
+    await page.until(() => !openDialog() || page.button(flowCopy.tryAgain), "the outcome");
     assert.equal(sent, 1);
-    assert.equal(!!document.querySelector("dialog[open]"), !saved);
+    await tapOutside();
+    assert.equal(!!openDialog(), !saved);
     assert.equal(page.text().includes(lockCopy.newCodeNotConfirmed), !saved);
   });
 }
@@ -147,16 +170,15 @@ for (const lost of [true, false]) {
         if (path === factorsPath + "/app" && init?.method === "DELETE") return answer.promise;
       },
     });
+    await page.showSection(cardCopy.title);
     await page.click("Remove");
-    await pressInDialog(document.querySelector("dialog[open]")!, "Remove");
+    await pressInDialog(openDialog()!, "Remove");
     await act(async () => {
-      document
-        .querySelector("dialog[open]")!
-        .dispatchEvent(new page.dom.window.Event("cancel", { cancelable: true }));
+      openDialog()!.dispatchEvent(new page.dom.window.Event("cancel", { cancelable: true }));
     });
-    assert.ok(!document.querySelector("dialog[open]"));
+    assert.ok(!openDialog());
     await page.click(cardCopy.replace);
-    assert.ok(document.querySelector("dialog[open]"));
+    assert.ok(openDialog());
     factors.card.authenticatorApp = null;
     await act(async () => {
       if (lost) answer.reject(new TypeError("lost reply"));
@@ -166,9 +188,76 @@ for (const lost of [true, false]) {
       () => document.querySelector('button[aria-label="Add an authenticator app"]'),
       "the card without the app"
     );
-    assert.ok(document.querySelector("dialog[open]"));
+    assert.ok(openDialog());
   });
 }
+
+it("an unlock that comes after a new recovery code was saved does not close by a tap outside", async () => {
+  const { routes } = await lockedCellRoutes();
+  const factors = {
+    ...FACTORS,
+    factorsOn: true,
+    tenantId: "22222222-2222-4222-8222-222222222222",
+    card: {
+      ...FACTORS.card,
+      authenticatorApp: null,
+      factorCheckedAt: new Date().toISOString(),
+      mailboxProofUntil: new Date(Date.now() + 600_000).toISOString(),
+    },
+  };
+  let readLock = () => {};
+  const page = await home(NONE, undefined, factors, undefined, {
+    intercept(path, init) {
+      if (path === factorsPath + "/app" && init?.method === "POST")
+        return Promise.resolve(
+          Response.json({
+            success: true,
+            authenticatorId: "app",
+            uri: "otpauth://totp/test?secret=ABCDEFGH",
+            secretText: "ABCDEFGH",
+          })
+        );
+      // The lock came on in another tab since this one read the card.
+      if (path === factorsPath + "/app/confirm")
+        return Promise.resolve(
+          Response.json(
+            { success: false, error: { code: "CEREMONY_PROOF_REFUSED", message: "locked" } },
+            { status: 403 }
+          )
+        );
+      if (path === "/api/exomem/cloud/lock")
+        return new Promise((resolve) => {
+          readLock = () => resolve(Response.json({ success: true, ...routes.status }));
+        });
+    },
+  });
+  await page.showSection(cardCopy.title);
+  const add = document.querySelector<HTMLButtonElement>(
+    'button[aria-label="Add an authenticator app"]'
+  );
+  await act(async () => add!.click());
+  await page.until(() => page.button(flowCopy.saved), "the recovery code");
+  const minted = openDialog()!.querySelector('[role="group"] p')!.textContent!;
+  await page.click(flowCopy.saved);
+  await page.type(flowCopy.typeBackLabel("recovery"), minted);
+  await page.submit(flowCopy.continue);
+  await page.until(
+    () => document.querySelector('input[name="authenticator-code"]'),
+    "the app's code"
+  );
+  await typeAppCode(page.dom);
+  await page.until(() => page.text().includes(lockCopy.working), "the read of the lock");
+  await tapOutside();
+  assert.ok(openDialog(), "a tap outside while the lock is read");
+  await act(async () => readLock());
+  await page.until(() => page.button(lockCopy.useRecoveryCode), "the unlock choices");
+  await tapOutside();
+  assert.ok(openDialog(), "a tap outside of the unlock");
+  await act(async () =>
+    openDialog()!.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click()
+  );
+  assert.ok(!openDialog(), "its cross still closes it");
+});
 
 // Catches a failure shown for an app that the server has saved, whose owner then deletes it.
 for (const [outcome, saved, confirmedAt] of [
@@ -204,6 +293,7 @@ for (const [outcome, saved, confirmedAt] of [
         return Promise.reject(new TypeError("lost reply"));
       },
     });
+    await page.showSection(cardCopy.title);
     const add = document.querySelector<HTMLButtonElement>(
       'button[aria-label="Add an authenticator app"]'
     );
@@ -212,14 +302,9 @@ for (const [outcome, saved, confirmedAt] of [
       () => document.querySelector('input[name="authenticator-code"]'),
       "the app code"
     );
-    await act(async () => {
-      const field = document.querySelector<HTMLInputElement>('input[name="authenticator-code"]')!;
-      Object.getOwnPropertyDescriptor(
-        page.dom.window.HTMLInputElement.prototype,
-        "value"
-      )!.set!.call(field, "123456");
-      field.dispatchEvent(new page.dom.window.Event("input", { bubbles: true }));
-    });
+    await tapOutside();
+    assert.ok(openDialog(), "a tap outside does not lose the app that was just scanned");
+    await typeAppCode(page.dom);
     await page.until(
       () => page.button(flowCopy.done) || page.button(flowCopy.tryAgain),
       "the outcome"
@@ -260,20 +345,15 @@ for (const recovered of [false, true]) {
       ? ["Replace recovery code"]
       : ["Add an authenticator app", "Add a passkey"];
     for (const label of options) {
-      const actions = [...document.querySelectorAll("button")].filter(
-        (button) => button.textContent === label
-      );
-      // The Sign-in section also offers the passkey action.
-      assert.equal(actions.length, label === "Add a passkey" ? 2 : 1);
-      for (const action of actions) {
-        await act(async () => action.click());
-        const dialog = document.querySelector("dialog[open]");
-        assert.ok(dialog);
-        assert.match(dialog.textContent ?? "", recovered ? /Replace/ : /Check your email/);
-        await pressInDialog(dialog, "Cancel");
-        await frame();
-        assert.ok(!document.querySelector("dialog[open]"));
-      }
+      const action = page.button(label);
+      assert.ok(action);
+      await act(async () => action.click());
+      const dialog = openDialog();
+      assert.ok(dialog);
+      assert.match(dialog.textContent ?? "", recovered ? /Replace/ : /Check your email/);
+      await pressInDialog(dialog, "Cancel");
+      await frame();
+      assert.ok(!openDialog());
     }
     const button = page.button(close);
     assert.ok(button);
@@ -341,7 +421,7 @@ for (const [state, label] of [
       setter.call(input, "123456");
       input.dispatchEvent(new page.dom.window.Event("input", { bubbles: true }));
     });
-    assert.ok(!document.querySelector("dialog[open]"));
+    assert.ok(!openDialog());
     assert.ok(!page.button(label));
     assert.deepEqual(
       calls,

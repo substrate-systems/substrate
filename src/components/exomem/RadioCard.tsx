@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import styles from "./RadioCard.module.css";
 
-/** The Home board's pack selector, with native radio keyboard behavior. */
+/** One choice of several as a card, with native radio keyboard behavior. */
 export function RadioCard({
   name,
   value,
@@ -10,6 +10,7 @@ export function RadioCard({
   children,
   detail,
   disabled = false,
+  stacked = false,
 }: {
   name: string;
   value: string;
@@ -18,9 +19,11 @@ export function RadioCard({
   children: ReactNode;
   detail: ReactNode;
   disabled?: boolean;
+  /** Home's pane: the detail stands under the name, and the border alone marks the choice. */
+  stacked?: boolean;
 }) {
   return (
-    <label className={styles.row}>
+    <label className={stacked ? `${styles.row} ${styles.stacked}` : styles.row}>
       <input
         type="radio"
         name={name}

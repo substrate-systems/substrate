@@ -147,8 +147,8 @@ export default function ExomemDocsPage() {
             In a new conversation, type <code>@</code> and choose this plugin.
           </p>
           <p>
-            To let ChatGPT use Evermatter without being asked, copy the ChatGPT text under
-            “Instructions” on {home}, and paste it where {home} tells you.
+            To let ChatGPT use Evermatter without being asked, open “Apps” on {home}, select
+            ChatGPT, and copy its “Instructions”. Paste the text where {home} tells you.
           </p>
           <h3>If the plugin does not open, or ChatGPT does not find Evermatter</h3>
           <p>
@@ -264,9 +264,9 @@ export default function ExomemDocsPage() {
             sign-in can do this.
           </p>
           <p>
-            To let your app use Evermatter without being asked, copy a text under “Instructions” on{" "}
-            {home}: the Claude text for a chat app, or the Codex text for a coding app. Paste it
-            into the instructions of your app, or its rules file, such as <code>AGENTS.md</code>.
+            To let your app use Evermatter without being asked, open “Apps” on {home}, select your
+            app, and copy its “Instructions”. Paste the text into the instructions of your app, or
+            its rules file, such as <code>AGENTS.md</code>.
           </p>
         </Section>
 
@@ -281,7 +281,7 @@ export default function ExomemDocsPage() {
           </ol>
           <p>
             Your app reads the note back to you. {home}, your page in Evermatter, now shows the app
-            under “Connected apps”.
+            under “Apps”.
           </p>
         </Section>
 
@@ -415,8 +415,8 @@ export default function ExomemDocsPage() {
 
         <Section id={EXPORT_GUIDE_ID} chapter="Use" title="Bring your exports">
           <p>
-            On {home}, select “Add files”, then drop or choose the export file. Evermatter turns it
-            into pages in your knowledge base.
+            On {home}, select “Add”, then drop or choose the export file. Evermatter turns it into
+            pages in your knowledge base.
           </p>
           <ul>
             <li>
@@ -482,8 +482,8 @@ export default function ExomemDocsPage() {
               corrections when you ask.{" "}
               {levelsOnHome ? (
                 <>
-                  Your level on {home}, under “How much Evermatter joins in”, decides how much your
-                  assistant saves without asking: {levels}.
+                  On {home}, under “Apps”, you set how much each app joins in. That decides how much
+                  your assistant saves without asking: {levels}.
                 </>
               ) : (
                 <>
@@ -497,7 +497,7 @@ export default function ExomemDocsPage() {
               Evermatter keeps the old version and marks it as replaced.
             </li>
             <li>
-              <strong>Imports:</strong> you can also add your own files with “Add files” on {home}.
+              <strong>Imports:</strong> you can also add your own files with “Add” on {home}.
             </li>
           </ul>
           <p>
@@ -536,8 +536,8 @@ export default function ExomemDocsPage() {
 
         <Section id="disconnect" chapter="Leave" title="Disconnect an app">
           <ol>
-            <li>On {home}, select “Disconnect” next to the app.</li>
-            <li>Select “Disconnect” again to confirm.</li>
+            <li>On {home}, open “Apps”, select the app, and open its “Connection”.</li>
+            <li>Select “Disconnect”, then “Disconnect” again to confirm.</li>
           </ol>
           <p>
             The app can no longer reach your Evermatter. Removing the connector inside the app may
@@ -549,7 +549,7 @@ export default function ExomemDocsPage() {
           {exportOffered ? (
             <>
               <ol>
-                <li>On {home}, under “Your data”, find “Export everything”.</li>
+                <li>On {home}, open “Settings”, and find “Export everything” under “Your data”.</li>
                 <li>Select “Export”, and wait until the export is ready.</li>
                 <li>Select “Download”. The download link works for 5 minutes.</li>
               </ol>
@@ -569,8 +569,8 @@ export default function ExomemDocsPage() {
         <Section id="delete" chapter="Leave" title="Delete your Evermatter">
           <ol>
             <li>Sign in to Evermatter in your browser.</li>
-            <li>On {home}, under “Your data”, find “Delete Evermatter”, and select “Delete…”.</li>
-            <li>Select “Email me a confirmation link”.</li>
+            <li>On {home}, open “Settings”, and select “Delete Evermatter” under “Your data”.</li>
+            <li>Select “Email me to confirm”.</li>
             <li>Open the link in the email in the same browser.</li>
             <li>Select “Permanently delete my Evermatter”.</li>
           </ol>

@@ -119,14 +119,14 @@ export function Meter({ value, total, label }: { value: number; total: number; l
   const fraction = total > 0 ? Math.min(1, value / total) : 0;
   return (
     <div
-      className={styles.bar}
+      className={`${styles.bar} ${styles.barWide}`}
       role="progressbar"
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.floor(fraction * 100)}
     >
-      <div className={styles.barFill} style={{ width: `${(fraction * 100).toFixed(1)}%` }} />
+      <div style={{ width: `${(fraction * 100).toFixed(1)}%` }} />
     </div>
   );
 }

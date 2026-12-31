@@ -5,9 +5,9 @@ type NoticeProps = {
   children: ReactNode;
   /** The notice's one action, usually a secondary <Button>. */
   action?: ReactNode;
-  /** A live state that needs the person now: an amber edge, or a stronger line on a flow page. */
+  /** The person must act now: an ink line around it, or a stronger one on a flow page. */
   attention?: boolean;
-  /** column: action under the text at every width · row: Home's desktop notice, action on the right above 640 px. */
+  /** column: action under the text at every width · row: Home's notice, the action on the right. */
   layout?: "column" | "row";
   /** home: the Home board's notice · flow: a flow page's. */
   size?: "home" | "flow";

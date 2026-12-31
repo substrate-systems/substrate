@@ -143,23 +143,26 @@ export function HomePasteForm({ paste }: { paste: HomePaste }) {
     <form className={styles.content} onSubmit={(event) => void paste.save(event)}>
       <TextArea
         label="Paste text"
-        rows={3}
+        rows={5}
         value={paste.text}
         readOnly={paste.pending}
         onChange={(event) => paste.edit(event.currentTarget.value)}
       />
-      <details className={styles.text}>
+      <div>
+        <Button
+          type="submit"
+          variant="primary"
+          size="row"
+          working={paste.pending}
+          disabled={!paste.text || !paste.available}
+        >
+          {paste.pending ? "Saving text…" : "Save text"}
+        </Button>
+      </div>
+      <details className={styles.aside}>
         <summary>Text format</summary>
         <p>Text may be reformatted or redacted. Add a file to keep exact bytes.</p>
       </details>
-      <Button
-        type="submit"
-        size="dialog"
-        working={paste.pending}
-        disabled={!paste.text || !paste.available}
-      >
-        {paste.pending ? "Saving text…" : "Save text"}
-      </Button>
       {!paste.available && !paste.pending && (
         <p className={styles.text} role="status">
           Saving is unavailable.

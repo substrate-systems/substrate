@@ -139,6 +139,7 @@ export function useHomeReads(
               connectorUrl: null,
               tenantLock: false,
               lockNotices: [],
+              lockWait: null,
             }
         );
         return null;
@@ -174,17 +175,20 @@ export function useHomeReads(
     }
   }, [current, goToSignIn, detectReplacementSession]);
 
-  const refreshApps = useCallback(async () => {
-    if (!current()) return;
+  /** The list it read, or null when it could not be read. */
+  const refreshApps = useCallback(async (): Promise<HomeApp[] | null> => {
+    if (!current()) return null;
     try {
       const next = await readApps();
-      if (!current()) return;
+      if (!current()) return null;
       setApps(next);
       setAppsFailed(next === null);
+      return next;
     } catch (error) {
-      if (!current()) return;
+      if (!current()) return null;
       if (error instanceof SignedOutError) goToSignIn();
       else setAppsFailed(true);
+      return null;
     }
   }, [current, goToSignIn]);
 
@@ -347,6 +351,7 @@ export function useHomeReads(
     firstFullRead,
     refreshStatus,
     refreshAccount,
+    refreshApps,
     monthlyUpdateSaved(saved?: HomeAccount["monthlyUpdateEmail"]) {
       // A read started before this save can still return the previous setting.
       if (saved) {

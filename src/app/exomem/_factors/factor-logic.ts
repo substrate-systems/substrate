@@ -17,7 +17,7 @@ export function hasFactor(card: SecurityCard): boolean {
   return card.passkeys.length > 0 || appCounts(card);
 }
 
-function appCounts(card: SecurityCard): boolean {
+export function appCounts(card: SecurityCard): boolean {
   return card.authenticatorApp !== null && card.authenticatorApp.state !== "unconfirmed";
 }
 

@@ -267,6 +267,8 @@ export function FactorFlow({
   onSignedOut: () => void;
 }) {
   const [step, setStep] = useState<Step>(() => nextStep(task, card, NOTHING_SETTLED, lockOn));
+  /** The person saved a new code in this flow, which counts only once the flow is through. */
+  const [codeSaved, setCodeSaved] = useState(false);
   const [held] = useHeldRoot();
   const gate = useLockGate(onClose);
   const ran = useRef(false);
@@ -639,6 +641,7 @@ export function FactorFlow({
         title={taskTitle(task)}
         action={flowCopy.removePrimary}
         run={removeWith}
+        holds={codeSaved}
         onHeld={() => settle({ unlocked: true })}
         onStopped={(cause, error, text) => {
           if (cause === "cancelled") {
@@ -704,6 +707,7 @@ export function FactorFlow({
           warn={adds(task) || task.op === "replace_recovery"}
           onSaved={() => {
             latest.current.settled = { ...latest.current.settled, minted: step.code };
+            setCodeSaved(true);
             setStep({ kind: "type_code", code: step.code });
           }}
           onCancel={onClose}
@@ -854,8 +858,16 @@ export function FactorFlow({
   }
 
   const firstFactorAdded = (step.kind === "named" || step.kind === "app_added") && step.firstFactor;
+  const ended =
+    step.kind === "named" || step.kind === "app_added" || (step.kind === "failed" && !step.retry);
   return (
-    <Modal open onClose={gate.close} title={title} width={420} placement="top" phoneFullWidth>
+    <Modal
+      open
+      onClose={gate.close}
+      title={title}
+      placement="side"
+      holds={step.kind === "show_code" || step.kind === "app" || (codeSaved && !ended)}
+    >
       <div ref={body} className={styles.dialogBody}>
         {firstFactorAdded ? (
           <p className={home.dialogText} role="status">
@@ -1310,7 +1322,7 @@ function ShowCodeStep({
         <p className={styles.code}>{code}</p>
         <div className={styles.codeTools}>
           <Button
-            size="detail"
+            size="row"
             onClick={() =>
               void navigator.clipboard.writeText(code).then(
                 () => setCopied(true),
@@ -1321,7 +1333,7 @@ function ShowCodeStep({
           >
             {copied ? flowCopy.copied : flowCopy.copy}
           </Button>
-          <Button size="detail" onClick={download}>
+          <Button size="row" onClick={download}>
             {flowCopy.download}
           </Button>
         </div>
@@ -1433,7 +1445,7 @@ function AppStep({
         <div className={styles.secretRow}>
           <span className={styles.secret}>{inGroups(enrolment.secretText)}</span>
           <Button
-            size="detail"
+            size="row"
             onClick={() =>
               void navigator.clipboard.writeText(enrolment.secretText.replaceAll(" ", "")).then(
                 () => setCopied(true),
@@ -1600,9 +1612,7 @@ export function ProofDialog({
       open
       onClose={gate.close}
       title={need === "factor_check" ? flowCopy.checkTitle : flowCopy.emailTitle}
-      width={420}
-      placement="top"
-      phoneFullWidth
+      placement="side"
     >
       <div ref={body} className={styles.dialogBody}>
         {need === "mailbox" ? (

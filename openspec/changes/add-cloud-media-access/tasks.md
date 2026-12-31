@@ -6,7 +6,7 @@
 ## 2. Storage figures
 
 - [x] 2.1 Add migration 0096, its guarded cellctl grant and the status read. Verify: the grants and Home status tests against PostgreSQL pass, including the CHECK refusals.
-- [x] 2.2 Show Vault storage and Media storage in Home. Verify: the Home view tests pass and the rendered card shows both figures, one unknown figure, and today's single figure.
+- [x] 2.2 Show the vault and media figures in Home (as "Notes" and "Media"). Verify: the Home view tests pass and the rendered card shows both figures, one unknown figure, and today's single figure.
 
 ## 3. Privacy copy
 

@@ -15,7 +15,7 @@ import type { PasskeyView } from "@/lib/exomem-hosted/passkeys";
 import { Section } from "../home/home-chrome";
 import { TenantLockNoticeRows } from "../home/home-lock-notices";
 import type { LockNotice } from "../home/home-api";
-import { dayMonthTime } from "../home/home-format";
+import { dayMonthTime, shortDateTime } from "../home/home-format";
 import { passEmailCheck, readFactors, refusalCode, sendEmailCheck } from "../_factors/factor-api";
 import { ProofDialog } from "../_factors/factor-flow";
 import { focusAfterRender } from "../_factors/focus";
@@ -648,7 +648,14 @@ export function SetupDialog({
                       : lockCopy.enabledTitle;
 
   return (
-    <Modal open title={title} onClose={gate.close} width={420} placement="top">
+    <Modal
+      open
+      title={title}
+      onClose={gate.close}
+      placement="side"
+      // From the first code to the end: a lost setup would leave its saved codes without a lock.
+      holds={step !== "restart" && step !== "warning" && step !== "done"}
+    >
       <div className={styles.dialogBody}>
         {step === "restart" ? (
           <>
@@ -692,11 +699,11 @@ export function SetupDialog({
             <div className={styles.codeBox}>
               <p className={styles.code}>{setup.recovery.code}</p>
               <div className={styles.codeTools}>
-                <Button size="detail" onClick={() => copyText(setup.recovery.code, setCopied)}>
+                <Button size="row" onClick={() => copyText(setup.recovery.code, setCopied)}>
                   {copied ? lockCopy.copied : lockCopy.copy}
                 </Button>
                 <Button
-                  size="detail"
+                  size="row"
                   onClick={() =>
                     downloadText(
                       codeFileName("recovery"),
@@ -961,6 +968,7 @@ export function UnlockDialog({
   onUnlocked,
   onClose,
   title = lockCopy.unlockTitle,
+  holds,
   onLost,
   refreshWait = readLockStatus,
   onWaitRead,
@@ -970,6 +978,8 @@ export function UnlockDialog({
   onUnlocked: (root: Uint8Array, version: number, waitCancel: WaitCancel) => void;
   onClose: (waitCancel?: WaitCancel) => void;
   title?: string;
+  /** See `holds` of Modal. */
+  holds?: boolean;
   onLost?: () => void;
   refreshWait?: () => Promise<LockStatus | null>;
   onWaitRead?: (current: LockStatus) => void;
@@ -1115,7 +1125,7 @@ export function UnlockDialog({
   }
 
   return (
-    <Modal open title={title} onClose={close} width={420} placement="top">
+    <Modal open title={title} onClose={close} placement="side" holds={holds}>
       <div className={styles.dialogBody}>
         {!method ? (
           <>
@@ -1564,10 +1574,10 @@ function ManageCode({
         <div className={styles.codeBox}>
           <p className={styles.code}>{minted.code}</p>
           <div className={styles.codeTools}>
-            <Button size="detail" onClick={() => copyText(minted.code, setCopied)}>
+            <Button size="row" onClick={() => copyText(minted.code, setCopied)}>
               {copied ? lockCopy.copied : lockCopy.copy}
             </Button>
-            <Button size="detail" onClick={() => downloadText(codeFileName(kind), fileText)}>
+            <Button size="row" onClick={() => downloadText(codeFileName(kind), fileText)}>
               {lockCopy.download}
             </Button>
           </div>
@@ -1735,7 +1745,13 @@ function ManageDialog({
   }
 
   return (
-    <Modal open title={lockCopy.manageTitle} onClose={gate.close} width={420} placement="top">
+    <Modal
+      open
+      title={lockCopy.manageTitle}
+      onClose={gate.close}
+      placement="side"
+      holds={mode === "recovery" || mode === "contact" || mode === "checking"}
+    >
       <div className={styles.dialogBody}>
         {mode === "checking" ? (
           <p className={styles.status} role="status">
@@ -1795,7 +1811,7 @@ function ManageDialog({
                     ) : null}
                   </div>
                   <Button
-                    size="detail"
+                    size="row"
                     working={busyWrap === wrap.wrapId}
                     onClick={() => void remove(wrap.wrapId)}
                   >
@@ -1806,16 +1822,16 @@ function ManageDialog({
             </div>
             <TotpGate status={status} codes={appCodes} />
             <div className={styles.methodList}>
-              <Button size="detail" disabled={gate.sent} onClick={() => choose("password")}>
+              <Button size="row" disabled={gate.sent} onClick={() => choose("password")}>
                 {lockCopy.addPassword}
               </Button>
-              <Button size="detail" disabled={gate.sent} onClick={() => choose("passkey")}>
+              <Button size="row" disabled={gate.sent} onClick={() => choose("passkey")}>
                 {lockCopy.addPasskey}
               </Button>
-              <Button size="detail" disabled={gate.sent} onClick={() => choose("recovery")}>
+              <Button size="row" disabled={gate.sent} onClick={() => choose("recovery")}>
                 {lockCopy.replaceRecovery}
               </Button>
-              <Button size="detail" disabled={gate.sent} onClick={() => choose("contact")}>
+              <Button size="row" disabled={gate.sent} onClick={() => choose("contact")}>
                 {lockCopy.replaceContact}
               </Button>
             </div>
@@ -1939,7 +1955,7 @@ export function LostDialog({
   }
 
   return (
-    <Modal open title={lockCopy.waitTitle} onClose={gate.close} width={420} placement="top">
+    <Modal open title={lockCopy.waitTitle} onClose={gate.close} placement="side">
       <div className={styles.dialogBody}>
         {started ? (
           <>
@@ -2019,6 +2035,7 @@ export function TenantLockHome({
   onNoticeDismissed = () => {},
   onNoticesStale = () => {},
   revision = 0,
+  present,
 }: {
   enabled: boolean;
   email: string | null;
@@ -2029,6 +2046,8 @@ export function TenantLockHome({
   onNoticesStale?: () => void;
   /** A change asks for a fresh read: Home bumps it when an export's unlock gate closes. */
   revision?: number;
+  /** Where the section shows: Settings opens it in a pane, which gives way to its dialogs. */
+  present?: (lock: { summary: string | null; section: ReactNode; inDialog: boolean }) => ReactNode;
 }) {
   const [read, setRead] = useState<Read>({ state: "loading" });
   const [dialog, setDialog] = useState<"setup" | "unlock" | "manage" | "lost" | null>(null);
@@ -2122,7 +2141,7 @@ export function TenantLockHome({
               {lockCopy.notCurrent}
             </span>
           </div>
-          <Button size="detail" onClick={() => void refresh()}>
+          <Button size="row" onClick={() => void refresh()}>
             {lockCopy.retry}
           </Button>
         </div>
@@ -2132,7 +2151,7 @@ export function TenantLockHome({
           <div className={styles.text}>
             <span className={styles.body}>{lockCopy.readFailed}</span>
           </div>
-          <Button size="detail" onClick={() => void refresh()}>
+          <Button size="row" onClick={() => void refresh()}>
             {lockCopy.retry}
           </Button>
         </div>
@@ -2149,14 +2168,14 @@ export function TenantLockHome({
               {!unlocked ? (
                 <Button
                   ref={unlockButton}
-                  size="detail"
+                  size="row"
                   variant="primary"
                   onClick={() => setDialog("unlock")}
                 >
                   {lockCopy.unlock}
                 </Button>
               ) : null}
-              <Button ref={manageButton} size="detail" onClick={openManage}>
+              <Button ref={manageButton} size="row" onClick={openManage}>
                 {lockCopy.manage}
               </Button>
             </div>
@@ -2167,7 +2186,7 @@ export function TenantLockHome({
                 <span className={styles.title}>{lockCopy.waitTitle}</span>
                 <WaitFacts wait={status.wait} />
               </div>
-              <Button size="detail" working={cancelling} onClick={() => void cancelRequest()}>
+              <Button size="row" working={cancelling} onClick={() => void cancelRequest()}>
                 {cancelling ? lockCopy.cancellingWait : lockCopy.cancelWait}
               </Button>
             </div>
@@ -2188,12 +2207,10 @@ export function TenantLockHome({
           )}
         </>
       ) : (
-        <div className={styles.row}>
-          <div className={styles.text}>
-            <span className={styles.title}>{lockCopy.offTitle}</span>
-            <span className={styles.body}>{lockCopy.offBody}</span>
-          </div>
-          <Button size="detail" variant="primary" onClick={() => setDialog("setup")}>
+        <div className={styles.offer}>
+          <p>{lockCopy.offBody}</p>
+          <p>{lockCopy.offWarning}</p>
+          <Button size="dialog" variant="primary" onClick={() => setDialog("setup")}>
             {status.ceremonyKeyRegistered ? lockCopy.continueSetup : lockCopy.start}
           </Button>
         </div>
@@ -2201,9 +2218,20 @@ export function TenantLockHome({
     </Section>
   );
 
+  const summary = !status
+    ? null
+    : !status.enabled
+      ? lockCopy.summaryOff
+      : status.wait
+        ? lockCopy.summaryWait[status.wait.state](
+            shortDateTime(
+              status.wait.state === "waiting" ? status.wait.dueAt : status.wait.closesAt
+            )
+          )
+        : lockCopy.summaryOn;
   return (
     <>
-      {section}
+      {present ? present({ summary, section, inDialog: dialog !== null }) : section}
       {dialog === "setup" && status ? (
         <SetupDialog
           status={status}
@@ -2250,6 +2278,7 @@ export function TenantLockHome({
           refreshWait={refresh}
           onStarted={() => {
             setWaitNote("none");
+            onNoticesStale();
             void refresh();
           }}
           onClose={() => setDialog(null)}

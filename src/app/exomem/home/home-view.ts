@@ -3,12 +3,12 @@
 // (docs/exomem-design/reference/boards/Home-Page.dc.html) and the approved export
 // copy; a value the server does not know drops its clause rather than inventing one.
 
-import { involvementLevel } from "@/components/exomem/involvement-levels";
 import { subscribeLine } from "@/components/exomem/subscribe-line";
 import { formatMoney } from "@/lib/exomem/money";
 import { activityEventKey, type ActivityEvent } from "./home-activity";
 import {
   CLIENT_FAMILY_NAMES,
+  CLIENT_FAMILY_GLYPHS,
   CLIENT_PLATFORM_GLYPHS,
   displayNameClaimedByApp,
 } from "@/lib/exomem-hosted/client-platforms";
@@ -44,7 +44,7 @@ import {
   type Clock,
 } from "./home-format";
 import type { PaddlePricePreview } from "@/lib/paddle";
-import { breakCopy, consentCopy, subscribeCopy } from "../_journey/copy";
+import { breakCopy, consentCopy, schemeCopy, subscribeCopy } from "../_journey/copy";
 import { friendCheckoutPanel, type PricePanel } from "../invite/invite-view";
 import type { Lifecycle } from "./home-state";
 
@@ -281,7 +281,7 @@ export function liveLine(
   apps: readonly HomeApp[],
   disconnected: ReadonlySet<string>,
   clock: Clock
-): { text: string; key: string; client?: ActivityClientFamily | null } | null {
+): { text: string; key: string; sign?: string } | null {
   if (!facts) return null;
   // An empty memory has no line: the status line already says "No notes yet", and only the
   // retired `alive: shipped` board drew a waiting line (CANON.md).
@@ -294,7 +294,11 @@ export function liveLine(
     return {
       text: `${name} ${eventVerb(event)} · ${secondsAgo(event.at, cellNow(facts, clock))}`,
       key: activityEventKey(event),
-      client: event.client,
+      sign: actor
+        ? appGlyph(actor)
+        : event.client
+          ? CLIENT_FAMILY_GLYPHS[event.client]
+          : CLIENT_FAMILY_GLYPHS.other,
     };
   }
   return {
@@ -332,6 +336,8 @@ function line(parts: (string | null | false)[]): string | null {
   return text ? capitalise(text) : null;
 }
 
+export const LOST_HEADLINE = "Can’t reach Evermatter";
+
 /**
  * The headline and the status line. `liveLineShown` says whether the live line is on screen:
  * when its event is the last save, it already says when the memory last changed, so the
@@ -342,7 +348,9 @@ export function statusCopy(
   reviewer: boolean,
   facts: ActivityFacts | null,
   clock: Clock,
-  liveLineShown: boolean
+  liveLineShown: boolean,
+  /** The list of apps arrived, and it is empty. */
+  noApps = false
 ): { headline: string; statusLine: string | null } {
   const n = facts?.noteCount ?? null;
   // activityFacts takes both from the same event list, so the same event is the same object.
@@ -360,16 +368,18 @@ export function statusCopy(
         };
       }
       return {
-        headline: "Your memory is on",
+        headline: noApps ? "Connect your first app" : "Your memory is on",
         statusLine:
           n === 0
-            ? "No notes yet · ask your assistant to remember something"
+            ? noApps
+              ? "Nothing saved yet"
+              : "No notes yet · ask your assistant to remember something"
             : line([n !== null && notes(n), saved]),
       };
     case "readonly":
       return {
         headline: "Read-only for now",
-        statusLine: line([n !== null && notes(n), "recall works, saving is paused"]),
+        statusLine: line([n !== null && notes(n)]),
       };
     case "ended":
       return {
@@ -400,7 +410,7 @@ export function statusCopy(
       };
     case "unread":
       // The lost notice carries the retry, so the status says only what is known.
-      return { headline: "Can’t reach Evermatter.", statusLine: null };
+      return { headline: LOST_HEADLINE, statusLine: null };
     case "unknown":
       return {
         headline: "Your Evermatter",
@@ -412,6 +422,9 @@ export function statusCopy(
 // --- The banner: the account's state and its one action ---
 
 export type BannerAction = "fix_billing" | "resubscribe" | "resume";
+
+/** `exports`: the memory cannot be used, and Home offers its copy beside the banner's own action. */
+export type Banner = { text: string; action: BannerAction | null; exports: boolean };
 
 /** What the account alone says, for a cell that is not up yet: its payment state still holds. */
 function stepVariant(account: HomeAccount | null): HomeVariant {
@@ -430,7 +443,7 @@ export function banner(
   billing: HomeBilling | null,
   clock: Clock,
   exportOffered: boolean
-): { text: string; action: BannerAction | null } | null {
+): Banner | null {
   if (account?.kind === "reviewer") {
     const ends = account.reviewerEndsAt.value;
     return {
@@ -438,16 +451,18 @@ export function banner(
         ends ? ` and ends on ${dayMonth(ends, clock.timeZone)}` : ""
       }. Everything here works as it does for a customer.`,
       action: null,
+      exports: false,
     };
   }
   switch (variant === "returning" ? stepVariant(account) : variant) {
     case "readonly": {
       const until = account?.readOnlyUntil.value;
       return {
-        text: `Your last payment failed. Paddle tries again${
-          until ? ` until ${dayMonth(until, clock.timeZone)}` : ""
-        }. Fix it and saving starts again.`,
+        text: `Payment failed. Nothing new is saved.${
+          until ? ` Paddle tries again until ${dayMonth(until, clock.timeZone)}.` : ""
+        }`,
         action: billing?.portalAvailable ? "fix_billing" : null,
+        exports: false,
       };
     }
     case "ended": {
@@ -455,13 +470,18 @@ export function banner(
       const until = kept ? dayMonth(kept, clock.timeZone) : null;
       // Without a checkout to start, nothing asks the owner to resubscribe (design.md (af)).
       if (!billing?.checkoutAvailable) {
-        return { text: breakCopy.ended.ledeWithoutCheckout(until, exportOffered), action: null };
+        return {
+          text: breakCopy.ended.ledeWithoutCheckout(until, exportOffered),
+          action: null,
+          exports: exportOffered,
+        };
       }
       return {
         text: `${until ? `Kept until ${until}. ` : ""}${
           exportOffered ? "Export it, or resubscribe" : "Resubscribe"
         } to get it all back.`,
         action: "resubscribe",
+        exports: exportOffered,
       };
     }
     // The Journey board's paused step, for a web start (design.md (ac)).
@@ -469,6 +489,7 @@ export function banner(
       return {
         text: breakCopy.paused.lede(breakCopy.webApp),
         action: billing?.portalAvailable ? "resume" : null,
+        exports: false,
       };
     case "suspended":
       return {
@@ -476,6 +497,7 @@ export function banner(
           ? "It can’t connect to your assistant while it’s suspended. Your memory is safe, and you can still export it."
           : "It can’t connect to your assistant while it’s suspended. Your memory is safe.",
         action: null,
+        exports: exportOffered,
       };
     default:
       return null;
@@ -551,10 +573,7 @@ export function notices(
   if (volume && volume.fraction >= 1) {
     list.push({
       key: "full",
-      // The board's sentence about adding storage shows only with its "Add storage" action.
-      text: `Your Evermatter is full (${volume.total} GB). Recall works; new saves wait for room.${
-        canAddStorage ? " Add storage and they carry on." : ""
-      } Nothing is ever deleted to make space.`,
+      text: "Storage is full. Nothing new is saved.",
       attention: true,
       actions: canAddStorage ? ["storage"] : [],
     });
@@ -564,9 +583,7 @@ export function notices(
       // Floor: a disk that is not full never reads as 100%.
       // Storage grows only by hand (design.md (as)), so the board's "or let it grow
       // automatically" is left out.
-      text: `Your Evermatter is ${Math.floor(volume.fraction * 100)}% full. Everything works.${
-        canAddStorage ? " Add storage now." : ""
-      }`,
+      text: `Storage is ${Math.floor(volume.fraction * 100)}% full.`,
       attention: false,
       actions: canAddStorage ? ["storage"] : [],
     });
@@ -576,11 +593,21 @@ export function notices(
 
 // --- Connected apps ---
 
+/** The sign of an app that we cannot name ourselves, as on the consent page. */
+export const NEUTRAL_SIGN = "MCP";
+
+/**
+ * A letter only for a product or a name that we vouch for. The first letter of a name, or of an
+ * address, that the app chose would give a stranger's "Claude" the sign of Claude.
+ */
 export function appGlyph(app: HomeApp): string {
   if (app.kind === "local") return ">_";
   if (app.platform === "claude" || app.platform === "openai")
     return CLIENT_PLATFORM_GLYPHS[app.platform];
-  return app.displayName.trim().charAt(0).toUpperCase() || "+";
+  return (
+    (app.displayNameSource === "operator" && app.displayName.trim().charAt(0).toUpperCase()) ||
+    NEUTRAL_SIGN
+  );
 }
 
 // A product display rule, not data: elapsed time rather than calendar days, so an
@@ -588,11 +615,33 @@ export function appGlyph(app: HomeApp): string {
 const QUIET_AFTER_MS = 3 * 24 * 3_600_000;
 
 /**
- * The row's second line: whether the app can still reach the Exomem, when it
- * connected and when it last reached it. A signed-out app leads with when it
- * lost access and what reconnecting takes. A signed-in app unused for three
- * days of a serving cell says since when, in case it dropped its login. On a reviewer account it says the
- * app joined during the review; a name the app gave itself shows where
+ * What a signed-in app says after a long silence. An app can drop its own login without the
+ * server ending the sign-in, and the silence is the only sign of it Home has. While the cell
+ * serves no calls, silence says nothing about the app.
+ */
+export function appSilence(app: HomeApp, clock: Clock, served: boolean): string | null {
+  const last = app.lastUsedAt;
+  if (!last || !served || app.session.state !== "signed_in") return null;
+  if (clock.now - Date.parse(last) < QUIET_AFTER_MS) return null;
+  return `not used since ${dayMonth(last, clock.timeZone)} · reconnect it in the app if that’s unexpected`;
+}
+
+/** What stands with a name that the app gave itself, in every state: where its access goes. */
+export function appClaim(app: HomeApp): string | null {
+  if (!displayNameClaimedByApp(app.displayNameSource)) return null;
+  const destination =
+    app.kind === "local"
+      ? "this computer"
+      : app.redirectHosts
+          .map((host) => (app.redirectSchemes.includes(host) ? schemeCopy(host) : host))
+          .join(", ");
+  return `name from the app · sends access to ${destination}`;
+}
+
+/**
+ * Whether the app can still reach the memory, when it connected and when it last reached it.
+ * A signed-out app leads with when it lost access and what reconnecting takes. On a reviewer
+ * account it says the app joined during the review; a name the app gave itself shows where
  * access goes.
  */
 export function appMeta(app: HomeApp, clock: Clock, reviewer: boolean, served: boolean): string {
@@ -613,30 +662,43 @@ export function appMeta(app: HomeApp, clock: Clock, reviewer: boolean, served: b
     parts.push(`connected ${connected}`);
     if (reviewer) parts.push("during review");
     // No lastUsedAt (an older server, or no use recorded) says nothing about use, never a guess.
-    const lastUsedAt = app.lastUsedAt;
-    if (lastUsedAt) {
-      // An app can drop its own login without the server ending the sign-in;
-      // a long silence is the only sign of it Home has. While the cell serves no
-      // calls, silence says nothing about the app.
-      const quiet =
-        served &&
-        app.session.state === "signed_in" &&
-        clock.now - Date.parse(lastUsedAt) >= QUIET_AFTER_MS;
-      if (quiet)
-        parts.push(
-          `not used since ${dayMonth(lastUsedAt, clock.timeZone)}`,
-          "reconnect it in the app if that’s unexpected"
-        );
-      else parts.push(`used ${dayWord(lastUsedAt, clock)}`);
-    }
+    if (app.lastUsedAt)
+      parts.push(appSilence(app, clock, served) ?? `used ${dayWord(app.lastUsedAt, clock)}`);
   }
-  // A name the app gave itself stays marked in every state — a signed-out
-  // row still names where reconnecting sends access.
-  if (displayNameClaimedByApp(app.displayNameSource)) {
-    const destination = app.kind === "local" ? "this computer" : app.redirectHosts.join(", ");
-    parts.push("name from the app", `sends access to ${destination}`);
-  }
+  const claim = appClaim(app);
+  if (claim) parts.push(claim);
   return parts.join(" · ");
+}
+
+/** The state of an app under its sign: signed out, or the day of its last use. */
+export function appState(app: HomeApp, clock: Clock): string | null {
+  if (app.session.state === "signed_out") return "signed out";
+  // No last use says nothing about use (appMeta), so nothing stands there.
+  return app.lastUsedAt ? dayWord(app.lastUsedAt, clock) : null;
+}
+
+/** An app of a platform that we checked is that platform's, also when its name is its own. */
+const namesItself = (app: HomeApp) => !app.platform && appClaim(app) !== null;
+
+/**
+ * The app to connect again: one that is signed out, and that has not come back as another entry
+ * of the same name, as an app does when it registers anew. An app that names itself never stands
+ * for one whose name we vouch for.
+ */
+export function signedOutApp(connected: readonly HomeApp[]): HomeApp | null {
+  return (
+    connected.find(
+      (app) =>
+        app.session.state === "signed_out" &&
+        !connected.some(
+          (other) =>
+            other !== app &&
+            other.session.state !== "signed_out" &&
+            other.displayName === app.displayName &&
+            (!namesItself(other) || namesItself(app))
+        )
+    ) ?? null
+  );
 }
 
 // --- Delete ---
@@ -675,7 +737,7 @@ export type LevelsView =
       state: "live";
       revision: string;
       lockedText: string | null;
-      rows: { context: LevelContext; title: string; level: LevelKey }[];
+      rows: { context: LevelContext; level: LevelKey }[];
     };
 
 const LEVELS_UNREADABLE = "Levels can’t be read right now. Try again in a minute.";
@@ -707,36 +769,8 @@ export function levelsView(levels: HomeLevels | typeof NOT_RELEASED | null): Lev
       levels.locked_by === "read_only"
         ? "Levels can’t change while Evermatter is read-only."
         : null,
-    rows: LEVEL_ROWS.map((row) => ({
-      ...row,
-      level: levels.levels[row.context].level,
-    })),
+    rows: LEVEL_ROWS.map(({ context }) => ({ context, level: levels.levels[context].level })),
   };
-}
-
-/** One choice on an app row: the kind of app, and the level that kind gets when known. */
-export type AppContextOption = { value: LevelContext; label: string; level: string | null };
-
-const AS_CONTEXT: Readonly<Record<LevelContext, string>> = {
-  conversation: "as a chat app",
-  coding: "as a coding agent",
-};
-
-/**
- * The choices an app row offers: which level the app gets, by the kind of app it
- * counts as. "Balanced, as a chat app" while the levels are known, else "As a chat app".
- */
-export function appContextOptions(levels: LevelsView): AppContextOption[] {
-  return LEVEL_ROWS.map(({ context }) => {
-    const row =
-      levels.state === "live" ? levels.rows.find((known) => known.context === context) : null;
-    const level = row ? involvementLevel(row.level).label : null;
-    return {
-      value: context,
-      level,
-      label: level ? `${level}, ${AS_CONTEXT[context]}` : capitalise(AS_CONTEXT[context]),
-    };
-  });
 }
 
 /** The connected apps each level applies to, by name, in list order. */
@@ -770,27 +804,21 @@ export type WhatsNewItem = { key: string; title: string | null; text: string };
 export type WhatsNewSectionView = {
   /** The running version Home rendered: what "Got it" records. */
   version: string;
-  /** The line under the status: "Updated 26 Nov · 9 changes". */
-  line: string;
-  /** The drawer's title: "What’s new · 25 – 26 Nov", or the one day. */
-  title: string;
+  /** The days of the releases: "25 – 26 Nov", or the one day: "26 November". */
+  days: string;
   /** The changes of the newest days, newest first. */
   items: WhatsNewItem[];
   /** The changes of every older day, folded into one row until the owner opens it. */
   older: { label: string; items: WhatsNewItem[] } | null;
 };
 
-/** How many of the newest release days the drawer lists before it folds the rest. */
+/** How many of the newest release days the pane lists before it folds the rest. */
 const WHATS_NEW_OPEN_DAYS = 2;
-
-function changes(n: number): string {
-  return `${count(n)} change${n === 1 ? "" : "s"}`;
-}
 
 /** "25 – 26 Nov" within one month, else "30 Oct – 2 Nov"; one day reads as that day. */
 function dayRange(oldest: string, newest: string, clock: Clock): string {
+  if (oldest === newest) return releaseDay(newest, clock, "long");
   const last = releaseDay(newest, clock);
-  if (oldest === newest) return last;
   const sameMonth = oldest.slice(0, 7) === newest.slice(0, 7);
   return `${sameMonth ? Number(oldest.slice(8, 10)) : releaseDay(oldest, clock)} – ${last}`;
 }
@@ -829,12 +857,10 @@ export function whatsNewView(
   days.sort((a, b) => (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
   const open = days.slice(0, WHATS_NEW_OPEN_DAYS);
   const folded = days.slice(WHATS_NEW_OPEN_DAYS);
-  const total = days.reduce((sum, day) => sum + day.items.length, 0);
   const foldedItems = folded.flatMap((day) => day.items);
   return {
     version: whatsNew.version,
-    line: `Updated ${releaseDay(days[0].key, clock)} · ${changes(total)}`,
-    title: `What’s new · ${dayRange(days[days.length - 1].key, days[0].key, clock)}`,
+    days: dayRange(days[days.length - 1].key, days[0].key, clock),
     items: open.flatMap((day) => day.items),
     older: folded.length
       ? {
@@ -933,7 +959,7 @@ export function planView(
     name,
     meta: meta ?? "",
     action,
-    note: billing?.source === "paddle" ? "Billing, invoices and receipts are in Paddle." : null,
+    note: null,
   };
 }
 
@@ -982,7 +1008,7 @@ function figureView(figure: CloudMediaFigure): StorageFigureView {
 }
 
 /** The volume's share and size when Home can say it: what the full-disk notices read. */
-function volumeShare(storage: StorageView): { fraction: number; total: string } | null {
+function volumeShare(storage: StorageView): { fraction: number } | null {
   if (storage.state === "known") return storage;
   if (storage.state === "split" && storage.vault.state === "known") return storage.vault;
   return null;
@@ -1011,7 +1037,8 @@ export function storageView(storage: HomeStorage | null, clock: Clock): StorageV
 // --- Export ---
 
 export type ExportView = {
-  description: string;
+  /** What an export does that an owner must know before it starts. */
+  description: string | null;
   /** The row under the export row, if any. */
   detail:
     | { kind: "packing"; text: string }
@@ -1022,17 +1049,13 @@ export type ExportView = {
   busy: boolean;
 };
 
-const EXPORT_DESCRIPTION = "All your notes and files, as Markdown. Works in every state.";
-
 export function exportView(summary: HomeExport, clock: Clock): ExportView {
   const pauses = summary.pauses_assistants;
-  const instructions = summary.new_export_format
-    ? `${EXPORT_DESCRIPTION} Keep this browser available until you save the ZIP.`
-    : EXPORT_DESCRIPTION;
-  const description =
-    pauses && summary.state !== "packing"
-      ? `${instructions} Your assistants pause for a few minutes while we pack it.`
-      : instructions;
+  const before = [
+    summary.new_export_format && "Keep this browser available until you save the ZIP.",
+    pauses && summary.state !== "packing" && "Your assistants pause for a few minutes.",
+  ].filter(Boolean);
+  const description = before.length ? before.join(" ") : null;
   switch (summary.state) {
     case "none":
       return { description, detail: null, busy: false };

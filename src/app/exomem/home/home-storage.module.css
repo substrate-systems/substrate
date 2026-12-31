@@ -5,13 +5,22 @@
 }
 .text {
   margin: 0;
-  color: var(--fg-muted);
-  font-size: 14px;
-  line-height: 1.55;
+  font: 400 16px/24px var(--font-sans-exo);
+}
+/* What few people open. */
+.aside {
+  color: var(--fg-secondary);
+  font: 400 14px/20px var(--font-sans-exo);
+}
+.aside summary {
+  cursor: pointer;
+}
+.aside p {
+  margin: 6px 0 0;
 }
 /* What went wrong stands out from the help around it, as under a field. */
 .problem {
-  color: var(--fg-primary);
+  font-weight: 500;
 }
 .packs {
   display: flex;

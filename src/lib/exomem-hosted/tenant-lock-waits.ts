@@ -119,6 +119,12 @@ export async function readLiveTenantLockWait(
   return row ? waitOf(row) : null;
 }
 
+/** The same wait for Home's status poll, which holds no transaction of its own. */
+export async function readTenantLockHomeWait(tenantId: string): Promise<TenantLockWait | null> {
+  const cellId = await activeCell(executeExomemSql, tenantId);
+  return cellId ? readLiveTenantLockWait(executeExomemSql, tenantId, cellId) : null;
+}
+
 /**
  * The start factors, checked at the start and again at each use: a recent passkey or
  * authenticator-app check when the account holds either (the factor-change rule, reused), then a

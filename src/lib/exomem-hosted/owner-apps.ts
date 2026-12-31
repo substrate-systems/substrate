@@ -15,6 +15,7 @@ import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import type { OAuthClientContext } from "./oauth-client-context";
 import {
   isLocalOAuthClient,
+  isSchemeRedirect,
   oauthClientDisplayName,
   redirectHost,
   type OAuthClientIdentity,
@@ -44,8 +45,10 @@ export type OwnerApp = {
   kind: "web" | "local";
   /** The context the app's calls run in; the journey saves a chosen level to it. */
   context: OAuthClientContext;
-  /** Every distinct host the app's registered redirects name, loopback included. */
+  /** Every distinct place the app's registered redirects name (`redirectHost`), loopback included. */
   redirectHosts: string[];
+  /** Those of `redirectHosts` that are no host but the scheme of an app on the device. */
+  redirectSchemes: string[];
   connectedAt: string;
   lastAuthorizedAt: string;
   /** When the app last reached the Exomem, to within five minutes; null before its first call. */
@@ -203,6 +206,7 @@ export async function listOwnerApps(owner: {
       kind: clientKind(row.redirect_uris),
       context: row.client_context,
       redirectHosts: [...new Set(row.redirect_uris.map(redirectHost))],
+      redirectSchemes: [...new Set(row.redirect_uris.filter(isSchemeRedirect).map(redirectHost))],
       connectedAt: new Date(row.created_at).toISOString(),
       lastAuthorizedAt: new Date(row.updated_at).toISOString(),
       lastUsedAt: row.last_used_at === null ? null : new Date(row.last_used_at).toISOString(),

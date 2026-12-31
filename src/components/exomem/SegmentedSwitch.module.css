@@ -1,5 +1,5 @@
-/* Segmented switch (components.md: Controls): a flow page's switch, whose picked segment slides
-   (other-screens, .sg), and the compact rows on the Home board (row). */
+/* Segmented switch (components.md: Controls), whose picked segment slides: a flow page's
+   (other-screens, .sg), and Home's (the approved Home, .sg). */
 .wrap {
   display: flex;
   flex-direction: column;
@@ -29,13 +29,17 @@
 
 .row .track {
   padding: 3px;
-  border: 1px solid var(--exo-border-card);
-  border-radius: var(--r-card);
-  background: var(--bg-base);
+  border-radius: 9px;
+  background: var(--bg-hover);
 }
 
-.row .track::before {
-  display: none;
+.row .track[data-picked]::before {
+  inset: 3px auto 3px 3px;
+  width: calc((100% - 6px) / var(--segments));
+  border-color: var(--exo-border-strong);
+  border-radius: 7px;
+  background: var(--bg-panel);
+  transition-duration: 0.36s;
 }
 
 .segment {
@@ -51,28 +55,20 @@
   cursor: pointer;
 }
 
-/* A row label keeps one line ("Coding agent"); the segment grows to fit it. The 6 px padding
-   still fits Home's four-level switches at 320 px. */
 .row .segment {
-  flex: 1;
-  min-width: auto;
   min-height: 36px;
-  border-radius: 6px;
-  font-family: var(--font-mono-exo);
-  padding: 0 6px;
-  font-size: 12px;
+  border-radius: 7px;
+  padding: 8px 2px;
+  color: var(--fg-body);
+  font-size: 14px;
+  line-height: 20px;
   white-space: nowrap;
 }
 
-.segment[aria-pressed="true"] {
+.segment[aria-pressed="true"],
+.row .segment[aria-pressed="true"] {
   color: var(--fg-primary);
   font-weight: 500;
-}
-
-.row .segment[aria-pressed="true"] {
-  background: var(--level-selected-bg);
-  color: var(--level-selected-fg);
-  font-weight: inherit;
 }
 
 /* Forced colours drop the fill that marks the selected segment, so it takes the system
@@ -104,10 +100,19 @@
 }
 
 .row .description {
-  font-size: 12.5px;
-  line-height: 1.5;
-  text-wrap: wrap;
-  min-height: 38px;
+  justify-content: start;
+  align-items: start;
+  min-height: 40px;
+  color: var(--fg-body);
+  font-size: 14px;
+  line-height: 20px;
+  text-align: start;
+}
+
+@media (max-width: 699px) {
+  .row .segment {
+    font-size: 13px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -2,9 +2,11 @@
 
 import { useState } from "react";
 import { Button } from "@/components/exomem/Button";
+import { Switch } from "@/components/exomem/Switch";
 import { Collapse } from "@/components/exomem/Transitions";
 import type { MonthlyUpdateEmailView } from "@/lib/exomem-hosted/whats-new-digest/setting";
 import { saveMonthlyUpdateEmail, SignedOutError } from "./home-api";
+import { Row } from "./home-rows";
 import styles from "./home.module.css";
 
 /**
@@ -44,34 +46,24 @@ export function MonthlyUpdateEmail({
 
   return (
     <>
-      <div className={styles.row}>
-        <div className={styles.rowText}>
-          <span className={styles.rowTitle}>Monthly update email</span>
-          <span className={styles.rowMeta}>{view.enabled ? "On" : "Off"}</span>
-        </div>
-        <Button
-          size="account"
-          working={busy === "toggle"}
-          disabled={busy !== null}
-          onClick={() => void save("toggle", { enabled: !view.enabled })}
-        >
-          {view.enabled ? "Turn off" : "Turn on"}
-        </Button>
-      </div>
+      <Switch
+        surface="panel"
+        label="Monthly update email"
+        checked={view.enabled}
+        busy={busy !== null}
+        onChange={(enabled) => void save("toggle", { enabled })}
+      />
       {view.invited && (
-        <div className={styles.row}>
-          <div className={styles.rowText}>
-            <span className={styles.rowBody}>Turn on the monthly update email?</span>
-          </div>
-          <button
-            type="button"
-            className={styles.linkButton}
+        <Row title="Turn on the monthly update email?">
+          <Button
+            size="row"
+            variant="ghost"
             disabled={busy !== null}
             onClick={() => void save("dismiss", { dismissInvitation: true })}
           >
             Not now
-          </button>
-        </div>
+          </Button>
+        </Row>
       )}
       <Collapse open={failed}>
         <div className={styles.inlineStatus} role="alert">

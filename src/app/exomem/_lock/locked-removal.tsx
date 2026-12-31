@@ -74,6 +74,7 @@ export function LockedFactorGate({
   title,
   action,
   run,
+  holds,
   onHeld,
   onStopped,
 }: {
@@ -82,6 +83,8 @@ export function LockedFactorGate({
   /** The confirm step's button, for a change whose app code the owner types. */
   action?: string;
   run?: (lock: LockedFactorProof) => Promise<void>;
+  /** The flow around it still needs a code that was shown once: see `holds` of Modal. */
+  holds?: boolean;
   onHeld?: () => void;
   onStopped: (cause: "cancelled" | "failed", error?: unknown, text?: string | null) => void;
 }) {
@@ -156,7 +159,7 @@ export function LockedFactorGate({
   }
   if (!status || opened) {
     return (
-      <Modal open title={title} onClose={gate.close} width={420} placement="top">
+      <Modal open title={title} onClose={gate.close} placement="side" holds={holds}>
         <div className={styles.dialogBody}>
           <p className={styles.status} role="status">
             {lockCopy.working}
@@ -169,6 +172,7 @@ export function LockedFactorGate({
     <UnlockDialog
       status={status}
       title={title}
+      holds={holds}
       onWaitRead={setStatus}
       onUnlocked={(root, version) => {
         const key = { cellId: status.cellId, root, version };
@@ -216,7 +220,7 @@ function AppCodeStep({
   }
 
   return (
-    <Modal open title={title} onClose={onClose} width={420} placement="top">
+    <Modal open title={title} onClose={onClose} placement="side">
       <form className={styles.dialogBody} onSubmit={(event) => void submit(event)}>
         <TotpGate status={status} codes={appCodes} required />
         <StatusMessage message={message} />

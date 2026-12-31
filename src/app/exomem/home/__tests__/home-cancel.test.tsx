@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { before, beforeEach, it, mock } from "node:test";
 import { act } from "react";
+import { cardCopy } from "../../_factors/copy";
 import { lockCopy } from "../../_lock/copy";
-import { FACTORS, home, LAPTOP, NONE } from "./home-fixture";
+import { FACTORS, home, LAPTOP, NONE, openDialog } from "./home-fixture";
 
 const lock = "/api/exomem/cloud/lock";
 const factors = "/api/evermatter/access/factors";
@@ -152,7 +153,7 @@ async function open(initialStatus: Record<string, unknown> = status) {
 }
 
 async function escape() {
-  const dialog = document.querySelector("dialog[open]");
+  const dialog = openDialog();
   assert.ok(dialog);
   await act(async () => {
     dialog.dispatchEvent(new window.Event("cancel", { cancelable: true }));
@@ -173,6 +174,7 @@ async function enterCode() {
 
 type Page = Awaited<ReturnType<typeof open>>;
 async function manage(page: Page, method: string) {
+  await page.showSection(lockCopy.sectionTitle);
   await page.click(lockCopy.unlock);
   await page.unlock();
   await page.click(lockCopy.manage);
@@ -228,7 +230,7 @@ for (const method of ["password", "passkey", "code", "remove"]) {
       if (method !== "remove" && stage !== "challenge") await page.click(lockCopy.back);
       else await escape();
       if (stage === "sent") {
-        assert.ok(document.querySelector("dialog[open]"));
+        assert.ok(openDialog());
         assert.ok(
           !page.button(method === "code" ? lockCopy.codeSavedContinue : lockCopy.addPassword) ||
             method === "remove"
@@ -315,6 +317,7 @@ async function finalStep() {
   const page = await open({ ...status, enabled: false, wraps: [] });
   prepare.resolve();
   sign.resolve();
+  await page.showSection(lockCopy.sectionTitle);
   await page.click(lockCopy.start);
   await page.click(lockCopy.acknowledge);
   await page.click(lockCopy.saved);
@@ -348,7 +351,7 @@ it("Cancel during the final signature stops the lock before it turns on", async 
   await page.click(lockCopy.cancel);
   await act(async () => sign.resolve());
   assert.ok(!page.posts.includes(lock + "/enable"));
-  assert.ok(!document.querySelector("dialog[open]"));
+  assert.ok(!openDialog());
 });
 
 it("Escape waits for a sent enable request but a timeout releases the dialog", async (t) => {
@@ -361,12 +364,12 @@ it("Escape waits for a sent enable request but a timeout releases the dialog", a
   await page.submit(lockCopy.emailCheck);
   assert.ok(page.posts.includes(lock + "/enable"));
   await escape();
-  assert.ok(document.querySelector("dialog[open]"));
+  assert.ok(openDialog());
   page.pause(lock);
   await act(async () => deadline.abort(new DOMException("Timed out", "TimeoutError")));
   assert.ok(page.text().includes(lockCopy.lostReply));
   await escape();
-  assert.ok(!document.querySelector("dialog[open]"));
+  assert.ok(!openDialog());
 });
 
 for (const read of ["finishes setup", "fails"]) {
@@ -380,13 +383,11 @@ for (const read of ["finishes setup", "fails"]) {
     assert.ok(page.text().includes(lockCopy.lostReply));
     if (read === "finishes setup") {
       await reread(success({ ...status, activeCodeKeys: [replacement], wait: null }));
-      assert.ok(
-        document.querySelector("dialog[open]")!.textContent!.includes(lockCopy.enabledBody)
-      );
+      assert.ok(openDialog()!.textContent!.includes(lockCopy.enabledBody));
       return;
     }
     await reread(Response.json({}, { status: 503 }));
-    assert.ok(document.querySelector("dialog[open]")!.textContent!.includes(lockCopy.lostReply));
+    assert.ok(openDialog()!.textContent!.includes(lockCopy.lostReply));
     const onClose = page.pause(lock);
     await escape();
     await onClose(success({ ...status, wait: null }));
@@ -412,7 +413,7 @@ for (const [shows, read, message] of [
     const reread = page.pause(lock);
     await answer(Response.json({ error: { code: "INTERNAL_ERROR" } }, { status: 500 }));
     await reread(success({ ...status, ...read, wait: null }));
-    const shown = document.querySelector("dialog[open]")?.textContent ?? "";
+    const shown = openDialog()?.textContent ?? "";
     for (const text of [
       lockCopy.enabledBody,
       lockCopy.lockFromElsewhere,
@@ -443,6 +444,7 @@ for (const stage of ["status", "signature", "sent"]) {
     const page = await open();
     const add = () =>
       document.querySelector<HTMLButtonElement>('button[aria-label="Add an authenticator app"]');
+    await page.showSection(cardCopy.title);
     await page.until(add, "add app");
     await act(async () => add()!.click());
     await page.unlock();
@@ -466,7 +468,7 @@ for (const stage of ["status", "signature", "sent"]) {
       stage
     );
     await escape();
-    assert.equal(!!document.querySelector("dialog[open]"), stage === "sent");
+    assert.equal(!!openDialog(), stage === "sent");
     if (stage !== "signature") await answer();
     await act(async () => sign.resolve());
     assert.equal(page.posts.filter((path) => path === confirm).length, stage === "sent" ? 1 : 0);
@@ -520,7 +522,7 @@ for (const reset of [true, false]) {
     );
     if (reset) await page.click("Allow a reset again");
     else {
-      await page.click("Change…");
+      await page.click("Email");
       await page.type("New email", "new@example.test");
       await page.submit("Send the links");
     }

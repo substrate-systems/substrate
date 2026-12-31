@@ -265,7 +265,7 @@ export default function WhatsNewClient() {
                       {listedState(entry, now)}
                     </span>
                     <Button
-                      size="detail"
+                      size="row"
                       disabled={working || month?.month === entry.month}
                       onClick={() => {
                         const active = bearerRef.current;
@@ -330,7 +330,7 @@ export default function WhatsNewClient() {
                           </span>
                         </span>
                         <Button
-                          size="detail"
+                          size="row"
                           disabled={working}
                           onClick={() =>
                             send(
@@ -574,21 +574,21 @@ export default function WhatsNewClient() {
                               actions={
                                 <>
                                   <Button
-                                    size="detail"
+                                    size="row"
                                     disabled={working || index === 0}
                                     onClick={() => setEditing(moved(editing, index, -1))}
                                   >
                                     Up
                                   </Button>
                                   <Button
-                                    size="detail"
+                                    size="row"
                                     disabled={working || index === editing.length - 1}
                                     onClick={() => setEditing(moved(editing, index, 1))}
                                   >
                                     Down
                                   </Button>
                                   <Button
-                                    size="detail"
+                                    size="row"
                                     disabled={working}
                                     onClick={() =>
                                       setEditing(

@@ -3,8 +3,9 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { appPagePathOn } from "@/lib/exomem-hosted/public-origin";
 import { RecoveryHome } from "../_factors/recovery-home";
-import HomeClient from "./home-client";
+import { statusPageUrl } from "@/lib/exomem-hosted/status-page-url";
 import { homeEntry } from "./home-entry";
+import Overview from "./home-overview";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -26,5 +27,9 @@ export default async function ExomemHomePage({
     redirect(appPagePathOn((await headers()).get("host"), setup));
   }
   const session = await homeEntry();
-  return session.kind === "recovery" ? <RecoveryHome /> : <HomeClient />;
+  return session.kind === "recovery" ? (
+    <RecoveryHome statusPageUrl={statusPageUrl()} />
+  ) : (
+    <Overview />
+  );
 }

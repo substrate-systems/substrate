@@ -5,11 +5,16 @@ import type { HomeWaitOperation, TenantLockWait, TenantLockWaitOperation } from 
 
 export const lockCopy = {
   sectionTitle: "Tenant lock",
+  summaryOn: "On",
+  summaryWait: {
+    waiting: (until: string) => `On · a request waits until ${until}`,
+    matured: (until: string) => `On · a request can run until ${until}`,
+  } satisfies Record<TenantLockWait["state"], (until: string) => string>,
+  summaryOff: "Off",
   readFailed: "Tenant-lock settings can’t be read right now.",
   retry: "Try again",
-  offTitle: "Lock your vault keys away from the platform",
-  offBody:
-    "Only your unlock methods and recovery code will be able to open this vault. Evermatter keeps no copy of the keys.",
+  offBody: "Only you hold the keys. Evermatter keeps no copy.",
+  offWarning: "Lose every unlock method and the recovery code, and nobody can open your memory.",
   start: "Set up the lock",
   continueSetup: "Continue setup",
   interruptedSetup:
@@ -169,6 +174,13 @@ export const lockCopy = {
   // The request without an unlock secret: Home's state card, the lost path and the gate in
   // front of a locked cell's export and deletion. Dates arrive formatted from server fields.
   waitTitle: "Request without an unlock secret",
+  waitNotice: {
+    waiting: (operation: string, until: string) =>
+      `A request to ${operation} your locked Evermatter without an unlock secret waits until ${until}. Any unlock cancels it.`,
+    matured: (operation: string, until: string) =>
+      `A request to ${operation} your locked Evermatter without an unlock secret can run until ${until}. Any unlock still cancels it.`,
+  } satisfies Record<TenantLockWait["state"], (operation: string, until: string) => string>,
+  seeRequest: "See the request",
   waitOperation: {
     export: "Export the vault",
     delete: "Delete the account",

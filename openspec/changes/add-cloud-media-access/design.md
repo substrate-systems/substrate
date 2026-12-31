@@ -43,7 +43,7 @@ The app route admits a link that the owner follows from another site, such as on
 
 Migration 0096 adds `vault_used_bytes`, `media_used_bytes`, `media_allowance_bytes` and `media_usage_observed_at`. A CHECK ties every figure to its read time, and every figure is at least zero. cellctl alone writes them, through a guarded column grant that the grants script re-applies after each migration. `used_bytes` keeps its meaning.
 
-Home reads them in the status poll. When `media_usage_observed_at` is set, Home shows "Vault storage" against the volume and "Media storage" against the allowance, and a figure that is NULL shows as unknown, never as zero. When all four are NULL, Home shows today's single figure unchanged. The full-disk notices read the vault figure when the cell reports one.
+Home reads them in the status poll. When `media_usage_observed_at` is set, Home shows "Notes" against the volume and "Media" against the allowance, and a figure that is NULL shows as unknown, never as zero. When all four are NULL, Home shows today's single figure unchanged. The full-disk notices read the vault figure when the cell reports one.
 
 ### D5. Privacy copy states the standard mode and the automatic purge
 
