@@ -2007,6 +2007,16 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         leftOut: "later_parts",
       });
 
+      // A rule can release an excerpt only: no frontmatter and no further part.
+      answer = { path: page.path, body: "An excerpt.", body_truncated: true, release_level: 3 };
+      assert.deepEqual((await read()).body.value, {
+        ...shown,
+        title: null,
+        summary: null,
+        body: "An excerpt.",
+        leftOut: "all_but_excerpt",
+      });
+
       // A picture's page keeps its recognised text and leaves out the details of the reading.
       answer = { ...part, id: undefined, readings_note: "Left out." };
       assert.deepEqual((await read()).body.value, { ...shown, path: null, leftOut: "readings" });

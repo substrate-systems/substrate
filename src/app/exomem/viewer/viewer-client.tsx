@@ -531,7 +531,7 @@ export default function ViewerClient() {
           className={styles.search}
           onSubmit={(event) => {
             event.preventDefault();
-            if (query.trim()) void searchNotes(query.trim());
+            if (query.trim() && searchState !== "loading") void searchNotes(query.trim());
           }}
         >
           <span aria-hidden>/</span>
@@ -556,19 +556,24 @@ export default function ViewerClient() {
           </span>
           {query.trim() && (
             <div className={styles.results}>
-              <p>
-                {searchState === "idle"
-                  ? "Press Enter to search."
-                  : searchState === "loading"
+              {searchState === "idle" ? (
+                <Button type="submit" variant="ghost">
+                  Search your notes
+                </Button>
+              ) : (
+                <p>
+                  {searchState === "loading"
                     ? "Searching your notes…"
                     : searchState === "lost"
                       ? "Search is out of reach. Try again."
                       : `Results for “${query}”`}
-              </p>
+                </p>
+              )}
               {search?.partial && <p>Some search results are unavailable.</p>}
               {search?.cutOff && <p>More notes may match. Try a narrower phrase.</p>}
               {searchState === "done" &&
                 search?.hits.length === 0 &&
+                !search.continuation &&
                 !search.partial &&
                 !search.cutOff && <p>No notes found. Try a different word or phrase.</p>}
               {search?.hits.map((hit) => (
@@ -689,8 +694,14 @@ export default function ViewerClient() {
                         {reader.note.leftOut === "later_parts" && (
                           <p>This is the first part of a longer text.</p>
                         )}
+                        {reader.note.leftOut === "all_but_excerpt" && (
+                          <p>Only an excerpt of this page is available here.</p>
+                        )}
                         {reader.note.leftOut === "readings" && (
-                          <p>Details of how this picture was read are not shown here.</p>
+                          <p>
+                            The page also has details of how this picture was read, and any
+                            corrections. They are not shown here.
+                          </p>
                         )}
                       </>
                     ) : reader.lost ? (
@@ -874,9 +885,13 @@ export default function ViewerClient() {
           ? "Can’t reach Evermatter."
           : reader?.lost
             ? "The note is unavailable."
-            : searchState === "done" && query
-              ? `${search?.hits.length ?? 0} search results in this answer.`
-              : ""}
+            : searchState === "lost" && query
+              ? "Search is out of reach."
+              : searchState === "done" && query
+                ? `${search?.hits.length ?? 0} search results in this answer.${
+                    search?.partial || search?.cutOff ? " There may be more." : ""
+                  }`
+                : ""}
       </div>
     </main>
   );

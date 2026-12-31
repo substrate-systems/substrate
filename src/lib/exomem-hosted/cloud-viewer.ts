@@ -140,8 +140,10 @@ const NoteAnswer = z
     path: z.string().nullish(),
     title: z.string().nullish(),
     body: z.string(),
-    frontmatter: z.object({ summary: z.unknown().optional() }),
+    // A rule can release only an excerpt of a page, and that reply has no frontmatter.
+    frontmatter: z.object({ summary: z.unknown().optional() }).nullish(),
     body_truncated: z.boolean().nullish(),
+    window: z.object({}).nullish(),
     notes: z.string().nullish(),
     notes_cut: z.string().nullish(),
     readings_note: z.string().nullish(),
@@ -149,13 +151,15 @@ const NoteAnswer = z
   .transform((note) => ({
     path: note.path || null,
     title: note.title || null,
-    summary: typeof note.frontmatter.summary === "string" ? note.frontmatter.summary : null,
+    summary: typeof note.frontmatter?.summary === "string" ? note.frontmatter.summary : null,
     // The page's own notes, such as a description, come beside the first part of a long text.
     notes: note.notes || null,
     notesCut: Boolean(note.notes_cut),
     body: note.body,
     leftOut: note.body_truncated
-      ? ("later_parts" as const)
+      ? note.window
+        ? ("later_parts" as const)
+        : ("all_but_excerpt" as const)
       : note.readings_note
         ? ("readings" as const)
         : null,
@@ -245,7 +249,12 @@ export async function handleCloudViewerRequest(
         : operation === "search"
           ? SearchAnswer.safeParse(answer.value)
           : NoteAnswer.safeParse(answer.value);
-    if (!value.success) return respond({ tenantId: session.tenantId, state: "unavailable" }, 503);
+    if (!value.success) {
+      // Field names only: an issue's message can quote what the memory server sent.
+      const fields = value.error.issues.map((issue) => issue.path.join("."));
+      console.warn({ event: "exomem_cloud_viewer_answer_shape", operation, fields });
+      return respond({ tenantId: session.tenantId, state: "unavailable" }, 503);
+    }
     if (operation === "map" && "available" in value.data && !value.data.available)
       return respond({ tenantId: session.tenantId, state: "unavailable" }, 503);
     return respond({ tenantId: session.tenantId, state: "live", value: value.data });

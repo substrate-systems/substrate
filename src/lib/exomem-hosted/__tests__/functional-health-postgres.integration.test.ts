@@ -202,7 +202,7 @@ describe("functional health PostgreSQL boundary", { skip: !databaseUrl }, () => 
         );
         return pending.rows[0].n as number;
       };
-      const deadline = Date.now() + 2_000;
+      const deadline = Date.now() + 500;
       while ((await activeQueries()) > 0 && Date.now() < deadline)
         await new Promise((resolve) => setTimeout(resolve, 20));
       assert.equal(await activeQueries(), 0);

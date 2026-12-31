@@ -146,7 +146,7 @@ test("the read-only viewer filters source relations, searches and safely reads a
     if (request.url().endsWith("/viewer/search")) searches += 1;
   });
   await field.pressSequentially("observation");
-  await expect(page.getByText("Press Enter to search.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Search your notes", exact: true })).toBeVisible();
   expect(searches).toBe(0);
   await field.press("Enter");
   await expect(page.getByRole("button", { name: "More results", exact: true })).toBeVisible();
@@ -214,7 +214,7 @@ test("the first part of a long text opens without its path and says what is miss
   await page.goto("/exomem/viewer");
   const field = page.getByRole("searchbox", { name: "Search notes" });
   await field.fill("report");
-  await field.press("Enter");
+  await page.getByRole("button", { name: "Search your notes", exact: true }).click();
   await page.getByRole("button", { name: "Long report", exact: true }).click();
   const reader = page.getByRole("region", { name: "Note reader" });
   await expect(reader.getByRole("heading", { name: "Long report" })).toBeFocused();

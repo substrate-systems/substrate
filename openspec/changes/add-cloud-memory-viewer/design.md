@@ -33,6 +33,8 @@ The route returns only the note's title, its path when the source gives one, its
 A long extracted text arrives in parts, without the page's path. Its first part carries the page's own notes separately, and the reader shows both.
 A picture's page arrives without its readings block and without its path. The block holds the places of the recognised words and any attached readings.
 The recognised text itself stays on the page. The reader says that these details are not shown.
+A rule can release only an excerpt of a page. That reply has no frontmatter and no further part, and the reader says that it is an excerpt.
+An answer in an unexpected shape becomes unavailable. The log then names the operation and the fields, never their content.
 Selecting a note reads its actual preview through that same owner-bound route. Opening the reader makes a fresh authorization check.
 Use the existing five-second timeout. Map and note answers have a one-mebibyte transport ceiling; search and Home keep the existing one.
 A false size refusal costs an unavailable browser view and prevents an unbounded response from exhausting the web process.

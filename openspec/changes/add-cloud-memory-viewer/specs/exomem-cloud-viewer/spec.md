@@ -105,6 +105,11 @@ Authorization loss SHALL clear that content instead of retaining it as an unreac
 - **THEN** the reader shows that part with the page's own notes, and says that it is the first part
 - **AND** it opens although the source gives no path
 
+#### Scenario: A rule releases only an excerpt
+
+- **WHEN** the source returns an excerpt instead of the page
+- **THEN** the reader shows it and says that only an excerpt is available
+
 #### Scenario: The source leaves out the details of a picture's reading
 
 - **WHEN** the source returns a picture's page without its readings block
