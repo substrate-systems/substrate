@@ -110,7 +110,25 @@ describe("mapCloudCellToLifecycleStatus", () => {
 
   it("reports degraded for any other observed/desired mismatch", () => {
     assert.deepEqual(
-      mapCloudCellToLifecycleStatus(row({ observed_state: "stopped", ready: false })),
+      mapCloudCellToLifecycleStatus(row({ observed_state: "deleting", ready: false })),
+      { state: "degraded", code: "CELL_NOT_READY", retryable: true }
+    );
+  });
+
+  it("reports a cell still stopped right after a payment as starting, not as a fault", () => {
+    const stopped = { observed_state: "stopped", ready: false } as const;
+    assert.deepEqual(mapCloudCellToLifecycleStatus(row({ ...stopped, has_served: false })), {
+      state: "preparing",
+      code: "CELL_PREPARING",
+      retryable: true,
+    });
+    assert.deepEqual(mapCloudCellToLifecycleStatus(row({ ...stopped, has_served: true })), {
+      state: "degraded",
+      code: "CELL_RETURNING",
+      retryable: true,
+    });
+    assert.deepEqual(
+      mapCloudCellToLifecycleStatus(row({ ...stopped, last_error_code: "INIT_REFUSED" })),
       { state: "degraded", code: "CELL_NOT_READY", retryable: true }
     );
   });

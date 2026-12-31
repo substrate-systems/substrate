@@ -247,15 +247,16 @@ export function mapCloudCellToLifecycleStatus(
   if (
     row.observed_state === null ||
     row.observed_state === "pending" ||
-    row.observed_state === "provisioning"
+    row.observed_state === "provisioning" ||
+    // A payment or a resumed subscription: the cell still reads `stopped` until cellctl's next pass.
+    row.observed_state === "stopped"
   ) {
     // It starts again: after an export, a backup or a resubscription. This has no deadline.
     if (row.has_served) return { state: "degraded", code: "CELL_RETURNING", retryable: true };
     return { state: "preparing", code: "CELL_PREPARING", retryable: true };
   }
-  // Any other observed/desired mismatch (e.g. stopped without a hold, or
-  // deleting, while desired_state calls for the cell to be live) is a
-  // controller-side anomaly.
+  // Any other observed/desired mismatch (e.g. deleting, while desired_state
+  // calls for the cell to be live) is a controller-side anomaly.
   return { state: "degraded", code: "CELL_NOT_READY", retryable: true };
 }
 
