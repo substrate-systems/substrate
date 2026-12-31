@@ -12,7 +12,7 @@ import {
 } from "./client-platforms";
 import type { EnvironmentSource } from "./cloud-config";
 import { isAcceptedCloudResource, loadExomemCloudResource } from "./cloud-config";
-import { getOwnerCloudStatus } from "./cloud-status";
+import { getOwnerCloudStatus, isFirstStart } from "./cloud-status";
 import { consentStep, type ConsentStep } from "./consent-state";
 import { executeExomemSql, findExomemSessionByDigest } from "./db";
 import { known, unknown, type Known } from "./known";
@@ -63,6 +63,8 @@ export type ConsentView =
       /** A live grant already exists for this user, tenant, app and resource. */
       alreadyConnected: boolean;
       cellStarting: boolean;
+      /** The cell starts for the first time, so the "ready" email is still to come. */
+      firstStart: boolean;
       connectorSettingsUrl: Known<string, ConnectorSettingsReason>;
       /** What the page's forms send back to complete or decline this request. */
       confirmation: string;
@@ -83,6 +85,7 @@ type Visitor = {
   effectiveState: string;
   sourceState: string;
   cellStarting: boolean;
+  firstStart: boolean;
   email: string;
   alreadyConnected: boolean;
 };
@@ -126,6 +129,7 @@ export async function loadConsentView(
     signedInEmail: visitor?.email ?? null,
     alreadyConnected: visitor?.alreadyConnected ?? false,
     cellStarting: visitor?.cellStarting ?? false,
+    firstStart: visitor?.firstStart ?? false,
     connectorSettingsUrl: connectorSettingsUrl(client.platform, loopback, env),
     confirmation: input.confirmation,
     nonce,
@@ -190,6 +194,7 @@ async function visitorFor(
       effectiveState: account.effectiveState,
       sourceState: account.sourceState,
       cellStarting: status.state !== "ready",
+      firstStart: isFirstStart(status),
       ...owner,
     };
   } catch {

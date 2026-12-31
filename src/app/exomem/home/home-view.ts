@@ -55,7 +55,7 @@ import type { Lifecycle } from "./home-state";
  * ended and the memory is kept · paused / suspended: the cell is stopped ·
  * trouble: the cell should run and does not · export_pause: an export holds it ·
  * hold_pause: maintenance holds it (a backup, an upgrade) and ends by itself ·
- * returning: a memory that worked before starts again, after either pause ·
+ * returning: a memory that worked before starts again; nothing says when, or if, it will ·
  * unknown: the account could not be read, so Home claims no state for it.
  */
 export type HomeVariant =
@@ -395,7 +395,8 @@ export function statusCopy(
     case "returning":
       return {
         headline: "Your Evermatter is coming back",
-        statusLine: "Ready in a moment. Nothing was lost.",
+        // The server knows only that the start is not finished, so no claim about the data.
+        statusLine: "It is starting again. This usually takes a few minutes.",
       };
     case "unread":
       // The lost notice carries the retry, so the status says only what is known.
@@ -411,6 +412,13 @@ export function statusCopy(
 // --- The banner: the account's state and its one action ---
 
 export type BannerAction = "fix_billing" | "resubscribe" | "resume";
+
+/** What the account alone says, for a cell that is not up yet: its payment state still holds. */
+function stepVariant(account: HomeAccount | null): HomeVariant {
+  if (account?.step === "ended") return "ended";
+  if (account?.step === "connect-read-only") return "readonly";
+  return "returning";
+}
 
 /**
  * The account's banner. `exportOffered` is false while the export flag is off: Home then
@@ -432,7 +440,7 @@ export function banner(
       action: null,
     };
   }
-  switch (variant) {
+  switch (variant === "returning" ? stepVariant(account) : variant) {
     case "readonly": {
       const until = account?.readOnlyUntil.value;
       return {
@@ -482,7 +490,7 @@ export type HomeNotice = {
   /** Amber edge: a live state that needs the person now. */
   attention: boolean;
   /** Fixed Home controls, in order; none for a notice that only informs. */
-  actions: ("copy_reference" | "status_page" | "support" | "storage")[];
+  actions: ("check_again" | "copy_reference" | "status_page" | "support" | "storage")[];
 };
 
 export function notices(
@@ -507,6 +515,18 @@ export function notices(
       }`,
       attention: false,
       actions: [...(reference ? (["copy_reference"] as const) : []), "status_page" as const],
+    });
+  }
+  // Nothing stored says since when the cell starts, so this shows from the first moment and
+  // never turns into the trouble notice by itself.
+  if (variant === "returning") {
+    list.push({
+      key: "returning",
+      text: `If it doesn’t come back, look at the status page.${
+        reference ? ` Support reference: ${reference}.` : ""
+      }`,
+      attention: false,
+      actions: ["check_again", ...(reference ? (["copy_reference"] as const) : []), "status_page"],
     });
   }
   // An ended memory is deleted when its kept window closes. Without an export, support

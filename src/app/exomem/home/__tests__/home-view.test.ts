@@ -7,6 +7,7 @@ import {
   type HomeAccount,
   type HomeActivity,
   type HomeApp,
+  type HomeBilling,
   type HomeExport,
 } from "../home-api";
 import type { Lifecycle } from "../home-state";
@@ -524,6 +525,36 @@ describe("notices and the account banner", () => {
   it("always links the status page from the trouble notice, even without a support reference", () => {
     const [trouble] = notices("trouble", null, { state: "unknown" }, true, false);
     assert.deepEqual(trouble?.actions, ["status_page"]);
+  });
+
+  // A start has no deadline and no fault code, so Home cannot know that it ends well.
+  it("promises neither a moment nor the data while a memory starts again", () => {
+    const { headline, statusLine } = statusCopy("returning", false, null, clock, false);
+    assert.equal(headline, "Your Evermatter is coming back");
+    assert.equal(statusLine, "It is starting again. This usually takes a few minutes.");
+    const [notice] = notices("returning", account(), { state: "unknown" }, true, false);
+    assert.match(notice?.text ?? "", /Support reference: EX-7Q4M\./);
+    assert.deepEqual(notice?.actions, ["check_again", "copy_reference", "status_page"]);
+  });
+
+  it("keeps the account's banner while a memory starts again", () => {
+    const billing = {
+      source: "paddle",
+      checkoutAvailable: true,
+      portalAvailable: true,
+    } as HomeBilling;
+    const ended = account({
+      step: "ended",
+      keptUntil: { value: "2026-11-05T09:00:00Z", reason: null },
+    });
+    assert.deepEqual(
+      banner("returning", ended, billing, clock, true),
+      banner("ended", ended, billing, clock, true)
+    );
+    assert.match(banner("returning", ended, billing, clock, true)?.text ?? "", /Kept until/);
+    const failed = account({ step: "connect-read-only" });
+    assert.equal(banner("returning", failed, billing, clock, true)?.action, "fix_billing");
+    assert.equal(banner("returning", account(), billing, clock, true), null);
   });
 
   it("drops a read-only end date it cannot know instead of guessing one", () => {

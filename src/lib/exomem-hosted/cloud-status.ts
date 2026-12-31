@@ -195,6 +195,14 @@ export function mapCloudCellToCopies(
   return { state: "expired", expired_at: new Date(expiredAt).toISOString() };
 }
 
+/**
+ * A cell on its way up for the first time: the one case where "Setting up" is true, and where
+ * the "ready" email, sent once per cell, is still to come.
+ */
+export function isFirstStart(status: Pick<LifecycleStatus, "code">): boolean {
+  return status.code === "CELL_PREPARING" || status.code === "TENANT_PREPARING";
+}
+
 export function mapCloudCellToLifecycleStatus(
   row: CloudCellStatusRow | undefined
 ): LifecycleStatus {
@@ -241,7 +249,7 @@ export function mapCloudCellToLifecycleStatus(
     row.observed_state === "pending" ||
     row.observed_state === "provisioning"
   ) {
-    // The memory exists and starts again: after an export, a backup or a resubscription.
+    // It starts again: after an export, a backup or a resubscription. This has no deadline.
     if (row.has_served) return { state: "degraded", code: "CELL_RETURNING", retryable: true };
     return { state: "preparing", code: "CELL_PREPARING", retryable: true };
   }

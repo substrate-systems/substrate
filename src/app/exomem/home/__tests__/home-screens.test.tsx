@@ -65,7 +65,14 @@ const screens: Screen[] = [
   ["trouble", trouble, "connect", /memories are safe/, running],
   ["export pause", packing, "connect", /Paused for your export/, running],
   ["maintenance pause", hold, "connect", /Paused for maintenance/, running],
-  ["return after a pause", returning, "connect", /is coming back/, running, /Nothing was lost/],
+  [
+    "return after a pause",
+    returning,
+    "connect",
+    /is coming back/,
+    [...running, "Check again"],
+    /starting again\. This usually takes a few minutes\..*If it doesn’t come back/,
+  ],
   [
     "unknown account",
     ready,

@@ -152,7 +152,7 @@ The client's stored admission mode SHALL mark the first-party Home client. The m
 
 ### Requirement: A hold is a pause, not a fault
 
-The status poll SHALL report a live cell that a hold stops, or that reports `stopping` after a hold ends, as paused: `CELL_PAUSED_FOR_EXPORT` for an export hold and `CELL_PAUSED_FOR_HOLD` for any other hold. It MUST NOT report either as a cell that fails to start. It SHALL report a cell that served before and starts again as `CELL_RETURNING`, and MUST NOT report it as one that is being set up.
+The status poll SHALL report a live cell that a hold stops, or that reports `stopping` after a hold ends, as paused: `CELL_PAUSED_FOR_EXPORT` for an export hold and `CELL_PAUSED_FOR_HOLD` for any other hold. It MUST NOT report either as a cell that fails to start. It SHALL report as `CELL_RETURNING` a cell that served before, has no hold and no recorded fault, and is observed as not started, `pending` or `provisioning`. It MUST NOT report that cell as one that is being set up.
 
 #### Scenario: Backup holds a running cell
 
@@ -169,7 +169,7 @@ The status poll SHALL report a live cell that a hold stops, or that reports `sto
 - **GIVEN** a cell that served before its export, whose hold has ended
 - **WHEN** the cell is not ready and is observed as `provisioning`
 - **THEN** the status poll reports `CELL_RETURNING`, not `CELL_PREPARING`
-- **AND** Home says that the Evermatter is coming back and that nothing was lost
+- **AND** Home says that the Evermatter is coming back, offers a new check, the support reference and the status page, and claims nothing about the data
 
 ### Requirement: Storage use is an observation, not a plan limit
 

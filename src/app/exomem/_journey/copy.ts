@@ -346,6 +346,9 @@ export const consentCopy = {
   },
   preparing:
     "Your Evermatter is still starting. Connect now: its tools start working within a few minutes, and we’ll email you when it’s ready.",
+  /** For any other cell that is not running: no email says when it is back. */
+  notRunning:
+    "Your Evermatter isn’t running right now. Connect now: its tools start working once it runs.",
   readOnly: {
     lede: "You can still connect. It recalls but doesn’t save until billing is fixed.",
     notice: (until: string | null) =>

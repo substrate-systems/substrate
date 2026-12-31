@@ -3,6 +3,7 @@ import { after, before, it, mock } from "node:test";
 import { JSDOM } from "jsdom";
 import { act, createElement, type ReactNode, type Ref } from "react";
 import { createRoot } from "react-dom/client";
+import { settledCheckoutDestination } from "../../../lib/exomem-hosted/hosted-browser";
 
 // The checkout's own logic runs for real. Its stylesheets, its drawn children and the
 // browser's network and Paddle are stood in for, since this runner loads no CSS.
@@ -11,7 +12,9 @@ let scriptLoads = true;
 let scriptAnswer: Promise<boolean> | null = null;
 let tellPaddleEvent: (event: Record<string, unknown>) => void = () => {};
 before(() => {
-  mock.module("../CheckoutInline.module.css", { defaultExport: {} });
+  mock.module("../CheckoutInline.module.css", {
+    defaultExport: { stepDone: "stepDone", stepNow: "stepNow", stepRing: "stepRing" },
+  });
   mock.module("../Transitions.module.css", { defaultExport: {} });
   mock.module("../../../app/exomem/landing/base.module.css", { defaultExport: {} });
   mock.module("../Button", {
@@ -78,6 +81,7 @@ before(() => {
   });
   mock.module("../../../lib/exomem-hosted/hosted-browser", {
     namedExports: {
+      settledCheckoutDestination,
       HostedBrowserError: class extends Error {
         status = 0;
       },
@@ -268,6 +272,30 @@ it("says seconds for the payment and minutes for the start, and lets go only of 
     await act(async () => answerCheck({ state: "settled" }));
     assert.match(text(), /Starting your Evermatter takes a few minutes/);
     assert.match(text(), /You can close this page and come back/);
+  }));
+
+// Setup does not know that an assistant waits; only the settled payment's answer says so.
+it("keeps the page open while an assistant's request waits for it", () =>
+  withCheckout("txn_returned", async ({ text }) => {
+    const settled = {
+      success: true,
+      state: "settled",
+      redirectUrl: "/exomem/authorize?confirmation=waiting",
+    };
+    await act(async () => answerCheck(settled));
+    await act(async () => answerCheck(settled));
+    assert.match(text(), /Starting your Evermatter takes a few minutes/);
+    assert.doesNotMatch(text(), /close this page/);
+  }));
+
+it("marks the start as the current step only once the payment is confirmed", () =>
+  withCheckout("txn_returned", async () => {
+    const steps = () => [...document.querySelectorAll("ol li")].map((step) => step.textContent);
+    const current = () => document.querySelector("ol .stepNow")?.closest("li")?.textContent;
+    await act(async () => answerCheck({ state: "settled" }));
+    assert.equal(current(), "Confirming your payment", steps().join(" | "));
+    await act(async () => answerCheck({ state: "settled" }));
+    assert.equal(current(), "Starting your Evermatter, a few minutes", steps().join(" | "));
   }));
 
 it("keeps a payment shown as paid when this page's own script fails afterwards", async () => {

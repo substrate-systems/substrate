@@ -543,7 +543,8 @@ When an app opened the consent page, "Not now" and "Keep it as it is" SHALL end 
 #### Scenario: Connect after all
 
 - **WHEN** the declined state is shown for a web app
-- **THEN** it offers a link to the app's connector settings page when one is configured for the platform, and otherwise no action
+- **THEN** it offers a link to the app's connector settings page when the app's platform is known, and otherwise no action
+- **AND** configuration replaces the platform's address, and an unset or invalid entry keeps the address in the code
 - **AND** for a loopback app it offers no such action
 
 #### Scenario: Request is stale, replayed or expired

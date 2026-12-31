@@ -199,8 +199,9 @@ export default function SetupClient({
           setPhase("choose");
           return;
         }
-        if (state !== "preparing" && state !== "degraded") {
-          // Anything else is a different step; the server page computes which.
+        // After a checkout the server page keeps a stopped cell here, so a reload would repeat.
+        if (state !== "preparing" && !(state === "degraded" && facts.returnedTransactionId)) {
+          // Anything else is a different step, or Home; the server page computes which.
           window.location.reload();
           return;
         }
@@ -214,7 +215,7 @@ export default function SetupClient({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [current, facts.paidPlan]);
+  }, [current, facts.paidPlan, facts.returnedTransactionId]);
 
   // Choose: which assistants already have Exomem.
   useEffect(() => {

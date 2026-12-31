@@ -412,7 +412,11 @@ export default function HomeClient() {
                   notice.actions.length ? (
                     <div className={styles.noticeActions}>
                       {notice.actions.map((action) =>
-                        action === "copy_reference" && account ? (
+                        action === "check_again" ? (
+                          <Button key={action} size="detail" onClick={() => void refreshStatus()}>
+                            Check again
+                          </Button>
+                        ) : action === "copy_reference" && account ? (
                           <Button
                             key={action}
                             size="detail"
