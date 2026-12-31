@@ -65,6 +65,9 @@ function onScrim(event: MouseEvent<HTMLDialogElement>) {
   );
 }
 
+/** What opened the pane that closed in this frame: a pane that follows it was opened by the same. */
+let lastOpener: Element | null = null;
+
 /**
  * The browser gives the focus back to the control that opened the pane. When the change made in
  * the pane has removed that control, the keyboard goes on from the page's title, not from the top
@@ -108,7 +111,8 @@ export function Modal({
   useLayoutEffect(() => {
     const dialog = ref.current;
     if (!dialog || !open) return;
-    const opener = document.activeElement;
+    const focused = document.activeElement;
+    const opener = focused === document.body ? (lastOpener ?? focused) : focused;
     const letGo = side ? openPane(dialog) : undefined;
     if (!dialog.open) dialog.showModal();
     if (atRest) dialog.focus({ preventScroll: true });
@@ -120,7 +124,11 @@ export function Modal({
       // Close before removal so the browser restores the invoking element.
       if (dialog.open) dialog.close();
       letGo?.();
-      requestAnimationFrame(() => goOnFromTitle(opener));
+      lastOpener = opener;
+      requestAnimationFrame(() => {
+        lastOpener = null;
+        goOnFromTitle(opener);
+      });
     };
   }, [open, side, keepsPlace, atRest]);
 

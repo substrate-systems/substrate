@@ -17,7 +17,7 @@ afterEach(async () => {
 });
 
 /** A page of Home with one pane, on a phone, where the pane is a sheet that a finger can pull. */
-async function pane({ holds = false, removes = false, focuses = true } = {}) {
+async function pane({ holds = false, removes = false, focuses = true, leads = false } = {}) {
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
     url: "http://localhost/exomem/home",
     pretendToBeVisual: true,
@@ -53,12 +53,14 @@ async function pane({ holds = false, removes = false, focuses = true } = {}) {
     const [open, setOpen] = useState(false);
     const [there, setThere] = useState(true);
     const [codeShows, showCode] = useState(holds);
+    const [step, setStep] = useState(1);
     return (
       <main>
         <h1>Settings</h1>
         {there && <button onClick={() => setOpen(true)}>Open</button>}
         {open && (
           <Modal
+            key={step}
             open
             onClose={() => {
               setOpen(false);
@@ -68,7 +70,15 @@ async function pane({ holds = false, removes = false, focuses = true } = {}) {
             placement="side"
             holds={codeShows}
           >
-            <button onClick={() => showCode(true)}>Inside</button>
+            <button
+              onClick={() => {
+                if (!leads) return showCode(true);
+                setStep(2);
+                setThere(false);
+              }}
+            >
+              Inside
+            </button>
           </Modal>
         )}
       </main>
@@ -96,6 +106,7 @@ async function pane({ holds = false, removes = false, focuses = true } = {}) {
   return {
     dialog,
     showCode: () => act(async () => dialog()!.querySelector("button")!.click()),
+    nextPane: () => act(async () => dialog()!.querySelector("button")!.click()),
     focused: () => window.document.activeElement?.textContent,
     frame: () =>
       act(() => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))),
@@ -139,6 +150,15 @@ it("the focus goes to the page's title when the control that opened the pane is 
   await page.frame();
   assert.equal(page.focused(), "Settings");
   assert.equal(document.activeElement?.tagName, "H1", "not the body, which holds the same text");
+});
+
+it("the focus goes to the page's title after a second pane, when the first one's control is gone", async () => {
+  const page = await pane({ leads: true });
+  await page.nextPane();
+  await page.frame();
+  await page.close();
+  await page.frame();
+  assert.equal(document.activeElement?.tagName, "H1");
 });
 
 for (const way of ["tapOutside", "pullDown"] as const) {

@@ -338,7 +338,7 @@ for (const answered of [true, false])
       await confirmation.getByRole("button", { name: "OK", exact: true }).click();
       await expect(page).toHaveURL(/\/exomem$/);
       await page.goBack();
-      // Home has no session now. From the page cache it would stand here as it was left.
+      // Home has no session now. Playwright's Chromium has no page cache, so this proves nothing of it.
       await expect(page).toHaveURL(/\/exomem\/sign-in/);
       expect(await ownersData()).toBe(0);
     } else {
