@@ -3,15 +3,18 @@ import { after, before, it, mock } from "node:test";
 import { JSDOM } from "jsdom";
 import { act, createElement, type ReactNode, type Ref } from "react";
 import { createRoot } from "react-dom/client";
+import { settledCheckoutDestination } from "../../../lib/exomem-hosted/hosted-browser";
 
 // The checkout's own logic runs for real. Its stylesheets, its drawn children and the
 // browser's network and Paddle are stood in for, since this runner loads no CSS.
-let answerCheck: (result: Record<string, unknown>) => void = () => {};
+let answerCheck: (result: Record<string, unknown> | Promise<never>) => void = () => {};
 let scriptLoads = true;
 let scriptAnswer: Promise<boolean> | null = null;
 let tellPaddleEvent: (event: Record<string, unknown>) => void = () => {};
 before(() => {
-  mock.module("../CheckoutInline.module.css", { defaultExport: {} });
+  mock.module("../CheckoutInline.module.css", {
+    defaultExport: { stepDone: "stepDone", stepNow: "stepNow", stepRing: "stepRing" },
+  });
   mock.module("../Transitions.module.css", { defaultExport: {} });
   mock.module("../../../app/exomem/landing/base.module.css", { defaultExport: {} });
   mock.module("../Button", {
@@ -20,13 +23,21 @@ before(() => {
         children,
         onClick,
         disabled,
+        working,
         ref,
       }: {
         children: ReactNode;
         onClick?: () => void;
         disabled?: boolean;
+        working?: boolean;
         ref?: Ref<HTMLButtonElement>;
-      }) => createElement("button", { ref, onClick, disabled }, children),
+      }) =>
+        createElement(
+          "button",
+          // As the real button: a working one ignores its clicks.
+          { ref, disabled, "aria-busy": working, onClick: working ? undefined : onClick },
+          children
+        ),
       ButtonLink: ({
         children,
         href,
@@ -70,6 +81,7 @@ before(() => {
   });
   mock.module("../../../lib/exomem-hosted/hosted-browser", {
     namedExports: {
+      settledCheckoutDestination,
       HostedBrowserError: class extends Error {
         status = 0;
       },
@@ -232,6 +244,59 @@ it("shows a payment made on its own page as paid, when the reader comes back or 
       assert.doesNotMatch(text(), /haven’t paid/);
     });
 });
+
+// Catches a dead end: "Try again" found the payment, and then the session ended.
+it("lets the reader sign in again when their session ends after they tried again", () =>
+  withCheckout(undefined, async ({ timers, text }) => {
+    const shownButton = (label: string) =>
+      [...document.querySelectorAll("button")].find(
+        (button) => button.textContent === label && !button.closest("[inert]")
+      )!;
+    await act(async () => answerCheck(opened));
+    await act(async () => running(timers, 10_000)[0].run());
+    await act(async () => running(timers, 60_000)[0].run());
+    await act(async () => shownButton("Try again").click());
+    await act(async () => answerCheck({ state: "settled" }));
+    const { HostedBrowserError } = await import("../../../lib/exomem-hosted/hosted-browser");
+    const ended = Object.assign(Object.create(HostedBrowserError.prototype), { status: 401 });
+    await act(async () => answerCheck(Promise.reject(ended)));
+    assert.match(text(), /Sign in again to continue/);
+    assert.notEqual(shownButton("Sign in again").getAttribute("aria-busy"), "true");
+  }));
+
+it("says seconds for the payment and minutes for the start, and lets go only of the start", () =>
+  withCheckout("txn_returned", async ({ text }) => {
+    await act(async () => answerCheck({ state: "settled" }));
+    assert.match(text(), /Confirming your payment takes a few seconds/);
+    assert.doesNotMatch(text(), /close this page/);
+    await act(async () => answerCheck({ state: "settled" }));
+    assert.match(text(), /Starting your Evermatter takes a few minutes/);
+    assert.match(text(), /You can close this page and come back/);
+  }));
+
+// Setup does not know that an assistant waits; only the settled payment's answer says so.
+it("keeps the page open while an assistant's request waits for it", () =>
+  withCheckout("txn_returned", async ({ text }) => {
+    const settled = {
+      success: true,
+      state: "settled",
+      redirectUrl: "/exomem/authorize?confirmation=waiting",
+    };
+    await act(async () => answerCheck(settled));
+    await act(async () => answerCheck(settled));
+    assert.match(text(), /Starting your Evermatter takes a few minutes/);
+    assert.doesNotMatch(text(), /close this page/);
+  }));
+
+it("marks the start as the current step only once the payment is confirmed", () =>
+  withCheckout("txn_returned", async () => {
+    const steps = () => [...document.querySelectorAll("ol li")].map((step) => step.textContent);
+    const current = () => document.querySelector("ol .stepNow")?.closest("li")?.textContent;
+    await act(async () => answerCheck({ state: "settled" }));
+    assert.equal(current(), "Confirming your payment", steps().join(" | "));
+    await act(async () => answerCheck({ state: "settled" }));
+    assert.equal(current(), "Starting your Evermatter, a few minutes", steps().join(" | "));
+  }));
 
 it("keeps a payment shown as paid when this page's own script fails afterwards", async () => {
   let endScript: (loads: boolean) => void = () => {};

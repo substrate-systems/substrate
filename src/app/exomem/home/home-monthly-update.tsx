@@ -75,7 +75,7 @@ export function MonthlyUpdateEmail({
       )}
       <Collapse open={failed}>
         <div className={styles.inlineStatus} role="alert">
-          That did not save. Try again.
+          {failed ? "That did not save. Try again." : null}
         </div>
       </Collapse>
     </>

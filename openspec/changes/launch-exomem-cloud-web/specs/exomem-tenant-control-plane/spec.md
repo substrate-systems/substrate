@@ -164,6 +164,23 @@ The status poll SHALL report a live cell that a hold stops, or that reports `sto
 - **WHEN** cellctl releases an export hold and reports the cell `stopping`
 - **THEN** the status poll reports `CELL_PAUSED_FOR_HOLD`, not `CELL_NOT_READY`
 
+### Requirement: A starting cell is not a fault
+
+The status poll SHALL report a cell that has no hold and no recorded fault, and is observed as not started, `stopped`, `pending` or `provisioning` while it is meant to run, as starting: `CELL_RETURNING` when it served before, `CELL_PREPARING` when it never served.
+
+#### Scenario: A cell starts again after an export
+
+- **GIVEN** a cell that served before its export, whose hold has ended
+- **WHEN** the cell is not ready and is observed as `provisioning`
+- **THEN** the status poll reports `CELL_RETURNING`, not `CELL_PREPARING`
+- **AND** Home says that the Evermatter is coming back, offers a new check, the support reference and the status page, and claims nothing about the data
+
+#### Scenario: A first payment has just settled
+
+- **GIVEN** a cell that never served, without a hold or a recorded fault
+- **WHEN** it is still observed as `stopped` while it is meant to run
+- **THEN** the status poll reports `CELL_PREPARING`, not `CELL_NOT_READY`
+
 ### Requirement: Storage use is an observation, not a plan limit
 
 The cell controller SHALL record used bytes, filesystem bytes and the observation time from every backup and export job report. The status poll SHALL read only these stored values. It SHALL report storage as known with the values and the observation time, or as unknown.

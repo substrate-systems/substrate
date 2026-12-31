@@ -159,6 +159,10 @@ export function CheckoutInline({
   const [formOpened, setFormOpened] = useState(false);
   const [startingOver, setStartingOver] = useState(false);
   const [setupSlow, setSetupSlow] = useState(false);
+  // Our server has the payment, so the start-up runs without this page.
+  const [settled, setSettled] = useState(paidOnArrival);
+  // An assistant's request waits for this page: closing it would lose the request.
+  const [assistantWaits, setAssistantWaits] = useState(!!app);
   const [returnFailed, setReturnFailed] = useState(false);
   const [sessionRejected, setSessionRejected] = useState(false);
   const accountRejected = !tenantId || sessionRejected;
@@ -374,11 +378,16 @@ export function CheckoutInline({
     const observe = async () => {
       try {
         // The owner-bound settlement validates the payment; readiness still comes from the cell controller.
-        const settled = transactionId
+        const settlement = transactionId
           ? await postPrivateJson("/api/evermatter/billing/checkout", { tenantId, transactionId })
           : null;
+        if (current && settlement?.state === "settled") {
+          setSettled(true);
+          if (settledCheckoutDestination(settlement, { consentOnly: true }))
+            setAssistantWaits(true);
+        }
         const status =
-          !transactionId || settled?.state === "settled"
+          !transactionId || settlement?.state === "settled"
             ? await getPrivateJson(
                 `/api/evermatter/status?tenantId=${encodeURIComponent(tenantId)}`
               )
@@ -392,8 +401,8 @@ export function CheckoutInline({
             ?.nextPaymentAt?.value;
           if (!current) return;
           if (typeof date === "string" && Number.isFinite(Date.parse(date))) setNextPayment(date);
-          const consentPath = settled
-            ? settledCheckoutDestination(settled, { consentOnly: true })
+          const consentPath = settlement
+            ? settledCheckoutDestination(settlement, { consentOnly: true })
             : null;
           setCheckout((state) => ({
             ...state,
@@ -498,11 +507,15 @@ export function CheckoutInline({
               : phase === "ready_to_connect"
                 ? "Paid. Your Evermatter is ready."
                 : paid
-                  ? setupSlow && readyEmailAvailable
-                    ? `We’ll email ${email} when it’s ready.`
-                    : setupSlow
-                      ? "Still switching on your Evermatter. You can return here later."
-                      : "Paid. Switching on your Evermatter."
+                  ? !settled
+                    ? setupSlow
+                      ? "Still confirming your payment. Keep this page open."
+                      : "Paid. Confirming your payment takes a few seconds."
+                    : setupSlow && readyEmailAvailable
+                      ? `We’ll email ${email} when it’s ready.`
+                      : `Paid. Starting your Evermatter takes a few minutes.${
+                          assistantWaits ? "" : " You can close this page and come back."
+                        }`
                   : recurring && cadence
                     ? `Then ${recurring} ${cadence}. ${renewal ? `Next on ${renewal}. ` : ""}Cancel any time.`
                     : "Paddle shows your next payment before you pay.";
@@ -632,6 +645,7 @@ export function CheckoutInline({
                   k={
                     phase +
                     String(accountRejected) +
+                    String(settled) +
                     String(setupSlow) +
                     String(renewal) +
                     String(paddleSlow)
@@ -699,7 +713,7 @@ export function CheckoutInline({
                       <Button
                         ref={retryButton}
                         size="step"
-                        working={startingOver}
+                        working={startingOver && !accountRejected}
                         onClick={() =>
                           accountRejected
                             ? window.location.assign(appPagePathHere("/exomem/sign-in"))
@@ -732,23 +746,32 @@ export function CheckoutInline({
                   <div className={styles.paid} ref={paidPanel}>
                     <Mark size={140} state={markState} steps={5} step={progressStep} />
                     <h2>
-                      <Swap k={phase}>
+                      <Swap k={phase + String(settled)}>
                         {phase === "ready_to_connect"
                           ? "Your Evermatter is ready"
-                          : "Paid. Almost ready."}
+                          : settled
+                            ? "Paid. Starting your Evermatter."
+                            : "Paid. Confirming your payment."}
                       </Swap>
                     </h2>
                     {phase === "confirming" ? (
                       <ol className={styles.readySteps}>
                         <li>
-                          <span className={styles.stepDone} aria-hidden="true">
-                            ✓
-                          </span>
-                          Payment received by Paddle
+                          {settled ? (
+                            <span className={styles.stepDone} aria-hidden="true">
+                              ✓
+                            </span>
+                          ) : (
+                            <span className={styles.stepNow} aria-hidden="true" />
+                          )}
+                          {settled ? "Payment received by Paddle" : "Confirming your payment"}
                         </li>
-                        <li>
-                          <span className={styles.stepNow} aria-hidden="true" />
-                          Switching on your Evermatter
+                        <li className={settled ? undefined : styles.stepNext}>
+                          <span
+                            className={settled ? styles.stepNow : styles.stepRing}
+                            aria-hidden="true"
+                          />
+                          Starting your Evermatter, a few minutes
                         </li>
                         <li className={styles.stepNext}>
                           <span className={styles.stepRing} aria-hidden="true" />

@@ -33,6 +33,7 @@ export type LifecycleStatus = {
     | "CELL_NOT_READY"
     | "CELL_PAUSED_FOR_EXPORT"
     | "CELL_PAUSED_FOR_HOLD"
+    | "CELL_RETURNING"
     | "EXOMEM_SUSPENDED"
     | "EXOMEM_DELETED";
   requestId?: string;
@@ -56,6 +57,8 @@ type CloudCellStatusRow = {
   last_error_code: string | null;
   // cellctl's hold on the volume; `export` since migration 0066.
   hold_kind?: string | null;
+  /** cellctl records an image only from a runtime that served, and keeps it from then on. */
+  has_served?: boolean;
   source_state: string | null;
   /** The release tag of the image this cell is observed running; null when the history maps none. */
   running_release?: string | null;
@@ -192,6 +195,14 @@ export function mapCloudCellToCopies(
   return { state: "expired", expired_at: new Date(expiredAt).toISOString() };
 }
 
+/**
+ * A cell on its way up for the first time: the one case where "Setting up" is true, and where
+ * the "ready" email, sent once per cell, is still to come.
+ */
+export function isFirstStart(status: Pick<LifecycleStatus, "code">): boolean {
+  return status.code === "CELL_PREPARING" || status.code === "TENANT_PREPARING";
+}
+
 export function mapCloudCellToLifecycleStatus(
   row: CloudCellStatusRow | undefined
 ): LifecycleStatus {
@@ -236,13 +247,16 @@ export function mapCloudCellToLifecycleStatus(
   if (
     row.observed_state === null ||
     row.observed_state === "pending" ||
-    row.observed_state === "provisioning"
+    row.observed_state === "provisioning" ||
+    // A payment or a resumed subscription: the cell still reads `stopped` until cellctl's next pass.
+    row.observed_state === "stopped"
   ) {
+    // It starts again: after an export, a backup or a resubscription. This has no deadline.
+    if (row.has_served) return { state: "degraded", code: "CELL_RETURNING", retryable: true };
     return { state: "preparing", code: "CELL_PREPARING", retryable: true };
   }
-  // Any other observed/desired mismatch (e.g. stopped without a hold, or
-  // deleting, while desired_state calls for the cell to be live) is a
-  // controller-side anomaly.
+  // Any other observed/desired mismatch (e.g. deleting, while desired_state
+  // calls for the cell to be live) is a controller-side anomaly.
   return { state: "degraded", code: "CELL_NOT_READY", retryable: true };
 }
 
@@ -295,7 +309,7 @@ async function readNewestCloudCell(
   const { rows } = await executeExomemSql`
     /* exomem-cloud:home-status */
     SELECT cell.desired_state, cell.observed_state, cell.ready, cell.last_error_code,
-           cell.hold_kind, cell.used_bytes, cell.filesystem_bytes, cell.usage_observed_at,
+           cell.hold_kind, cell.observed_image IS NOT NULL AS has_served, cell.used_bytes, cell.filesystem_bytes, cell.usage_observed_at,
            cell.vault_used_bytes, cell.media_used_bytes, cell.media_allowance_bytes,
            cell.media_usage_observed_at,
            cell.custody_observation, cell.content_keys_retired_at, cell.last_live_key_destroyed_at,

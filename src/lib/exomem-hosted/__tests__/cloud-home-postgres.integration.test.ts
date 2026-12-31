@@ -2784,6 +2784,20 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
   });
 
   describe("storage", () => {
+    it("tells a cell that served before from a new one by the image cellctl recorded", async () => {
+      for (const [image, code] of [
+        [undefined, "CELL_RETURNING"],
+        [null, "CELL_PREPARING"],
+      ] as const) {
+        const who = await owner({ ready: false, image });
+        await pool.query(
+          "UPDATE exomem_cloud_cells SET observed_state = 'provisioning' WHERE cell_id = $1",
+          [who.cellId]
+        );
+        assert.equal((await getOwnerCloudHomeStatus(who.tenantId)).status.code, code);
+      }
+    });
+
     it("reports custody and retained-copy evidence without changing cell availability", async () => {
       const alice = await owner();
       const before = await getOwnerCloudHomeStatus(alice.tenantId);

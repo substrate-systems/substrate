@@ -64,6 +64,8 @@ type ConsentRequest = {
   email: string | null;
   /** The app holds a live grant: Connect replaces it, and saying no leaves it as it is. */
   alreadyConnected: boolean;
+  /** The memory starts for the first time: only then does an email say when it is ready. */
+  firstStart: boolean;
   confirmation: string;
   nonce: string;
   reviewerEnabled: boolean;
@@ -422,7 +424,9 @@ function Consent({
                 : readOnly
                   ? consentCopy.readOnly.lede
                   : current === "preparing"
-                    ? consentCopy.preparing
+                    ? request.firstStart
+                      ? consentCopy.preparing
+                      : consentCopy.notRunning
                     : consentCopy.lede
             }
           />

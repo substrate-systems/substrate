@@ -3,7 +3,6 @@
 // handoff README). Names, dates and time limits arrive as arguments: the caller
 // computes them at render from data, and nothing here holds a value.
 
-import { assistantConnectionStep } from "@/components/exomem/subscribe-line";
 import type { StartLimit } from "@/lib/exomem/access-limits";
 
 /** The board's retry label, on "That didn’t finish" and wherever a step can be tried again. */
@@ -223,7 +222,8 @@ export const inviteCopy = {
   home: "Go to Home",
   accepting: {
     title: "Setting up your Evermatter",
-    lede: "A few seconds. Then add it to your assistant.",
+    lede: "This takes a few minutes. You can close this page and come back. Then add it to your assistant.",
+    waiting: "Starting",
   },
   unusable: {
     title: "This invitation can’t be used",
@@ -248,11 +248,6 @@ export const subscribeCopy = {
     `${by}’s friend price is applied at checkout. Cancel any time through Paddle. Then add it to your assistant.`,
   primary: "Subscribe",
   notNow: "Not now",
-  confirming: {
-    title: "Confirming your payment",
-    lede: (app: string | null) =>
-      `A few seconds. ${app === null ? "Then add it to your assistant." : assistantConnectionStep(app)}`,
-  },
 };
 
 /** The two assistants with a plugin, in the order the choose step lists them. */
@@ -289,10 +284,13 @@ export const waitingCopy = {
   /** Where the app's connector settings opened. */
   where: {
     claude:
-      "Claude opened in a new tab, at Settings, then Connectors. Find Evermatter and press Connect.",
+      "Claude opened in a new tab, at Customize, then Connectors. If Evermatter is in the list, press Connect.",
     openai: "In ChatGPT, open the plugin directory. Find Evermatter and press Connect.",
   } satisfies Record<PluginApp, string>,
   atListing: AT_LISTING,
+  /** Above the address, for a Claude account that has no Evermatter in its list yet. */
+  addToClaude:
+    "If it isn’t in the list, press “+ Add”, then “Add custom connector”, and paste this address.",
   then: (app: string) => `${app} then opens a page here to confirm.`,
   pickAnother: "Pick another app",
   waitingFor: (app: string) => `Waiting for ${app}…`,
@@ -348,6 +346,9 @@ export const consentCopy = {
   },
   preparing:
     "Your Evermatter is still starting. Connect now: its tools start working within a few minutes, and we’ll email you when it’s ready.",
+  /** For any other cell that is not running: no email says when it is back. */
+  notRunning:
+    "Your Evermatter isn’t running right now. Connect now: its tools start working once it runs.",
   readOnly: {
     lede: "You can still connect. It recalls but doesn’t save until billing is fixed.",
     notice: (until: string | null) =>

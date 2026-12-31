@@ -39,7 +39,12 @@ const LOCAL: RequestApp = {
 
 const unset = unknown("not_signed_in");
 
-async function consent(screen: ConsentScreen, app: RequestApp, alreadyConnected = false) {
+async function consent(
+  screen: ConsentScreen,
+  app: RequestApp,
+  alreadyConnected = false,
+  firstStart = true
+) {
   const { default: AuthorizeClient } = await import("../authorize-client");
   return createElement(AuthorizeClient, {
     screen,
@@ -54,6 +59,7 @@ async function consent(screen: ConsentScreen, app: RequestApp, alreadyConnected 
             scopes: ["evermatter.read", "evermatter.write"],
             email: screen === "signedout" ? null : "owner@example.test",
             alreadyConnected,
+            firstStart,
             confirmation: "confirmation",
             nonce: "nonce",
             reviewerEnabled: true,
@@ -77,10 +83,14 @@ async function consent(screen: ConsentScreen, app: RequestApp, alreadyConnected 
 async function open(
   screen: ConsentScreen,
   app: RequestApp,
-  { alreadyConnected = false, answer = (): Promise<Response> | Response => new Response("{}") } = {}
+  {
+    alreadyConnected = false,
+    firstStart = true,
+    answer = (): Promise<Response> | Response => new Response("{}"),
+  } = {}
 ) {
   // The page's analytics look for a browser as they load, and must find none here.
-  const element = await consent(screen, app, alreadyConnected);
+  const element = await consent(screen, app, alreadyConnected, firstStart);
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
     url: "http://localhost/exomem/authorize",
     pretendToBeVisual: true,
@@ -231,6 +241,19 @@ it("names a local app beside this computer", async () => {
     assert.ok(step.page().includes(consentCopy.requestFrom("Journey CLI on this computer")));
   } finally {
     await step.close();
+  }
+});
+
+// The "ready" email goes out once per memory, so a later start sends none.
+it("promises the ready email only while a memory starts for the first time", async () => {
+  for (const firstStart of [true, false]) {
+    const step = await open("preparing", LOCAL, { firstStart });
+    try {
+      assert.equal(step.page().includes("we’ll email you"), firstStart, step.page());
+      assert.ok(step.page().includes("Connect now"), step.page());
+    } finally {
+      await step.close();
+    }
   }
 });
 

@@ -175,6 +175,8 @@ it("monthly email allows another change after saving and ignores an older accoun
   await act(async () => turnOn.click());
   assert.ok(turnOn.disabled);
   assert.ok(page.button("Not now")?.disabled);
+  // A tool that reads the page's text also reads a collapsed line: no failure, no words.
+  assert.doesNotMatch(document.body.textContent!, /did not save/);
   await act(async () => turnOn.click());
   assert.equal(changes.length, 1);
   const saved = { enabled: true, invited: false };

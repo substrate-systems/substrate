@@ -89,6 +89,16 @@ describe("mapCloudCellToLifecycleStatus", () => {
     );
   });
 
+  // Once an export's hold ends, the same cell is provisioning again: its owner had a memory,
+  // and "Setting up your Evermatter" would read as if it were gone.
+  it("reports a cell that has served before as returning, never as a new one", () => {
+    for (const observed_state of [null, "pending", "provisioning"] as const)
+      assert.deepEqual(
+        mapCloudCellToLifecycleStatus(row({ observed_state, ready: false, has_served: true })),
+        { state: "degraded", code: "CELL_RETURNING", retryable: true }
+      );
+  });
+
   it("reports degraded, never leaking the cellctl error code, when the cell has failed", () => {
     assert.deepEqual(
       mapCloudCellToLifecycleStatus(
@@ -100,7 +110,25 @@ describe("mapCloudCellToLifecycleStatus", () => {
 
   it("reports degraded for any other observed/desired mismatch", () => {
     assert.deepEqual(
-      mapCloudCellToLifecycleStatus(row({ observed_state: "stopped", ready: false })),
+      mapCloudCellToLifecycleStatus(row({ observed_state: "deleting", ready: false })),
+      { state: "degraded", code: "CELL_NOT_READY", retryable: true }
+    );
+  });
+
+  it("reports a cell still stopped right after a payment as starting, not as a fault", () => {
+    const stopped = { observed_state: "stopped", ready: false } as const;
+    assert.deepEqual(mapCloudCellToLifecycleStatus(row({ ...stopped, has_served: false })), {
+      state: "preparing",
+      code: "CELL_PREPARING",
+      retryable: true,
+    });
+    assert.deepEqual(mapCloudCellToLifecycleStatus(row({ ...stopped, has_served: true })), {
+      state: "degraded",
+      code: "CELL_RETURNING",
+      retryable: true,
+    });
+    assert.deepEqual(
+      mapCloudCellToLifecycleStatus(row({ ...stopped, last_error_code: "INIT_REFUSED" })),
       { state: "degraded", code: "CELL_NOT_READY", retryable: true }
     );
   });

@@ -62,11 +62,11 @@ export default function ExomemDocsPage() {
             on the web also appears in the Claude mobile apps.
           </p>
           <ol>
-            <li>In Claude, open “Settings”, then “Connectors”.</li>
+            <li>In Claude, open “Customize”, then “Connectors”.</li>
             <li>If Evermatter is in the list, select it.</li>
             <li>
-              If Evermatter is not in the list, select “Add custom connector”, and paste{" "}
-              {theAddress}.
+              If Evermatter is not in the list, select “+ Add”, then “Add custom connector”, and
+              paste {theAddress}.
             </li>
             <li>Select “Connect”.</li>
             <li>Sign in to Evermatter with your email, and approve the connection.</li>

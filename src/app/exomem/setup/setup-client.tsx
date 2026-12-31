@@ -13,7 +13,6 @@ import {
   failureCopy,
   inviteCopy,
   joinedCopy,
-  ONE_MOMENT,
   otherAppCopy,
   startCopy,
   consentCopy,
@@ -54,7 +53,7 @@ export type SetupFacts = {
   supportReference: string;
   /** The Cloud MCP address; null when it is not configured. */
   mcpAddress: string | null;
-  /** The assistants' own connector pages; null when not configured. */
+  /** The assistants' own connector pages. */
   settings: Record<PluginApp, string | null>;
   /** Published plugin listings, separate from settings used to reconnect an app. */
   listings: Partial<Record<PluginApp, string>>;
@@ -200,8 +199,9 @@ export default function SetupClient({
           setPhase("choose");
           return;
         }
-        if (state !== "preparing" && state !== "degraded") {
-          // Anything else is a different step; the server page computes which.
+        // After a checkout the server page keeps a stopped cell here, so a reload would repeat.
+        if (state !== "preparing" && !(state === "degraded" && facts.returnedTransactionId)) {
+          // Anything else is a different step, or Home; the server page computes which.
           window.location.reload();
           return;
         }
@@ -215,7 +215,7 @@ export default function SetupClient({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [current, facts.paidPlan]);
+  }, [current, facts.paidPlan, facts.returnedTransactionId]);
 
   // Choose: which assistants already have Exomem.
   useEffect(() => {
@@ -355,7 +355,7 @@ export default function SetupClient({
       body = (
         <>
           <StepHeading title={inviteCopy.accepting.title} lede={inviteCopy.accepting.lede} />
-          <WaitNote>{ONE_MOMENT}</WaitNote>
+          <WaitNote>{inviteCopy.accepting.waiting}</WaitNote>
         </>
       );
       break;
@@ -452,6 +452,12 @@ export default function SetupClient({
             title={waitingCopy.title(name)}
             lede={`${where} ${waitingCopy.then(name)}`}
           />
+          {waitingFor === "claude" && facts.mcpAddress ? (
+            <>
+              <StepNotice>{waitingCopy.addToClaude}</StepNotice>
+              <CopyLine text={facts.mcpAddress} />
+            </>
+          ) : null}
           <WaitNote>{waitingCopy.waitingFor(name)}</WaitNote>
           <StepActions
             primary={

@@ -124,6 +124,7 @@ export default async function ExomemAuthorizePage({
         scopes: view.scopes,
         email: view.signedInEmail,
         alreadyConnected: view.alreadyConnected,
+        firstStart: view.firstStart,
         confirmation: view.confirmation,
         nonce: view.nonce,
         reviewerEnabled: view.reviewerEnabled,
