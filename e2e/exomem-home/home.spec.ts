@@ -323,7 +323,8 @@ for (const answered of [true, false])
     await page.goto("/exomem");
     await openHome(page, owner);
     await expect(memory).toBeVisible();
-    expect(await ownersData()).toBeGreaterThan(1);
+    // The apps arrive after the page.
+    await expect.poll(ownersData).toBeGreaterThan(1);
     await page
       .getByRole("navigation", { name: /^(Menu|Pages)$/ })
       .getByRole("link", { name: "Settings" })

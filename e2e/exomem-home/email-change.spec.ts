@@ -450,7 +450,7 @@ test("the server rejects A's frozen nonce when B's cookies reach native fetch", 
   await page.exposeBinding("__emailChangePaused", () => {
     paused();
   });
-  let boundary: { originalHeader: boolean; changedCookie: boolean } | undefined;
+  let boundary: { originalHeader: boolean; changedCookie: boolean; code?: string } | undefined;
   await page.exposeBinding("__observeEmailChangeBoundary", (_, observed: typeof boundary) => {
     boundary = observed;
   });
@@ -461,6 +461,7 @@ test("the server rejects A's frozen nonce when B's cookies reach native fetch", 
       __observeEmailChangeBoundary: (observed: {
         originalHeader: boolean;
         changedCookie: boolean;
+        code?: string;
       }) => Promise<void>;
     };
     const nativeFetch = window.fetch.bind(window);
@@ -491,11 +492,13 @@ test("the server rejects A's frozen nonce when B's cookies reach native fetch", 
           browser.__releaseEmailChange = resolve;
           void browser.__emailChangePaused();
         });
-        // Only booleans leave this closure; nonce values never enter logs, storage or the DOM.
-        await browser.__observeEmailChangeBoundary({
-          originalHeader,
-          changedCookie: Boolean(csrf()) && csrf() !== originalCsrf,
-        });
+        const changedCookie = Boolean(csrf()) && csrf() !== originalCsrf;
+        const reply = await nativeFetch(input, init);
+        const code = (await reply.clone().json()).error?.code;
+        // Home gets the reply only after this: it then reloads for the other account, and the
+        // reply's text would go with the page. Nonce values never leave this closure.
+        await browser.__observeEmailChangeBoundary({ originalHeader, changedCookie, code });
+        return reply;
       }
       return nativeFetch(input, init);
     };
@@ -513,8 +516,9 @@ test("the server rejects A's frozen nonce when B's cookies reach native fetch", 
   );
   const response = await rejected;
   expect(response.status()).toBe(403);
-  expect((await response.json()).error.code).toBe("CSRF_REJECTED");
-  expect(boundary).toEqual({ originalHeader: true, changedCookie: true });
+  await expect
+    .poll(() => boundary)
+    .toEqual({ originalHeader: true, changedCookie: true, code: "CSRF_REJECTED" });
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(accountPanel(page).getByText(other.email, { exact: true })).toBeVisible();
   expect(await changeCounts(other)).toEqual(before);
