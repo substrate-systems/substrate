@@ -43,6 +43,7 @@ test("each app's Copy hands over its whole paste, before and after it is connect
   await page.getByRole("button", { name: "Add an app" }).click();
   await pane.getByRole("button", { name: /^ChatGPT/ }).click();
   await expect(pane).toHaveAccessibleName("Connect ChatGPT");
+  await pane.getByRole("button", { name: "Connect without the plugin" }).click();
   await expect(pane.getByText(/› ChatGPT instructions, then “Save”$/)).toBeVisible();
   await expect(pane.getByText(/^On a phone · .* › Custom Instructions$/)).toBeVisible();
   await expect(

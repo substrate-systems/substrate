@@ -771,7 +771,7 @@ for (const { name, filing, shows, hides } of exportCases) {
     staged(api);
     api.answerFiling(() => ({ state: "live", filing }));
     const page = await home({ api });
-    await page.click("Add files…");
+    await page.click("Add files");
     await page.until(() => shows.every((text) => page.text().includes(text)), shows.join(" · "));
     for (const text of hides) assert.ok(!page.text().includes(text), `shows "${text}"`);
   });
@@ -792,7 +792,7 @@ for (const [name, exports, end] of [
     api.answerFiling(() => ({ state: "live", filing }));
     mock.timers.enable({ apis: ["setTimeout"] }); // before the page sets its first timer
     const page = await home({ api });
-    await page.click("Add files…");
+    await page.click("Add files");
     const regions = () => page.regions().map((region) => region.textContent);
     await page.until(() => regions().includes("Filing"), "the filing state");
     const before = page.regions();

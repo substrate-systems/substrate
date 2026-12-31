@@ -82,6 +82,10 @@ it("a save, a conflict and a failed retry keep copied instructions on the confir
     await act(async () => t.mock.timers.tick(3000));
   }
   assert.match(page.text(), /Also changes ChatGPT\./, "said before the change");
+  assert.doesNotMatch(page.text(), /more under “Read”/, "Claude takes the whole text");
+  await showApp("chatgpt");
+  assert.match(page.text(), /Plus or higher: more under “Read”/, "the short text says so");
+  await showApp(CLAUDE.id);
   await act(async () => choice("Light").click());
   await showApp(CLAUDE_CODE.id);
   const coding = "How much Evermatter joins in for Claude Code";

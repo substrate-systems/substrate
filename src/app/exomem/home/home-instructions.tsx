@@ -230,11 +230,17 @@ export function InstructionsRow({ app, levels }: { app: HomeApp; levels: LevelsV
   const { copied, copy } = useCopy();
   const assistant = assistantOf(app);
   const level = savedLevel(levels, app.context);
+  const paste = level && pasteFor(assistant, level);
   return (
     <div className={`${styles.row} ${styles.rowWraps}`} id={HOME_INSTRUCTIONS_ANCHOR}>
       <span className={styles.rowText}>
         <span className={styles.rowTitle}>Instructions</span>
         <span className={styles.rowMeta}>{place(assistant)}</span>
+        {paste?.more && assistant.longerField && (
+          <span className={styles.rowMeta}>
+            {`${assistant.longerField.plans}: more under “Read”`}
+          </span>
+        )}
       </span>
       <span className={styles.rowActions}>
         <Button
@@ -246,7 +252,7 @@ export function InstructionsRow({ app, levels }: { app: HomeApp; levels: LevelsV
         >
           Read
         </Button>
-        {level && (
+        {paste && (
           <Button
             size="row"
             aria-label={
@@ -255,7 +261,7 @@ export function InstructionsRow({ app, levels }: { app: HomeApp; levels: LevelsV
                 : `Copy the ${app.displayName} instructions`
             }
             aria-live="polite"
-            onClick={() => copy(pasteFor(assistant, level).text)}
+            onClick={() => copy(paste.text)}
           >
             <span className={styles.copyLabel}>
               <span aria-hidden="true" className={styles.copyReserve}>
