@@ -103,6 +103,15 @@ for (const [who, app, connected] of [
   ["Claude", {}, true],
   ["a web app that calls itself Claude", ITSELF, false],
   ["an app on this computer that calls itself Claude", { ...ITSELF, kind: "local" }, false],
+  [
+    "a web app whose address begins with claude",
+    {
+      platform: null,
+      displayName: "claude-notes.example.test",
+      displayNameSource: "redirect_host",
+    },
+    false,
+  ],
 ] as const) {
   it(`${who}: Home ${connected ? "calls Claude connected" : "still offers to connect Claude"}`, async () => {
     await home(NONE, undefined, undefined, undefined, {
@@ -281,6 +290,44 @@ it("a level that is on its way is saved when the owner goes to another page", as
   await act(async () => reply.resolve(Response.json(levels("maximal"))));
   await page.open("apps");
   assert.equal(chosen(), "Maximal");
+});
+
+it("a pane that waits for Claude does not take an app that calls itself Claude for it", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: Date.now() });
+  const at = (day: number) => ({ lastAuthorizedAt: `2026-01-0${day}T00:00:00.000Z` });
+  const stranger = {
+    ...CLAUDE,
+    ...ITSELF,
+    ...at(2),
+    id: "stranger",
+    redirectHosts: ["app.example.test"],
+  };
+  let apps: object[] = [];
+  const page = await home(NONE, undefined, undefined, undefined, {
+    page: "apps",
+    intercept(path) {
+      if (path === "/api/evermatter/apps") return Promise.resolve(Response.json({ apps }));
+    },
+  });
+  const wait = () => act(async () => t.mock.timers.tick(3_000));
+  const said = () =>
+    [...openDialog()!.querySelectorAll('[role="status"]')].map((line) => line.textContent);
+  const way = [...document.querySelectorAll("button")].find((button) =>
+    /^C?Claude(?! Code)/.test(button.textContent ?? "")
+  );
+  await act(async () => way!.click());
+  await wait();
+  assert.deepEqual(said(), ["Waiting for Claude"]);
+  apps = [stranger];
+  await wait();
+  assert.deepEqual(said(), [
+    "Waiting for Claude",
+    "An app that calls itself “Claude” is connected · name from the app · sends access to app.example.test",
+  ]);
+  assert.ok(page.button("Connect without the plugin"), "the step is not done");
+  apps = [stranger, { ...CLAUDE, ...at(3) }];
+  await wait();
+  assert.deepEqual(said(), ["Claude is connected"]);
 });
 
 it("the pane waits for the app, says when it is connected and shows it among the others", async (t) => {

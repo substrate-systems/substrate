@@ -23,7 +23,7 @@ import {
 } from "./home-instructions";
 import { LevelSwitch } from "./home-levels";
 import { useHome } from "./home-provider";
-import { appsByContext, levelsView } from "./home-view";
+import { appClaim, appsByContext, levelsView } from "./home-view";
 import styles from "./home.module.css";
 
 /** `place` and `path`: where in the app it goes in; the last name of the path is the one to press. */
@@ -168,11 +168,14 @@ export function WaysIn({
 
 /**
  * The app that connected while the pane waited for it, by the rule of setup. Home's list is read
- * for it, so the app stands on its page too, as the chosen one.
+ * for it, so the app stands on its page too, as the chosen one. An app that only calls itself
+ * Claude or ChatGPT is not the one that a pane for these waits for: the pane names it, and waits on.
  */
-function useArrival(waits: boolean): HomeApp | null {
+function useArrival(waits: boolean, way: WayIn): Pick<Arrival, "app" | "other"> {
   const { refreshApps, showApp } = useHome();
   const [arrived, setArrived] = useState<HomeApp | null>(null);
+  const [other, setOther] = useState<HomeApp | null>(null);
+  const verified = Object.hasOwn(SIGNS, way.id);
   useEffect(() => {
     if (!waits) return;
     let open = true;
@@ -187,9 +190,13 @@ function useArrival(waits: boolean): HomeApp | null {
       else if (apps && baseline !== null) {
         const app = joinedSince(baseline, apps);
         if (app) {
-          setArrived(app);
           showApp(app.id);
-          return;
+          if (!verified || connectedAssistant(app)) {
+            setArrived(app);
+            return;
+          }
+          setOther(app);
+          baseline = lastAuthorization(apps);
         }
       }
       timer = window.setTimeout(() => void poll(), pollDelay(Date.now() - opened));
@@ -199,12 +206,23 @@ function useArrival(waits: boolean): HomeApp | null {
       open = false;
       window.clearTimeout(timer);
     };
-  }, [waits, refreshApps, showApp]);
-  return arrived;
+  }, [waits, verified, refreshApps, showApp]);
+  return { app: arrived, other: arrived ? null : other };
 }
 
-/** What the last step waits for: the app's name, and the app itself once it is connected. */
-type Arrival = { name: string; app: HomeApp | null };
+/**
+ * What the last step waits for: the app's name, and the app itself once it is connected.
+ * `other`: an app that connected meanwhile, and that only its own name or address tells apart.
+ */
+type Arrival = { name: string; app: HomeApp | null; other: HomeApp | null };
+
+/** With a name that the app gave itself stands where its access goes. */
+function connectedLine(app: HomeApp, expected = true): string {
+  const claim = appClaim(app);
+  const who =
+    claim && !expected ? `An app that calls itself “${app.displayName}”` : app.displayName;
+  return [`${who} is connected`, claim].filter(Boolean).join(" · ");
+}
 
 function Step({
   number,
@@ -240,7 +258,12 @@ function Step({
       {arrival && (
         <p className={`${styles.dialogText} ${styles.waits}`} role="status">
           {!arrival.app && <Mark state="working" size={20} />}
-          {arrival.app ? `${arrival.app.displayName} is connected` : `Waiting for ${arrival.name}`}
+          {arrival.app ? connectedLine(arrival.app) : `Waiting for ${arrival.name}`}
+        </p>
+      )}
+      {arrival?.other && (
+        <p className={styles.dialogText} role="status">
+          {connectedLine(arrival.other, false)}
         </p>
       )}
     </li>
@@ -442,8 +465,10 @@ function AppPane({ way, onClose }: { way: WayIn; onClose: () => void }) {
   const [plain, setPlain] = useState(plugin === null);
   // The plugin of an app that is connected already has nothing to wait for.
   const waits = !way.plugin;
-  const arrived = useArrival(waits);
-  const arrival = waits ? { name: way.assistant ? way.name : "your app", app: arrived } : undefined;
+  const { app: arrived, other } = useArrival(waits, way);
+  const arrival = waits
+    ? { name: way.assistant ? way.name : "your app", app: arrived, other }
+    : undefined;
   return (
     <Modal
       open
