@@ -43,8 +43,12 @@ before(() => {
 });
 after(() => mock.reset());
 
+// The timer that `until` waits with, also in a test that mocks the page's timers.
+const realTimeout = setTimeout;
+
 let cleanup: (() => Promise<void>) | null = null;
 afterEach(async () => {
+  mock.timers.reset();
   await cleanup?.();
   cleanup = null;
 });
@@ -169,7 +173,7 @@ async function home(options: {
   const until = async (ready: () => unknown, what: string, limit = 5_000) => {
     for (let waited = 0; waited < limit; waited += 20) {
       if (ready()) return;
-      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      await act(() => new Promise((resolve) => realTimeout(resolve, 20)));
     }
     assert.fail(`waited for ${what}; the page said: ${text()}`);
   };
@@ -570,7 +574,12 @@ const filed = {
     remaining: 0,
   },
 };
-const leftOut = (left_out: number) => ({ ...filed, progress: { ...filed.progress, left_out } });
+/** A finished import that left out `total` entries, `files` of them files; without `files`, as an earlier server says it. */
+const leftOut = (total: number, files?: number) => ({
+  ...filed,
+  progress: { ...filed.progress, left_out: total },
+  left_out: { by_reason: { outside_run: total }, items: [], truncated: true, files },
+});
 
 const exportCases: { name: string; filing: unknown; shows: string[]; hides: string[] }[] = [
   {
@@ -641,7 +650,7 @@ const exportCases: { name: string; filing: unknown; shows: string[]; hides: stri
   },
   {
     name: "done, with every conversation in and other files left out",
-    filing: { ...leftOut(12), exports: [{ ...chats, in_vault: 30 }] },
+    filing: { ...leftOut(12, 12), exports: [{ ...chats, in_vault: 30 }] },
     shows: [
       "30 ChatGPT conversations are in your Evermatter · 12 other files left out",
       "Left out: 12 files",
@@ -650,7 +659,7 @@ const exportCases: { name: string; filing: unknown; shows: string[]; hides: stri
   },
   {
     name: "done, with unreadable and skipped items apart from the left-out files",
-    filing: { ...leftOut(6), exports: [{ ...chats, in_vault: 29, failed: 1, skipped: 2 }] },
+    filing: { ...leftOut(6, 3), exports: [{ ...chats, in_vault: 29, failed: 1, skipped: 2 }] },
     shows: [
       "29 of 30 ChatGPT conversations are in your Evermatter · 1 ChatGPT conversation could not be read · 2 ChatGPT conversations skipped · 3 other files left out",
       "Left out: 6 files and items",
@@ -658,14 +667,38 @@ const exportCases: { name: string; filing: unknown; shows: string[]; hides: stri
     hides: [],
   },
   {
-    name: "done, with a conversation left out, so the counts do not prove how many other files are",
-    filing: { ...leftOut(5), exports: [{ ...chats, in_vault: 29 }] },
-    shows: ["1 ChatGPT conversation left out · 5 files and items left out in all"],
-    hides: ["other file"],
+    name: "done, with a conversation and other files left out",
+    filing: { ...leftOut(5, 4), exports: [{ ...chats, in_vault: 29 }] },
+    shows: [
+      "1 ChatGPT conversation left out · 4 other files left out",
+      "Left out: 5 files and items",
+    ],
+    hides: [],
+  },
+  {
+    name: "done, with skipped messages alone",
+    filing: { ...leftOut(3, 0), exports: [{ ...chats, in_vault: 30, skipped: 3 }] },
+    shows: ["3 ChatGPT conversations skipped", "Left out: 3 items"],
+    hides: ["other file", "3 files"],
+  },
+  {
+    name: "done, left out by a server that does not say how many are files",
+    filing: { ...leftOut(3), exports: [{ ...chats, in_vault: 30 }] },
+    shows: [
+      "30 ChatGPT conversations are in your Evermatter · 3 left out",
+      "Left out: 3Not listed",
+    ],
+    hides: ["3 files", "other file", "3 items"],
+  },
+  {
+    name: "done, left out by a server of an earlier version",
+    filing: leftOut(3),
+    shows: ["Filed 37 of 37 files · 3 left out", "Left out: 3Not listed"],
+    hides: ["3 files", "3 items"],
   },
   {
     name: "done, with an export cut off before its end",
-    filing: { ...leftOut(1), exports: [{ ...chats, in_vault: 30, partial: true }] },
+    filing: { ...leftOut(1, 0), exports: [{ ...chats, in_vault: 30, partial: true }] },
     shows: [
       "30 ChatGPT conversations are in your Evermatter · Not read to the end: ChatGPT conversations",
       "Left out: 1 file or item",
@@ -674,7 +707,7 @@ const exportCases: { name: string; filing: unknown; shows: string[]; hides: stri
   },
   {
     name: "done, with an export cut off before its first item",
-    filing: { ...leftOut(1), exports: [{ ...chats, items: 0, in_vault: 0, partial: true }] },
+    filing: { ...leftOut(1, 0), exports: [{ ...chats, items: 0, in_vault: 0, partial: true }] },
     shows: ["Filed 37 of 37 files · Not read to the end: ChatGPT conversations"],
     hides: ["1 left out", "in your Evermatter", "None"],
   },
@@ -752,13 +785,15 @@ for (const [name, exports, end] of [
     staged(api);
     let filing: unknown = { ...working, exports: exports.map(() => chats) };
     api.answerFiling(() => ({ state: "live", filing }));
+    mock.timers.enable({ apis: ["setTimeout"] }); // before the page sets its first timer
     const page = await home({ api });
     await page.click("Add files…");
     const regions = () => page.regions().map((region) => region.textContent);
     await page.until(() => regions().includes("Filing"), "the filing state");
     const before = page.regions();
     filing = { ...filed, exports };
-    await page.until(() => regions().includes(end), "the end of filing", 12_000);
+    mock.timers.tick(5_000); // to the next read of an open dialog
+    await page.until(() => regions().includes(end), "the end of filing");
     assert.deepEqual(regions(), [end]);
     assert.equal(before.length, 1);
     assert.ok(page.regions()[0] === before[0], "the status region was replaced");
@@ -918,7 +953,7 @@ it("filing finishes without an assistant: the row and the dialog show the filed 
   // The row says it before the dialog opens.
   await page.until(() => page.text().includes("Filed 30 of 40 files · 8 left out"), "the row");
   await page.click("Add files…");
-  await page.until(() => page.text().includes("Left out: 8 files"), "the left-out count");
+  await page.until(() => page.text().includes("Left out: 8"), "the left-out count");
   assert.deepEqual(page.leftOut(), [
     "Takeout/.DS_StoreHidden, or added after the scan",
     "Takeout/setup.exeFile type not supported",

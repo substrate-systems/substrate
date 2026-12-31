@@ -208,40 +208,24 @@ function exportShortfall(entry: FilingExport, done: boolean): string[] {
   return parts;
 }
 
-/**
- * The unit of a finished import's left-out count, which holds files, unreadable or skipped items
- * of an export, and one entry for the unread rest of a cut-off export file. `files` is how many
- * are files, or null when the counts do not prove it.
- */
-function leftOutUnits(filing: FilingRecord, total: number): { files: number | null; word: string } {
-  const { exports } = filing;
-  const items = exports.reduce((sum, { failed, skipped }) => sum + failed + skipped, 0);
-  const proven = exports.every(
-    (entry) => entry.in_vault !== null && itemsMissing(entry, true) === 0 && !cutOff(entry, true)
-  );
-  if (items === 0 && proven) return { files: total, word: filesWord(total) };
-  const files = proven && total >= items ? total - items : null;
-  if (files === 0) return { files, word: `${count(total)} item${total === 1 ? "" : "s"}` };
-  return { files, word: `${count(total)} ${total === 1 ? "file or item" : "files and items"}` };
+/** The left-out count of a finished import with its unit; the number alone when the cell gives none. */
+function leftOutWord({ exports, left_out }: FilingRecord, total: number): string {
+  const files = left_out?.files;
+  if (files === undefined) return count(total);
+  if (files >= total) return filesWord(total);
+  if (files === 0 && !exports.some((entry) => cutOff(entry, true)))
+    return `${count(total)} item${total === 1 ? "" : "s"}`;
+  return `${count(total)} ${total === 1 ? "file or item" : "files and items"}`;
 }
 
-/** What a finished import left out beyond the items that `exportShortfall` names. */
-function otherLeftOut(filing: FilingRecord): string[] {
-  const total = filing.progress?.left_out ?? 0;
-  const { files, word } = leftOutUnits(filing, total);
-  if (files !== null) {
-    return files > 0 ? [`${count(files)} other file${files === 1 ? "" : "s"} left out`] : [];
+/** The files that a finished import left out beside its exports; all it left out when the cell does not tell. */
+function otherLeftOut({ left_out, progress }: FilingRecord): string[] {
+  const files = left_out?.files;
+  if (files === undefined) {
+    const total = progress?.left_out ?? 0;
+    return total > 0 ? [`${count(total)} left out`] : [];
   }
-  const named = filing.exports.reduce(
-    (sum, entry) =>
-      sum +
-      entry.failed +
-      entry.skipped +
-      itemsMissing(entry, true) +
-      (cutOff(entry, true) ? 1 : 0),
-    0
-  );
-  return total > named ? [`${word} left out in all`] : [];
+  return files > 0 ? [`${count(files)} other file${files === 1 ? "" : "s"} left out`] : [];
 }
 
 /** The headline of a finished import: one line for each export, or the filed files without one. */
@@ -385,7 +369,7 @@ export function LeftOutList({
   total: number;
   items: { path: string; reason: string }[];
   reasons?: { reason: string; files: number }[];
-  /** The total with its unit, when the list holds more than files. */
+  /** The total as the summary says it, when the list may hold more than files. */
   word?: string;
 }) {
   if (total === 0) return null;
@@ -508,7 +492,7 @@ function FinishedLeftOut({ filing }: { filing: FilingRecord }) {
       <LeftOutList
         total={progress.left_out}
         items={[]}
-        word={leftOutUnits(filing, progress.left_out).word}
+        word={leftOutWord(filing, progress.left_out)}
       />
     ) : null;
   }
@@ -520,7 +504,7 @@ function FinishedLeftOut({ filing }: { filing: FilingRecord }) {
   return (
     <LeftOutList
       total={total}
-      word={leftOutUnits(filing, total).word}
+      word={leftOutWord(filing, total)}
       items={leftOut.items.map(({ path, code }) => ({ path, reason: leftOutReason(code) }))}
       reasons={reasons}
     />

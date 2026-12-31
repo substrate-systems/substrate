@@ -56,7 +56,7 @@ While an import files or is paused, Home SHALL say how many items of an app expo
 
 #### Scenario: An export finishes with one unreadable conversation
 
-- **WHEN** the filing view is `done` with 30 ChatGPT conversations, 29 of them in the vault and 1 failed, and with 3 other left-out files
+- **WHEN** the filing view is `done` with 30 ChatGPT conversations, 29 of them in the vault and 1 failed, and with 4 left-out entries, 3 of them files
 - **THEN** Home leads with "29 of 30 ChatGPT conversations are in your Evermatter", says "1 ChatGPT conversation could not be read" and "3 other files left out", and shows the filed files below
 
 #### Scenario: No item is in
@@ -68,6 +68,15 @@ While an import files or is paused, Home SHALL say how many items of an app expo
 
 - **WHEN** the filing view carries no counts of an export
 - **THEN** Home shows the filed files as before and names no export
+
+### Requirement: Home names the unit of the left-out total only when the view gives it
+
+When filing is done, Home SHALL take the number of left-out files from the filing view's count. Without that count Home SHALL show the left-out total with no unit.
+
+#### Scenario: The view does not say how many left-out entries are files
+
+- **WHEN** the filing view is `done` with 3 left-out entries and no count of the files among them
+- **THEN** Home says "3 left out" and never "3 files"
 
 ### Requirement: The end of filing is announced
 

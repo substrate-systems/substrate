@@ -114,6 +114,11 @@ const FilingLeftOut = z.object({
     .array(z.object({ path: z.string().min(1).max(4096), code: Code }))
     .max(FILING_LEFT_OUT_LIMIT),
   truncated: z.boolean(),
+  /**
+   * How many of them are files; the others are items of an export or an unread rest. Absent from a
+   * cell of an earlier version.
+   */
+  files: Count.optional().catch(undefined),
 });
 
 /** What the person must do before filing can carry on. */
