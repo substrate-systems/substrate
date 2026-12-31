@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { act } from "react";
-import { ASSISTANTS, fieldsFor } from "../assistant-instructions";
+import { ASSISTANTS, pasteFor } from "../assistant-instructions";
 import { BILLING, home, NONE, OWNER } from "./home-fixture";
 
 function levels(revision: string, conversation: string) {
@@ -64,7 +64,7 @@ it("a save, a conflict and a failed retry keep copied instructions on the confir
     assert.ok(copy);
     clipboard = "";
     await act(async () => copy.click());
-    assert.equal(clipboard, fieldsFor(assistant, label === "Light" ? "light" : "off")[0]);
+    assert.equal(clipboard, pasteFor(assistant, label === "Light" ? "light" : "off").text);
     await act(async () => t.mock.timers.tick(3000));
   }
   await act(async () => choice("Light").click());

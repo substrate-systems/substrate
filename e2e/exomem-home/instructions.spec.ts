@@ -2,7 +2,7 @@
 // Evermatter guide asks for at the saved level, not only the level's block.
 
 import { expect } from "@playwright/test";
-import { fieldsFor, ASSISTANTS } from "../../src/app/exomem/home/assistant-instructions";
+import { ASSISTANTS, pasteFor } from "../../src/app/exomem/home/assistant-instructions";
 import { connectApp, createOwner, signIn, test } from "./seed";
 
 test("each assistant's Copy hands over its whole paste, and Add another app links to it", async ({
@@ -23,8 +23,30 @@ test("each assistant's Copy hands over its whole paste, and Add another app link
     section.getByRole("button", { name: "Copied: the Claude instructions" })
   ).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-    fieldsFor(claude, "maximal")[0]
+    pasteFor(claude, "maximal").text
   );
+
+  // ChatGPT has one field: one Copy, and what only a longer field holds waits behind a question.
+  const chatgpt = ASSISTANTS.find((assistant) => assistant.id === "chatgpt")!;
+  await expect(section.getByText(/→ ChatGPT instructions, then “Save” · Maximal$/)).toBeVisible();
+  await expect(section.getByText(/^On a phone · .* → Custom Instructions$/)).toBeVisible();
+  await expect(
+    section.getByText(
+      "On Free and Go, this text leaves out the rules for your skills, facts from your work and files that you give it."
+    )
+  ).toBeVisible();
+  await expect(section.getByText(/Field \d of/)).toHaveCount(0);
+  await section.getByRole("button", { name: "Copy the ChatGPT instructions" }).click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(pasteFor(chatgpt, "maximal").text);
+  const more = section.getByRole("button", { name: "Copy more ChatGPT instructions" });
+  await expect(more).toHaveCount(0);
+  await section.getByRole("button", { name: "On ChatGPT Plus or higher, add this too" }).click();
+  await more.click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(pasteFor(chatgpt, "maximal").more);
 
   await page.getByRole("button", { name: "Set up" }).click();
   await page.getByRole("link", { name: "Instructions for each app" }).click();
