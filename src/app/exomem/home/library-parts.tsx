@@ -118,7 +118,7 @@ export function Find({
           clearTimeout(pause.current);
           if (onType) onType(typed);
           else if (target.value === "") find("");
-          else if (paused && typed.length > 1) pause.current = setTimeout(find, 700, typed);
+          else if (paused && typed) pause.current = setTimeout(find, 700, typed);
         }}
       />
     </form>

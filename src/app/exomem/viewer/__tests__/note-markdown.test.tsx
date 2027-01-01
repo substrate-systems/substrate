@@ -130,6 +130,20 @@ it("leaves a person's own signs alone", () => {
   assert.match(plain("- [x] Buy string #shop"), /Buy string #shop$/);
   assert.match(plain("- [Tides](https://example.com) at ten"), /^Tides at ten$/);
   assert.equal(plain("- Track #1\n- Song #2"), "Track #1 Song #2");
+  // A label or a name that a person wrote keeps every word.
+  assert.equal(
+    plain("- [Mon, Wed, Fri] water the tomatoes\n- [Mon, Tue] rest"),
+    "Mon, Wed, Fri water the tomatoes Mon, Tue rest"
+  );
+  assert.equal(
+    plain("- [area] 20 m ^2\n- [pH] 7\n- [T-shirt] red"),
+    "Area 20 m ^2 pH 7 T-shirt red"
+  );
+  assert.equal(plain("## Bake at 200 ^C"), "Bake at 200 ^C");
+  assert.equal(
+    plain("[[Track #1]], [[C# in depth]], [[C#]] and [[Notes/Wax.md#Drying]]"),
+    "Track #1, C# in depth, C# and Wax"
+  );
 });
 
 it("reads a page of nothing but such signs quickly", () => {

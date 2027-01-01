@@ -427,9 +427,11 @@
   margin-left: auto;
 }
 
+/* Many chosen columns scroll here, and the page stays as wide as it is. */
 .table {
   display: block;
   margin-top: 6px;
+  overflow-x: auto;
 }
 
 .table :is(thead, tbody) {
@@ -441,6 +443,7 @@
   display: grid;
   grid-template-columns: var(--all);
   gap: 18px;
+  min-width: var(--least);
   align-items: center;
   min-height: 46px;
   border-bottom: 1px solid var(--exo-rule);
@@ -945,6 +948,7 @@
 
   .table tr {
     grid-template-columns: var(--four);
+    min-width: 0;
   }
 
   .table :is(th, td):nth-child(n + 5) {

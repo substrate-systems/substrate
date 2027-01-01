@@ -96,7 +96,7 @@ A plan with more than 600 items shows its number of items there, because a part 
 ## Speed
 
 The limits are those of Library: two seconds for a list or a table. The memory server has to filter and group, and the browser holds only the rows of one page.
-Nothing loads before a person opens it. In Find, Enter starts a read, and so does a pause of 0.7 seconds after two or more letters: a person who types expects the rows to change. A phrase that grows replaces the one before it in the history, so the browser keeps one entry. A gathered read stops between two answers once nobody waits for it.
+Nothing loads before a person opens it. In Find, Enter starts a read, and so does a pause of 0.7 seconds after the last letter: a person who types expects the rows to change. A phrase that grows replaces the one before it in the history, so the browser keeps one entry. A gathered read stops between two answers once nobody waits for it.
 The parts of Home share two reads at once. The levels, the live view and the news stand behind a page: they take one place while the page has reads of its own, and two otherwise. A place that gets free goes to the page first.
 
 ## Addresses

@@ -107,7 +107,7 @@ It is the last row of "Account" in Settings. "Sign out" itself stands at the foo
 | State | Title | Line | Buttons |
 | --- | --- | --- | --- |
 | At rest | Your browsers | Signs out this browser too | Sign out everywhere |
-| Asking | Sign out everywhere? | You’ll need to sign in again with a code sent to (the account's address). Your apps stay connected. If somebody else got in, disconnect every app under Apps, then connect yours again. A stranger’s app can look the same as yours. | Cancel, Sign out everywhere |
+| Asking | Sign out everywhere? | You’ll need to sign in again. Codes go to (the account's address). Your apps stay connected. If somebody else got in, disconnect every app under Apps, then connect yours again. A stranger’s app can look the same as yours. | Cancel, Sign out everywhere |
 | Working | Sign out everywhere? | The same line | Cancel (off), Signing out… |
 | Failed | Sign out everywhere? | That didn’t finish. Try again in a minute. | Cancel, Sign out everywhere |
 

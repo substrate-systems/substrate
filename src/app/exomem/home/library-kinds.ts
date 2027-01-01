@@ -210,10 +210,12 @@ export function plainExcerpt(excerpt: string | null, title: string | null): stri
     // The name of the first section says less than its words.
     .replace(/^#+\s+[\p{Lu}][\w ]{2,22}?\s+(?=[\p{Lu}"“])/u, "")
     .replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]?\]?/g, "$1")
-    // What an assistant writes around a line: "- [open question] Which wax? #wick ^wax".
-    .replace(/(?:\s#\p{L}[\p{L}\p{N}_/-]*)+(?=\s*$|\s+(?:\^|- \[))/gu, "")
-    .replace(/(^|\s)- \[\p{L}[\p{L}\p{N}_ ,-]*\]\s/gu, "$1")
-    .replace(/\s\^[A-Za-z][A-Za-z0-9-]*(?=\s|$)/g, "")
+    // What an assistant writes around a line: "- [open_question] Which wax? #wick ^wax".
+    .replace(
+      /(^|\s)- \[(?!x\])(\p{L}[\p{L}\p{N}_ ,-]*)\]\s+((?:(?!\s- \[)[^])*)/giu,
+      (_all, before: string, label: string, line: string) =>
+        `${before}${label.replaceAll("_", " ")}: ${line.replace(/(?:\s#\p{L}[\p{L}\p{N}_/-]*)*(?:\s\^[A-Za-z][A-Za-z0-9-]{2,})?\s*$/u, "")}`
+    )
     .replace(/[*`>#]+/g, "")
     .replace(/\s+/g, " ")
     .replace(/^- /, "")

@@ -67,18 +67,28 @@ export function TablePlaceholder({ first }: { first?: boolean }) {
 /** As many as one question to the memory names, the one of the name among them. */
 const MOST_COLUMNS = 63;
 
-/** How wide the columns are: a day, a time and a number need the same room in every row. */
+const headWord = (field: Field) =>
+  field.unit ? `${fieldWord(field.name)}, ${field.unit}` : fieldWord(field.name);
+
+/** The room that a column needs: a day, a time and a number need the same in every row. */
+const roomOf = (field: Field, place: number, phone: boolean): number => {
+  if (place === 0) return 96;
+  if (!isDate(field) && !isNumber(field)) return phone ? 72 : 80;
+  const least = phone ? 88 : field.type === "datetime" ? 148 : isDate(field) ? 106 : 88;
+  // Its head, with the sign of the order, in letters of 8 pixels.
+  return Math.max(least, Math.min(phone ? 110 : 150, (headWord(field).length + 2) * 8));
+};
+const ROOM_BETWEEN = 18;
+const roomOfAll = (columns: Field[]) =>
+  columns.reduce((all, field, place) => all + roomOf(field, place, false) + ROOM_BETWEEN, 0);
 const widths = (columns: Field[], phone = false) =>
   columns
-    .map((field, place) =>
-      place === 0
-        ? "minmax(96px, 2.2fr)"
-        : isDate(field)
-          ? `minmax(0, ${phone ? 88 : field.type === "datetime" ? 148 : 106}px)`
-          : isNumber(field)
-            ? `minmax(0, ${phone ? 78 : 88}px)`
-            : `minmax(48px, ${field.type === "enum" || field.type === "boolean" ? 1.25 : 1.5}fr)`
-    )
+    .map((field, place) => {
+      const room = `${roomOf(field, place, phone)}px`;
+      if (place > 0 && (isDate(field) || isNumber(field))) return room;
+      const short = field.type === "enum" || field.type === "boolean";
+      return `minmax(${room}, ${place === 0 ? 2.2 : short ? 1.25 : 1.5}fr)`;
+    })
     .join(" ");
 
 function Columns({ of, about, view, show }: Omit<TableProps, "id" | "heading">) {
@@ -195,6 +205,7 @@ export function RowsTable({ of, id, about, view, show, heading }: TableProps) {
               "--all": widths(columns),
               "--four": widths(columns.slice(0, 4)),
               "--three": widths(columns.slice(0, 3), true),
+              "--least": `${roomOfAll(columns)}px`,
             } as CSSProperties
           }
         >
@@ -203,9 +214,7 @@ export function RowsTable({ of, id, about, view, show, heading }: TableProps) {
               {columns.map((field) => {
                 const sorted = order?.field === field.name;
                 const plain = field.type === "array" || field.type === "object";
-                const face = field.unit
-                  ? `${fieldWord(field.name)}, ${field.unit}`
-                  : fieldWord(field.name);
+                const face = headWord(field);
                 return (
                   <th
                     key={field.name}

@@ -809,6 +809,11 @@ section:first-of-type > .day {
   line-height: 1.6;
 }
 
+.article :is(ul, ol):has(> [data-kept]) > li:not([data-kept]) {
+  margin: 10px 0 10px 22px;
+  list-style: disc;
+}
+
 .article [data-kept] > b {
   color: var(--fg-muted);
   font: 400 12.5px/25px var(--font-mono-exo);

@@ -71,7 +71,11 @@ it("an excerpt becomes one plain line without the title above it", () => {
   assert.equal(plainExcerpt("# Slow fuse", "Slow fuse"), null);
   assert.equal(
     plainExcerpt("- [fact] The wick is dry #wax #wick ^dry - [risk] It burns #1 fast", null),
-    "The wick is dry It burns 1 fast"
+    "fact: The wick is dry risk: It burns 1 fast"
+  );
+  assert.equal(
+    plainExcerpt("Serve at 20 ^C with #lemon - [x] Buy tea #shop", null),
+    "Serve at 20 ^C with lemon - [x] Buy tea shop"
   );
   // A title that is only the start of a word stays.
   assert.equal(plainExcerpt("Teapots keep warm", "Tea"), "Teapots keep warm");

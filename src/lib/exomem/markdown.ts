@@ -165,7 +165,8 @@ const PAGE_NAME = /!?\[\[([^[\]|\n]+)(?:\|([^[\]\n]+))?\]\]/g;
 const pageName = (_all: string, page: string, name?: string) =>
   name?.trim() ||
   page
-    .replace(/(?!^)#[^]*$/, "")
+    // A part of that page, as in [[Wax#Drying]]. "Track #1" and "C# in depth" are names.
+    .replace(/(?<=\S)#(?=\S)[^]*$/, "")
     .split("/")
     .at(-1)!
     .replace(/\.md$/, "")
@@ -174,10 +175,13 @@ const pageName = (_all: string, page: string, name?: string) =>
 /** "[open question] " at the start of a line says what the line is. */
 const LABEL = /^\[(\p{L}[\p{L}\p{N}_ ,-]*)\][ \t]+/u;
 const TAG = /^#[\p{L}_][\p{L}\p{N}_/-]*$/u;
-const ANCHOR = /^\^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/;
+/** From three letters on: "^2" and "^C" are what somebody wrote. */
+const ANCHOR = /^\^[A-Za-z][A-Za-z0-9-]{2,}$/;
 /** "derived_from [[Wax]]", a line that says how two pages belong together. */
 const RELATION = /^[a-z]+(?:(?:_[a-z]+)+(?=:? \[\[)|(?=:? \[\[[^[\]]+\]\]\s*$))/;
-const sentence = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+const sentence = (words: string) =>
+  // "pH" stays as it is.
+  words.replace(/^\p{Ll}(?!\p{Lu})/u, (letter) => letter.toUpperCase());
 
 /** Without the signs for a machine at the end of a line: "#code ^retry-windows". */
 function withoutMarks(line: string, tags: boolean): string {
@@ -213,7 +217,7 @@ export function parseKeptPage(body: string): Root {
     start.value = start.value.slice(label[0].length);
     const end = first.children.at(-1)!;
     if (end.type === "text") end.value = withoutMarks(end.value, true);
-    const word = sentence(label[1].trim().replace(/[_-]/g, " "));
+    const word = sentence(label[1].trim().replaceAll("_", " "));
     const part = (name: string, children: unknown[], mark: object = {}) =>
       ({
         type: "paragraph",

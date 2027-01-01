@@ -29,9 +29,7 @@ it("asks before it signs out everywhere, and Cancel gives the focus back", async
   await page.pressAgain(LABEL);
   assert.match(page.text(), /Sign out everywhere\?/);
   // Somebody else may have changed the address: then the next code would go to them.
-  assert.ok(
-    page.text().includes(`You’ll need to sign in again with a code sent to ${OWNER.email}. Your`)
-  );
+  assert.ok(page.text().includes(`You’ll need to sign in again. Codes go to ${OWNER.email}. Your`));
   assert.match(page.text(), /A stranger’s app can look the same as yours\./);
   const apps = [...document.querySelectorAll("a")].find((link) => link.textContent === "Apps");
   assert.match(apps?.getAttribute("href") ?? "", /\/apps$/);

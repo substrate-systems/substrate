@@ -271,14 +271,14 @@ export function SignOutEverywhere({
             "That didn’t finish. Try again in a minute."
           ) : asking ? (
             <>
-              You’ll need to sign in again
+              You’ll need to sign in again.
               {email && (
                 <>
                   {" "}
-                  with a code sent to <strong>{email}</strong>
+                  Codes go to <strong>{email}</strong>.
                 </>
-              )}
-              . Your apps stay connected. If somebody else got in, disconnect every app under{" "}
+              )}{" "}
+              Your apps stay connected. If somebody else got in, disconnect every app under{" "}
               <HomeLink to="apps" className={styles.inlineButton}>
                 Apps
               </HomeLink>
