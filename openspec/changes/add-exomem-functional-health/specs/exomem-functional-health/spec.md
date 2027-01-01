@@ -47,7 +47,18 @@ Existing direct gateway and cell liveness and readiness probes SHALL retain thei
 - **THEN** public memory health returns 503 while direct gateway liveness continues to return its existing response
 
 ### Requirement: A public reader tells whether an alarm is active
-The control plane SHALL serve a public GET reader for its alarms. It SHALL return 200 with `{"ok":true}` only when the newest report of every alarm is inactive and no alarm email is overdue. An alarm email is overdue when it has waited for an hour or when its last attempt failed within a day. Otherwise the reader SHALL return 503 with `{"ok":false}` and a `state` that stays the same while the same alarms are active and changes when the set changes. The `state` SHALL be computed with a secret key, so that it reveals neither which alarms are active nor how many. When the alarms cannot be read, the reader SHALL return 503 with `{"ok":false}` and no `state`. It SHALL finish within one second, perform no sends or mutations and disable caching.
+The control plane SHALL serve a public GET reader for its alarms. It SHALL return 200 with `{"ok":true}` only when the newest report of every alarm is inactive and no alarm email is overdue, and 503 with `{"ok":false}` otherwise. An alarm email SHALL count as overdue when it has waited for an hour, or when it was given up within the last day.
+
+#### Scenario: An alarm ends
+- **WHEN** the newest report of the only active alarm says inactive and its emails went out
+- **THEN** the reader returns 200
+
+#### Scenario: An alarm email cannot be delivered
+- **WHEN** no alarm is active but an alarm email was given up an hour ago
+- **THEN** the reader returns 503
+
+### Requirement: The alarm reader tells a new alarm from a lasting one without naming it
+While it knows of an active alarm or an overdue alarm email, the alarm reader SHALL add a `state` that stays the same while the same alarms are active and changes when the set changes. The `state` SHALL be computed with a secret key, so that it reveals neither which alarms are active nor how many. When the alarms cannot be read, the answer SHALL hold no `state`.
 
 #### Scenario: A second alarm joins one that lasts
 - **WHEN** one alarm is active and another becomes active
