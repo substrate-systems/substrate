@@ -5,3 +5,4 @@ export { POST } from "@/app/api/exomem/cloud/library/counts/route";
 // Next.js reads segment config from this file's own source, so it is declared here, not re-exported.
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;

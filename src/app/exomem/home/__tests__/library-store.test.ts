@@ -33,33 +33,34 @@ const live = (value: unknown, tenantId = "tenant-a") =>
 const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
 const keyOf = (ref: string) => `page ${JSON.stringify({ ref })}`;
 
-it("sends three reads at once, and none that nobody waits for any more", async () => {
+it("sends two reads at once, and none that nobody waits for any more", async () => {
   const store = new LibraryStore();
   const leave = ["a", "b", "c", "d", "e"].map((ref) => {
     const left = store.watch(keyOf(ref));
     store.load("page", { ref });
     return left;
   });
-  assert.equal(sent.length, 3);
-  leave[3]();
+  assert.equal(sent.length, 2);
+  leave[2]();
   sent[0].answer(live("first"));
   await settled();
   assert.deepEqual(
     sent.map(({ body }) => body.ref),
-    ["a", "b", "c", "e"]
+    ["a", "b", "d"]
   );
   // The later read names the account of the first answer, so that a change of account shows.
-  assert.equal(sent[3].body.tenantId, "tenant-a");
+  assert.equal(sent[2].body.tenantId, "tenant-a");
   // The read that was dropped can be asked for again.
-  store.watch(keyOf("d"));
-  store.load("page", { ref: "d" });
+  store.watch(keyOf("c"));
+  store.load("page", { ref: "c" });
   sent[1].answer(live("second"));
+  sent[2].answer(live("third"));
   await settled();
-  assert.equal(sent.at(-1)!.body.ref, "d");
+  assert.equal(sent.at(-1)!.body.ref, "c");
 });
 
 it("sends nothing that waited behind other parts of Home when the session ends", async () => {
-  for (let index = 0; index < 3; index += 1) void readActivity();
+  for (let index = 0; index < 2; index += 1) void readActivity();
   const store = new LibraryStore();
   store.watch(keyOf("a"));
   store.load("page", { ref: "a" });
@@ -68,30 +69,28 @@ it("sends nothing that waited behind other parts of Home when the session ends",
   await settled();
   assert.deepEqual(
     sent.map(({ operation }) => operation),
-    ["live", "live", "live"]
+    ["live", "live"]
   );
 });
 
 // Catches each part of Home keeping its own count: together they asked for more than the memory has
 // places for, and the last ones were refused.
-it("shares the three places with the other parts of Home that read the memory", async () => {
+it("shares the two places with the other parts of Home that read the memory", async () => {
   const store = new LibraryStore();
-  for (const ref of ["a", "b"]) {
-    store.watch(keyOf(ref));
-    store.load("page", { ref });
-  }
+  store.watch(keyOf("a"));
+  store.load("page", { ref: "a" });
   void readActivity();
   void readActivity();
   store.watch(keyOf("c"));
   store.load("page", { ref: "c" });
   const names = () => sent.map(({ operation, body }) => body.ref ?? operation);
-  assert.deepEqual(names(), ["a", "b", "live"]);
-  sent[2].answer(new Response(null, { status: 503 }));
+  assert.deepEqual(names(), ["a", "live"]);
+  sent[1].answer(new Response(null, { status: 503 }));
   await settled();
-  assert.deepEqual(names(), ["a", "b", "live", "live"], "a refused read frees its place");
+  assert.deepEqual(names(), ["a", "live", "live"], "a refused read frees its place");
   sent[0].answer(live("first"));
   await settled();
-  assert.deepEqual(names(), ["a", "b", "live", "live", "c"]);
+  assert.deepEqual(names(), ["a", "live", "live", "c"]);
 });
 
 it("keeps what it read, reads it once, and keeps it when a later read fails", async () => {
