@@ -14,6 +14,7 @@ import {
   fieldWord,
   isDate,
   isNumber,
+  orderOf,
   PAGE_SIZES,
   type Row,
 } from "./collection-view";
@@ -35,14 +36,17 @@ export const rowsBody = (
   id: string,
   view: CollectionView,
   about: About
-) => ({
-  of,
-  id,
-  ...chosen(view, about.fields),
-  ...(view.sort && { sort: view.sort }),
-  columns: columnsOf(about, view.columns).map(({ name }) => name),
-  limit: view.size,
-});
+) => {
+  const sort = orderOf(about, of, view);
+  return {
+    of,
+    id,
+    ...chosen(view, about.fields),
+    ...(sort && { sort }),
+    columns: columnsOf(about, view.columns).map(({ name }) => name),
+    limit: view.size,
+  };
+};
 
 /** Grey in the shape of a table. */
 export function TablePlaceholder({ first }: { first?: boolean }) {
@@ -144,6 +148,7 @@ function Table({ of, id, about, view, show, heading }: TableProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [changed]);
   const columns = columnsOf(about, view.columns);
+  const order = orderOf(about, of, view);
   const page = read.state === "live" ? read.value : null;
   const first = mark?.first ?? 0;
   const next = page && page.rows.length > 0 ? page.continuation : null;
@@ -173,8 +178,7 @@ function Table({ of, id, about, view, show, heading }: TableProps) {
       ) : read.state === "refused" && read.why === "absent" ? (
         <p className={library.empty}>This could not be found in your memory.</p>
       ) : read.state === "refused" &&
-        (read.why === "no_field" ||
-          (read.why === "too_long" && (narrowed || Boolean(view.sort)))) ? (
+        (read.why === "no_field" || (read.why === "too_long" && (narrowed || order !== null))) ? (
         <p className={library.empty}>
           {read.why === "no_field"
             ? "These filters or this order name something that is not here."
@@ -182,7 +186,13 @@ function Table({ of, id, about, view, show, heading }: TableProps) {
           <button
             type="button"
             className={styles.link}
-            onClick={() => show({ filters: [], days: null, sort: null })}
+            onClick={() =>
+              show({
+                filters: [],
+                days: null,
+                sort: read.why === "no_field" ? undefined : null,
+              })
+            }
           >
             Show all items
           </button>
@@ -198,7 +208,7 @@ function Table({ of, id, about, view, show, heading }: TableProps) {
           <thead>
             <tr>
               {columns.map((field) => {
-                const sorted = view.sort?.field === field.name;
+                const sorted = order?.field === field.name;
                 const plain = field.type === "array" || field.type === "object";
                 const face = field.unit
                   ? `${fieldWord(field.name)}, ${field.unit}`
@@ -208,9 +218,7 @@ function Table({ of, id, about, view, show, heading }: TableProps) {
                     key={field.name}
                     scope="col"
                     data-right={isNumber(field) || isDate(field) ? "" : undefined}
-                    aria-sort={
-                      sorted ? (view.sort!.descending ? "descending" : "ascending") : undefined
-                    }
+                    aria-sort={sorted ? (order.descending ? "descending" : "ascending") : undefined}
                     title={field.description ?? undefined}
                   >
                     {plain ? (
@@ -220,17 +228,16 @@ function Table({ of, id, about, view, show, heading }: TableProps) {
                         type="button"
                         onClick={() =>
                           show({
-                            sort:
-                              sorted && view.sort!.descending
-                                ? null
-                                : { field: field.name, descending: sorted },
+                            // The newest day first, and every other column from its beginning.
+                            sort: {
+                              field: field.name,
+                              descending: sorted ? !order.descending : isDate(field),
+                            },
                           })
                         }
                       >
                         {face}
-                        {sorted && (
-                          <span aria-hidden="true">{view.sort!.descending ? " ↓" : " ↑"}</span>
-                        )}
+                        {sorted && <span aria-hidden="true">{order.descending ? " ↓" : " ↑"}</span>}
                       </button>
                     )}
                   </th>

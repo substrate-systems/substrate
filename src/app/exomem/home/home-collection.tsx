@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import type { CollectionFields, CollectionList } from "@/lib/exomem-hosted/cloud-collections";
 import { SegmentedSwitch } from "@/components/exomem/SegmentedSwitch";
 import { Chart } from "./collection-chart";
@@ -13,6 +14,7 @@ import {
   type Field,
   fieldWord,
   nameOf,
+  orderOf,
   plansHref,
 } from "./collection-view";
 import { itemsWord } from "./collection-words";
@@ -82,12 +84,22 @@ export function NameFind({
 
 /** One collection: its rows as a table, or its numbers as a chart over them. */
 export default function OneCollection({ id }: { id: string }) {
-  const { view, show } = useCollectionView();
+  const { view: asked, show } = useCollectionView();
+  const [tooLong, setTooLong] = useState<string | null>(null);
+  // Nobody asked for the first order, so a collection too large for it opens without one.
+  const view = tooLong === id && asked.sort === undefined ? { ...asked, sort: null } : asked;
   const about = useCollectionRead<CollectionFields>("collections/fields", { id });
   const rows = useCollectionRead<RowsPage>(
     "collections/page",
     about.state === "live" ? rowsBody("collections", id, view, about.value) : null
   );
+  if (
+    rows.state === "refused" &&
+    rows.why === "too_long" &&
+    view.sort === undefined &&
+    tooLong !== id
+  )
+    setTooLong(id);
   const total = rows.state === "live" ? rows.value.total : null;
   const known = useKnownTitle("collections", id);
   const today = useToday();
@@ -128,6 +140,7 @@ export default function OneCollection({ id }: { id: string }) {
               title={title}
               fields={about.value.fields}
               view={view}
+              order={orderOf(about.value, "collections", view)}
               total={total}
             />
             <div className={styles.switch}>

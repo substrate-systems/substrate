@@ -173,6 +173,12 @@ test("a table sorts, pages and filters in the memory, and the view has an addres
   const rows = page.getByRole("row");
   await expect(rows).toHaveCount(26);
   await expect(page.getByText("1 to 25 of 64")).toBeVisible();
+  // Nobody chose an order, so the newest day comes first and says so.
+  await expect(page.getByRole("columnheader", { name: /^Flown on/ })).toHaveAttribute(
+    "aria-sort",
+    "descending"
+  );
+  await expect(rows.nth(1)).toContainText("Kite 41");
   await shot(page, "table");
 
   await page.getByRole("button", { name: "Name", exact: true }).click();
@@ -211,7 +217,7 @@ test("a table sorts, pages and filters in the memory, and the view has an addres
 
 test("a row opens with all that it holds, and leads on and back", async ({ page }) => {
   await open(page);
-  await page.goto(at("collections", KITES));
+  await page.goto(`${at("collections", KITES)}#sort=name`);
   await page.getByRole("link", { name: "Kite 24" }).click();
   await expect(title(page, "Kite 24")).toBeVisible();
   await expect(page.getByText("25 of 64")).toBeVisible();
@@ -388,7 +394,10 @@ test("a filter that the collection does not have says so, and leads back to all"
 
 test("a very large collection still counts, and a too slow order leads back", async ({ page }) => {
   await open(page, [{ ...KITES, slow: true }]);
-  await page.goto(`${at("collections", KITES)}#sort=-name`);
+  await page.goto(at("collections", KITES));
+  await expect(page.getByText("1 to 25 of 64")).toBeVisible();
+  await expect(page.locator("th[aria-sort]")).toHaveCount(0);
+  await page.getByRole("button", { name: "Name", exact: true }).click();
   await expect(page.getByText(/needs too long for this order or these filters/)).toBeVisible();
   await page.getByRole("button", { name: "Show all items" }).click();
   await expect(page.getByText("1 to 25 of 64")).toBeVisible();

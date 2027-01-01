@@ -28,7 +28,7 @@ Without named columns the server leaves long texts out of a plain question. Home
 | --- | --- |
 | Typed groups are not available, or not for this field or value | Asks the plain question. Where that has no answer: "Your memory can count these items by a name, and not by time or as a sum." |
 | Too many groups, or an answer that is too large | "These are too many groups to draw", with longer steps, fewer days or another group as the way on |
-| Too much work or time | In a chart, after the longer limit too: "Your memory needs too long to count this", with fewer days or another group as the way on. In a table with an order, a filter or days: says so and offers all items |
+| Too much work or time | In a chart, after the longer limit too: "Your memory needs too long to count this", with fewer days or another group as the way on. A table in its first order, which nobody chose: reads again without an order. In a table with a chosen order, a filter or days: says so and offers all items |
 | An unknown field in a filter or a sorting | Says so and offers all items |
 | An older state of the collection or plan | Begins again at the first page. When the reader stood on a later page, it says so |
 | No such collection | "This collection could not be found in your memory." |

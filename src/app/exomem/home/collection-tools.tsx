@@ -20,6 +20,7 @@ import {
   type Step,
   stepOf,
   timeline,
+  type Sort,
 } from "./collection-view";
 import { filterWord, itemsWord, stepWord, valueWord, wholeDay } from "./collection-words";
 import { count } from "./home-format";
@@ -270,6 +271,7 @@ export function ExportTool({
   title,
   fields,
   view,
+  order,
   total,
 }: {
   of: "collections" | "plans";
@@ -277,6 +279,7 @@ export function ExportTool({
   title: string;
   fields: Field[];
   view: CollectionView;
+  order: Sort | null;
   /** The memory's own number of these rows, null until it is known. */
   total: number | null;
 }) {
@@ -292,7 +295,7 @@ export function ExportTool({
           of,
           id,
           ...chosen(view, fields),
-          ...(view.sort && { sort: view.sort }),
+          ...(order && { sort: order }),
           most: MOST_ROWS,
         },
         (read) => setSaving({ state: "reading", read })

@@ -17,12 +17,15 @@ export type Measure = { op: "count" } | { op: "sum" | "avg" | "min" | "max"; fie
 export type ChartKind = "number" | "bars" | "ranked" | "line";
 export const PAGE_SIZES = [25, 50, 100, 200] as const;
 
+export type Sort = { field: string; descending: boolean };
+
 /** How a person looks at one collection. It stands behind the "#" of the address. */
 export type CollectionView = {
   as: "table" | "chart" | "plan" | "timeline" | "board" | null;
   filters: Filter[];
   days: { field: string; from?: string; to?: string } | null;
-  sort: { field: string; descending: boolean } | null;
+  /** Null is the order of the memory, undefined is the collection's own first choice. */
+  sort?: Sort | null;
   columns: string[] | null;
   size: (typeof PAGE_SIZES)[number];
   /** What a chart groups by: null is nothing, undefined is the collection's own first choice. */
@@ -35,7 +38,6 @@ export const FIRST_VIEW: CollectionView = {
   as: null,
   filters: [],
   days: null,
-  sort: null,
   columns: null,
   size: 25,
   step: null,
@@ -61,7 +63,8 @@ export function writeView(view: CollectionView): string {
     );
   if (view.days)
     params.set("days", JSON.stringify([view.days.field, view.days.from ?? "", view.days.to ?? ""]));
-  if (view.sort) params.set("sort", `${view.sort.descending ? "-" : ""}${view.sort.field}`);
+  if (view.sort !== undefined)
+    params.set("sort", view.sort ? `${view.sort.descending ? "-" : ""}${view.sort.field}` : "");
   if (view.columns) params.set("columns", JSON.stringify(view.columns));
   if (view.size !== 25) params.set("size", String(view.size));
   if (view.by !== undefined) params.set("by", view.by ?? "");
@@ -111,7 +114,9 @@ export function readView(hash: string): CollectionView {
           ...(to && DAY.test(to) && { to }),
         }
       : null,
-    sort: sort ? { field: sort.replace(/^-/, ""), descending: sort.startsWith("-") } : null,
+    ...(sort !== null && {
+      sort: sort ? { field: sort.replace(/^-/, ""), descending: sort.startsWith("-") } : null,
+    }),
     columns: columns.length > 0 ? columns : null,
     size: PAGE_SIZES.find((size) => String(size) === params.get("size")) ?? 25,
     ...(params.has("by") && { by: params.get("by") || null }),
@@ -164,6 +169,19 @@ export function columnsOf(
     ? rest.filter((field) => chosen.includes(field.name))
     : rest.filter(({ type }) => type !== "array" && type !== "object").slice(0, 5);
   return name ? [name, ...others] : others;
+}
+
+/** The order of a table: the newest day first, or the names from A, until a person chooses. */
+export function orderOf(
+  about: Pick<CollectionFields, "fields" | "key">,
+  of: "collections" | "plans",
+  { sort }: Pick<CollectionView, "sort">
+): Sort | null {
+  if (sort !== undefined) return sort;
+  const day = of === "collections" ? about.fields.find(isDate) : undefined;
+  if (day) return { field: day.name, descending: true };
+  const name = nameOf(about);
+  return name && isText(name) ? { field: name.name, descending: false } : null;
 }
 
 /** What a chart can group by. */

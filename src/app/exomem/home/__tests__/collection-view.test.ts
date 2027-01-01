@@ -8,6 +8,7 @@ import {
   firstChart,
   firstGroup,
   nameOf,
+  orderOf,
   needsCurrency,
   readView,
   stepEnd,
@@ -46,6 +47,24 @@ it("an address gives back the view that it was written from", () => {
   assert.deepEqual(readView(writeView(view)), view);
   assert.equal(writeView(FIRST_VIEW), "");
   assert.deepEqual(readView(""), FIRST_VIEW);
+});
+
+it("a table opens with the newest day first, else by name, until a person chooses", () => {
+  const about = { fields: [field("title", "string"), field("flown_at", "datetime")], key: [] };
+  const first = { field: "flown_at", descending: true };
+  const byName = { field: "title", descending: false };
+  assert.deepEqual(orderOf(about, "collections", {}), first);
+  // The days of a plan's items are not one day on which something happened.
+  assert.deepEqual(orderOf(about, "plans", {}), byName);
+  assert.deepEqual(
+    orderOf({ ...about, fields: about.fields.slice(0, 1) }, "collections", {}),
+    byName
+  );
+  assert.equal(orderOf({ fields: [field("x", "number")], key: [] }, "collections", {}), null);
+  assert.deepEqual(orderOf(about, "collections", { sort: byName }), byName);
+  // "Show all items" leads to no order at all, and a reload keeps that.
+  const none = readView(writeView({ ...FIRST_VIEW, sort: null }));
+  assert.equal(orderOf(about, "collections", none), null);
 });
 
 it("what an address says wrongly is left out", () => {

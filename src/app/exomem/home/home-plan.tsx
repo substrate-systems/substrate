@@ -6,7 +6,7 @@ import type { AllRows } from "./collection-reads";
 import { useCollectionRead, useCollectionView } from "./collection-state";
 import { RowsTable } from "./collection-table";
 import { Chosen, ExportTool, FilterTool } from "./collection-tools";
-import { chosen, FIRST_VIEW, nameOf, plansHref } from "./collection-view";
+import { chosen, FIRST_VIEW, nameOf, orderOf, plansHref } from "./collection-view";
 import { itemsWord } from "./collection-words";
 import { NameFind, useKnownTitle, useToday } from "./home-collection";
 import { count } from "./home-format";
@@ -57,7 +57,15 @@ export default function OnePlan({ id }: { id: string }) {
       <div className={collections.tools}>
         <NameFind field={nameOf({ fields, key: [] })} view={view} show={show} />
         <FilterTool fields={fields} view={view} show={show} />
-        <ExportTool of="plans" id={id} title={title} fields={fields} view={view} total={total} />
+        <ExportTool
+          of="plans"
+          id={id}
+          title={title}
+          fields={fields}
+          view={view}
+          order={orderOf({ fields, key: [] }, "plans", view)}
+          total={total}
+        />
         <div className={collections.switch} data-four="">
           <SegmentedSwitch
             size="row"
