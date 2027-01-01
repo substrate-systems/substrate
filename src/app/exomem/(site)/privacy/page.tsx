@@ -11,7 +11,7 @@ import { slotText, type ClaimFacts, type ClaimSlot } from "./claims";
 import { gist, privacySummary, PROVIDERS } from "./summary";
 
 /** Set at the release that changes what this page says. */
-const REVISED = "1 January 2027";
+const REVISED = "2 January 2027";
 
 export const metadata = buildExomemMetadata({
   title: "Evermatter Cloud Privacy Policy",
