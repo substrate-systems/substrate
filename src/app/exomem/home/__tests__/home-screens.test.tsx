@@ -425,3 +425,24 @@ it("Disconnect asks once more in the app's pane and then keeps the app in view",
   assert.equal(openDialog(), undefined);
   assert.equal(document.activeElement?.textContent, "Connection");
 });
+
+it("Disconnect also takes the signed-out entries of the same app that Home hides", async () => {
+  const signedOut = { state: "signed_out", since: null } as const;
+  const page = await home(NONE, undefined, undefined, undefined, {
+    page: "apps",
+    apps: [
+      CLAUDE,
+      { ...CLAUDE, id: "claude-before", session: signedOut },
+      { ...CLAUDE, id: "other", displayName: "Harbor", session: signedOut },
+    ],
+    intercept: (path) =>
+      path.endsWith("/disconnect") ? Promise.resolve(Response.json({})) : undefined,
+  });
+  await page.click("Connection");
+  await page.click("Disconnect Claude");
+  await page.click("Disconnect Claude now");
+  assert.deepEqual(
+    page.requests.filter((path) => path.endsWith("/disconnect")),
+    ["claude", "claude-before"].map((id) => `/api/evermatter/apps/${id}/disconnect`)
+  );
+});

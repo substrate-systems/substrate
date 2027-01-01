@@ -141,6 +141,11 @@ An app that names itself SHALL NOT stand for one whose name Home vouches for. Ev
 - **WHEN** the list holds several signed-out entries of one name, all named by Home or all by themselves, and every entry of that name is signed out
 - **THEN** Overview and Apps show the entry that connected last, and no other of them
 
+#### Scenario: An app with earlier entries is disconnected
+
+- **WHEN** the owner disconnects an app that hides signed-out entries of its name
+- **THEN** Home disconnects those too, so that none of them takes its place in the list
+
 #### Scenario: Two entries of one name are in use
 
 - **WHEN** two entries of one name are not signed out

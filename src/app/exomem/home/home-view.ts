@@ -696,24 +696,26 @@ function after(other: HomeApp, app: HomeApp): boolean {
   return one === two ? other.id > app.id : one > two;
 }
 
+/** Whether `app` is a signed-out entry that the same app left behind when it connected as `other`. */
+const leftBehind = (app: HomeApp, other: HomeApp) =>
+  other !== app &&
+  app.session.state === "signed_out" &&
+  other.displayName === app.displayName &&
+  (!namesItself(other) || namesItself(app)) &&
+  after(other, app);
+
 /**
  * The apps without the signed-out entries that the same app left behind: it registers anew when it
  * connects again. Every entry that can still reach the memory stays. An app that names itself
  * never stands for one whose name we vouch for.
  */
 export function withoutLeftovers(apps: readonly HomeApp[]): HomeApp[] {
-  return apps.filter(
-    (app) =>
-      app.session.state !== "signed_out" ||
-      !apps.some(
-        (other) =>
-          other !== app &&
-          other.displayName === app.displayName &&
-          (!namesItself(other) || namesItself(app)) &&
-          after(other, app)
-      )
-  );
+  return apps.filter((app) => !apps.some((other) => leftBehind(app, other)));
 }
+
+/** The entries that `app` hides. Without them, an older one would take its place in the list. */
+export const leftoversOf = (app: HomeApp, apps: readonly HomeApp[]) =>
+  apps.filter((other) => leftBehind(other, app));
 
 /** The app to connect again: one that is signed out and has not come back as another entry. */
 export const signedOutApp = (connected: readonly HomeApp[]): HomeApp | null =>
