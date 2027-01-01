@@ -13,6 +13,7 @@ import {
   planFields,
   type PlanItem,
   planWords,
+  PRIORITIES,
   type Standing,
 } from "./plan-view";
 import collections from "./home-collections.module.css";
@@ -318,8 +319,8 @@ export function PlanTimeline({ id, plan, today }: { id: string; plan: Plan; toda
 const SIDES = { status: "By status", priority: "By priority", horizon: "By horizon" } as const;
 const ORDERS: Record<keyof typeof SIDES, readonly string[]> = {
   status: ["active", "planned", "blocked", "waiting", "candidate", "completed", "cancelled"],
-  priority: ["critical", "urgent", "high", "medium", "normal", "low", "none"],
-  horizon: ["today", "week", "month", "quarter", "year", "later"],
+  priority: PRIORITIES,
+  horizon: ["week", "month", "quarter", "year", "multi-year", "inbox"],
 };
 
 /** The items as cards, one column for each state. */
