@@ -106,6 +106,21 @@ it("a plan is read by date, then by weight, and names the one thing that comes n
   const running = item("Runs on", { status: "active", window_start: "2026-01-01" });
   const ending = item("Ends", { status: "active", window_end: "2026-10-13" });
   assert.equal(nextItem(planOf([running, ending], TODAY))?.title, "Ends");
+  const order = (key: "now" | "done", ...rows: ReturnType<typeof item>[]) =>
+    planOf(rows, TODAY)[key].map(({ title }) => title);
+  assert.deepEqual(order("now", running, ending), ["Ends", "Runs on"]);
+  const done = (title: string, window_end?: string) =>
+    item(title, { status: "completed", window_end });
+  assert.deepEqual(
+    order("done", done("No day"), done("Older", "2026-09-01"), done("Newer", "2026-10-01")),
+    ["Newer", "Older", "No day"]
+  );
+  // Home cannot know whether a status of the memory's own is finished, so it is named last.
+  const own = item("Own word", { status: "shipped", window_end: "2026-10-12" });
+  assert.equal(
+    nextItem(planOf([own, item("An idea", { status: "candidate" })], TODAY))?.title,
+    "An idea"
+  );
   const late = planOf(
     [
       item("Less late", { window_start: "2026-01-01", due: "2026-10-10" }),

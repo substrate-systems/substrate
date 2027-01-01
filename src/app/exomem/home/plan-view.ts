@@ -105,9 +105,15 @@ const weight = ({ row }: PlanItem) => {
   const at = PRIORITIES.indexOf(text(row.values.priority).toLowerCase());
   return at < 0 ? PRIORITIES.length : at;
 };
-/** What is under way ends; what is to come begins. */
+/** What is to come begins; everything else ends. */
 const sorted = ({ standing, from, last }: PlanItem) =>
-  (standing === "next" ? (from ?? last) : (last ?? from)) ?? "9999";
+  standing === "next" ? (from ?? last) : last;
+/** By day, what is done newest first, and always last what has no day; then by weight. */
+function inOrder(a: PlanItem, b: PlanItem): number {
+  const [one, other] = [sorted(a), sorted(b)];
+  if (one && other && one !== other) return one < other === (a.standing !== "done") ? -1 : 1;
+  return Number(!one) - Number(!other) || weight(a) - weight(b);
+}
 
 export function planOf(rows: readonly Row[], today: string): Plan {
   const plan = Object.fromEntries(PLAN_GROUPS.map(([key]) => [key, []])) as unknown as Plan;
@@ -115,11 +121,7 @@ export function planOf(rows: readonly Row[], today: string): Plan {
     const item = planItem(row, today);
     plan[item.standing].push(item);
   }
-  for (const [key] of PLAN_GROUPS)
-    plan[key].sort(
-      (a, b) =>
-        sorted(a).localeCompare(sorted(b)) * (key === "done" ? -1 : 1) || weight(a) - weight(b)
-    );
+  for (const [key] of PLAN_GROUPS) plan[key].sort(inOrder);
   return plan;
 }
 
