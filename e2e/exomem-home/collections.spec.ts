@@ -317,6 +317,7 @@ test("each plan says what comes next, and opens as a line through time", async (
 
   await page.getByRole("button", { name: "Timeline" }).click();
   await expect(page.getByText("2 items without a date")).toBeVisible();
+  await expect(page.getByText("Today", { exact: true })).toBeVisible();
   await shot(page, "timeline");
   await page.getByRole("button", { name: "Board" }).click();
   await expect(page.getByRole("heading", { level: 2, name: /^Active 2/ })).toBeVisible();

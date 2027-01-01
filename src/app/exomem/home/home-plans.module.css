@@ -168,10 +168,6 @@
   font: 400 13px/20px var(--font-mono-exo);
 }
 
-.sum > div {
-  width: 210px;
-}
-
 .rail:not([data-parts]) {
   margin-top: 22px;
 }
@@ -330,18 +326,29 @@
   gap: 20px;
 }
 
-.months {
+.months,
+.now {
   position: relative;
   display: block;
   height: 26px;
   margin: 0 180px 0 calc(34% + 20px);
 }
 
-.months span {
+.now {
+  height: 22px;
+}
+
+.months span,
+.now span {
   position: absolute;
   color: var(--fg-secondary);
   font: 400 13px/20px var(--font-mono-exo);
   white-space: nowrap;
+}
+
+.now span {
+  transform: translateX(-50%);
+  color: var(--fg-primary);
 }
 
 .timeline li > * {
@@ -552,11 +559,8 @@
     display: none;
   }
 
-  .sum > div {
-    width: 100%;
-  }
-
-  .months {
+  .months,
+  .now {
     margin: 0;
   }
 

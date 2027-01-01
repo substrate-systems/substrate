@@ -100,7 +100,9 @@ export default function OneCollection({ id }: { id: string }) {
         title={title}
         through={[{ href: collectionsHref(), title: "Collections" }]}
         aside={total === null ? "" : itemsWord(total)}
-      />
+      >
+        <span className={styles.room} />
+      </PageHead>
       {about.state === "loading" && (
         <>
           <div className={library.find} aria-hidden="true" />

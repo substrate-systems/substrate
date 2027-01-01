@@ -130,6 +130,25 @@
   width: 344px;
 }
 
+/* The design's look for a view: the words in mono, on the darker track. */
+.switch [role="group"] {
+  background: var(--bg-track);
+}
+
+.switch button {
+  color: var(--fg-secondary);
+  font: 400 13px/20px var(--font-mono-exo);
+}
+
+.switch button[aria-pressed="true"] {
+  font-weight: 400;
+}
+
+/* Where the switch stands beside the title, this keeps the title off it. */
+.room {
+  display: none;
+}
+
 .drop {
   position: relative;
 }
@@ -922,10 +941,26 @@
     flex-basis: 150px;
   }
 
-  .switch,
+  .tools {
+    position: relative;
+  }
+
+  .switch {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 19px);
+    width: 140px;
+  }
+
   .switch[data-four] {
-    order: -1;
+    position: static;
     width: 100%;
+  }
+
+  .room {
+    display: block;
+    flex: none;
+    width: 140px;
   }
 
   .tools .drop:first-of-type .under {

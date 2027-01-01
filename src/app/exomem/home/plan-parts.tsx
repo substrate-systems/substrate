@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { useLayoutEffect, useRef, useState } from "react";
-import { SegmentedSwitch } from "@/components/exomem/SegmentedSwitch";
 import { collectionHref, nextStep } from "./collection-view";
 import { itemsWord, stepWord, valueWord, wholeDay } from "./collection-words";
 import { count } from "./home-format";
@@ -16,6 +15,7 @@ import {
   planWords,
   type Standing,
 } from "./plan-view";
+import collections from "./home-collections.module.css";
 import library from "./home-library.module.css";
 import styles from "./home-plans.module.css";
 
@@ -177,17 +177,13 @@ export function PlanLine({ id, plan, today }: { id: string; plan: Plan; today: s
       <div className={styles.sum}>
         <span>{planWords(plan)}</span>
         {goals.length > 0 && (
-          <div>
-            <SegmentedSwitch
-              size="row"
-              label="Order"
-              value={by}
-              onChange={setBy}
-              options={[
-                { value: "date", label: "By date" },
-                { value: "goal", label: "By goal" },
-              ]}
-            />
+          <div className={collections.steps} role="group" aria-label="Order">
+            <button type="button" aria-pressed={by === "date"} onClick={() => setBy("date")}>
+              By date
+            </button>
+            <button type="button" aria-pressed={by === "goal"} onClick={() => setBy("goal")}>
+              By goal
+            </button>
           </div>
         )}
       </div>
@@ -265,6 +261,9 @@ export function PlanTimeline({ id, plan, today }: { id: string; plan: Plan; toda
               </span>
             )
         )}
+      </div>
+      <div className={styles.now} aria-hidden="true">
+        <span style={{ left: `${x(today)}%` }}>Today</span>
       </div>
       <ul>
         {dated.map((item, place) => {
