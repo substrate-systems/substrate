@@ -4,38 +4,56 @@
 
 | Read | Call to the memory server | When |
 | --- | --- | --- |
-| Counts | `inspect_memory` `schema.inspect` for `note-types`, `entity-types` and `relations`, 64 entries at most | Library or a kind opens |
-| Topics and projects | `read_page` of `evermatter://map` | Library opens |
-| List of a kind | `search_memory` with an empty query, one type, tag or file kind, 25 results, and its continuation | A kind opens, or the person asks for more |
-| Find | `search_memory` with the person's words, 25 results, over everything or inside a kind | The person submits |
+| Counts | `inspect_memory` `schema.inspect` for `note-types` and `entity-types`, 64 entries at most | Library or a kind opens |
+| Topics and projects | `read_page` of `evermatter://map`, and its continuation | Library, or a list of names, opens |
+| List | `search_memory` with an empty query, one view's filter, 25 results, and its continuation | A view opens, or the person asks for the next page |
+| Find | The same call with the person's words | The person submits |
+| One page | `read_page` with the text part, as the viewer reads it | A page opens |
 
-The browser names a view, not a tool or an argument. A view is one of the fixed ones (sources, evidence, files, entities, skills, profiles), or a page type or an entity type in the shape that the server uses for its keys.
-A type that the memory does not know gives an empty list. The route adds every other argument.
+The browser names a view, not a tool or an argument. The route turns it into the server's own filter:
+
+| View | Filter |
+| --- | --- |
+| A page type, such as insights, profiles or skills | `types` |
+| Newest | `types`: the notes that people read most, and entities |
+| Entities, or one kind of entity | `types` and the page's `entity_type` field |
+| Files, or one kind of file | `types` source and `file_types` |
+| Evidence | `types` source and the tag `evidence` |
+| Sources | `types` source without the tag `evidence` |
+| A project | `projects` |
+| A topic | The page's `topics` field |
+
+The server stores evidence as a source page with the tag, so the tag separates the two.
+A key that the memory does not know gives an empty list. Entities and files use the full answer, because only that one holds the folder that names an entity's kind and the kind of a file. The browser gets the folder's name and not the path.
 The bridge keeps the viewer's rules: a strict body, session, Origin, CSRF and tenant binding before a token is minted, a five-second deadline and a bounded answer.
+A page is read by a memory address, a short id or a path. The server gives other addresses to views that are no page, and reading one of those can write a small mark, so the route refuses them.
 
 ## Speed
 
 A page or a list may take two seconds and a search five. A list takes well under a second on a small memory; a large one is not measured.
 So Library shows its shape at once, sends at most three reads at the same time, and says after one second that it is still loading.
 Each part appears when its own read arrives. One failed part does not empty the others.
-Nothing of Library loads before the person opens it. There is no timer; a return to the page after a minute or more reads once again.
+Nothing of Library loads before the person opens it. There is no timer; a return to the tab after a minute or more reads once again what is shown. A second page of a list is not read again, because its place belongs to the first answer.
+What was read stays in the open tab until Home is left, so the way back is immediate. A read that nobody waits for any more is not sent.
 Each read logs its name, its outcome and its duration. It logs no query, title, reference or account.
 
 ## What a number means
 
 A count comes from the server's own graph of saved pages. When the server says that counts are unavailable, or leaves one out, Library shows no number.
 Library never counts results to make a number and never adds counts of different kinds, except the types inside Notes and inside Entities, where every page has exactly one type.
-The kinds of files have no count, so their entries show none.
+The server counts sources and evidence as one, and files by kind not at all, so these entries show no number.
+The number of notes is the sum of its types, and only when every type is in the answer.
 
 ## What a list may claim
 
-A list is ordered by the last change. It ends when the server gives no continuation and no mark that more may match.
+A list is ordered by the last change. The server gives a mark for the next page and no number of pages, so the list shows the page it is on and the way to the next and the previous one.
+A list ends when the server gives no continuation.
 The marks of an incomplete answer are those of the viewer's search. A list never says that it is complete when one of them is present.
 
 ## Addresses
 
 Library, each kind and each page have an address of their own, so Back, reload and a link work.
-A page's address holds only its short id or its stored id. A phrase that the person searched for never becomes part of an address.
+A page's address holds only its short id or its stored id. A page that the server names only by its path is shown in a list without a link. A phrase that the person searched for never becomes part of an address.
 
 ## Release
 

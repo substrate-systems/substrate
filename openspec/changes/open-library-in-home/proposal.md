@@ -9,10 +9,12 @@ The approved design has a Library page that shows how the parts of a memory fit 
 
 - Add the Library page with its five groups, their counts and the way into each kind.
 - Add one list page for every kind of page, with a search inside it.
-- Add three fixed reads to the owner-bound bridge: the counts, a list of one kind, and a search.
+- Add a plain page for one saved page, so that every entry of a list opens.
+- Add four fixed reads to the owner-bound bridge: the counts, the map, a list or search, and one page.
+- Let the bridge read only a page: a memory address, a short id or a path.
 - Record how long each read takes, without its content.
 
 ## Impact
 
 It builds on the viewer's bridge in `add-cloud-memory-viewer` and adds no table and no dependency.
-The page that opens one note, collections and plans, files and the graph follow in their own changes. Until then, Library leaves out every entry that would lead nowhere.
+Collections and plans, previews of files, and the graph with the connections between pages follow in their own changes. Until then, Library names no entry that would lead nowhere.
