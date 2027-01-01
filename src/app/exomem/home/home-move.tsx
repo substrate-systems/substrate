@@ -99,6 +99,8 @@ export class HomeMove extends Component<Props> {
   private travelled: { drawn: boolean } | null = null;
   /** What the router keeps with this place in the history. */
   private entry: unknown = null;
+  /** The frame in which a new part's title is looked for. */
+  private looks = 0;
 
   componentDidMount() {
     document.addEventListener("click", this.pressed, { capture: true });
@@ -112,10 +114,13 @@ export class HomeMove extends Component<Props> {
     document.removeEventListener("click", this.pressed, { capture: true });
     window.removeEventListener("popstate", this.travel, { capture: true });
     window.removeEventListener("hashchange", this.jumped);
+    cancelAnimationFrame(this.looks);
     this.stop();
   }
 
   private readonly pressed = (event: MouseEvent) => {
+    // Whoever goes on already keeps the focus where they put it.
+    cancelAnimationFrame(this.looks);
     this.fromBar = Boolean((event.target as Element).closest?.("[data-home-bar]"));
     // A link pressed before Back has shown its page goes on as a link.
     if ((event.target as Element).closest?.("a[href]")) this.travelled = null;
@@ -167,8 +172,7 @@ export class HomeMove extends Component<Props> {
       if (!this.travelled) {
         // The router looks for what the "#" names, finds nothing and leaves the page where it was.
         window.scrollTo({ top: 0, behavior: "instant" });
-        // A page with a name behind its "#" draws its title a moment later.
-        requestAnimationFrame(() => this.place.current && this.moveFocus(null));
+        this.focusTitle();
       }
       this.travelled = null;
       return;
@@ -182,6 +186,18 @@ export class HomeMove extends Component<Props> {
     if (!travelled) window.scrollTo({ top: 0, behavior: "instant" });
     this.moveFocus(before.page);
     if (left) this.move(before.page, page, left);
+  }
+
+  /**
+   * A page with a name behind its "#" draws nothing until the address stands in the browser, which
+   * can take some frames where the device is busy. So its title is waited for, about a second long.
+   */
+  private focusTitle(frames = 60) {
+    cancelAnimationFrame(this.looks);
+    this.looks = requestAnimationFrame(() => {
+      if (frames > 0 && !this.place.current!.querySelector("h1")) this.focusTitle(frames - 1);
+      else this.moveFocus(null);
+    });
   }
 
   /**

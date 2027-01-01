@@ -26,6 +26,7 @@ async function onStage(
     window,
     document: window.document,
     requestAnimationFrame: window.requestAnimationFrame.bind(window),
+    cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
     IS_REACT_ACT_ENVIRONMENT: true,
   })) {
     originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -101,5 +102,39 @@ it("a link pressed before Back has shown its page still moves the focus to the t
     await show("library", "/exomem/home/library", part("Library"));
     await new Promise((done) => window.requestAnimationFrame(done));
     assert.equal(window.document.activeElement?.textContent, "Library");
+  });
+});
+
+it("the focus waits for a title that a part of Library draws some frames later", async () => {
+  await onStage("/exomem/home/library/people", async (show, window) => {
+    const frame = () => new Promise((done) => window.requestAnimationFrame(done));
+    const go = async (path: string) => {
+      window.history.replaceState(null, "", path);
+      await show("library", path, <button key={path}>Find</button>);
+      await frame();
+      await frame();
+    };
+    const drawn = async (path: string) => {
+      await show(
+        "library",
+        path,
+        <div key="drawn">
+          <h1>Entities</h1>
+          <button>Find</button>
+        </div>
+      );
+      await frame();
+      await frame();
+    };
+    await show("library", "/exomem/home/library/people", <h1 key="people">People</h1>);
+    await go("/exomem/home/library/entities");
+    await drawn("/exomem/home/library/entities");
+    assert.equal(window.document.activeElement?.textContent, "Entities");
+
+    // A press in between is where the person goes on; the title does not take the focus back.
+    await go("/exomem/home/library/files");
+    window.document.querySelector("button")!.click();
+    await drawn("/exomem/home/library/files");
+    assert.equal(window.document.activeElement, window.document.body);
   });
 });
