@@ -11,6 +11,7 @@
 - [x] 2.1 Add protected control and email checks through existing adapters; verify authorization and provider acceptance with isolated boundaries.
 - [x] 2.2 Bundle the memory runner; prove a nonce survives a dedicated synthetic cell write/read and fails on a mismatched read.
 - [ ] 2.3 Extend the scheduler source contract and deployment packet; verify schedule synchronization and render the public health rewrite.
+- [ ] 2.4 Serve the alarm reader at `/healthz/alarms`; verify it on production with one watcher outside the cluster.
 
 ## 3. Delivery and observation
 

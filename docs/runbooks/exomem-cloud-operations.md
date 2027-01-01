@@ -29,7 +29,7 @@ grants. Never reuse a cell credential as a control-plane secret.
 | `CRON_SECRET`                                                                                                                                                                                                                                                                                                              | Vercel-only bearer for unrelated daily and weekly jobs. Never install it in the K3s scheduler.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `EXOMEM_HOSTED_SCHEDULER_SECRET`                                                                                                                                                                                                                                                                                           | Dedicated active bearer shared only by the two Exomem scheduled routes and the K3s scheduler.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `EXOMEM_HOSTED_SCHEDULER_SECRET_PREVIOUS`                                                                                                                                                                                                                                                                                  | Optional Vercel receiver-only overlap during rotation. Absent in steady state and never installed in K3s.                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `EXOMEM_HOSTED_ALERT_TOKEN_SHA256`                                                                                                                                                                                                                                                                                         | SHA-256 of the scheduler alert receiver capability for `/api/exomem/alerts/[token]`. Unset means the endpoint answers `404`. Only the digest belongs here.                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `EXOMEM_HOSTED_ALERT_TOKEN_SHA256`                                                                                                                                                                                                                                                                                         | SHA-256 of the scheduler alert receiver capability for `/api/exomem/alerts/[token]`. Unset or malformed means the endpoint answers `404` and `/healthz/alarms` answers 503. Only the digest belongs here.                                                                                                                                                                                                                                                                                                                                                                               |
 | `EXOMEM_HOSTED_ALERT_TOKEN_SHA256_PREVIOUS`                                                                                                                                                                                                                                                                                | Optional receiver-only overlap during alert capability rotation. A malformed value is ignored.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `EXOMEM_KEY_WATCHER_ALERT_TOKEN_SHA256`                                                                                                                                                                                                                                                                                    | SHA-256 of the object-store key watcher's own capability. It may report only job `b2-key-watcher`, and the scheduler capability may never report that job. Setting it enables the daily `KEY_WATCHER_STALE` check (`/api/cron/exomem-key-watcher`), which runs daily and fires when the last run is more than a day old.                                                                                                                                                                                                  |
 | `EXOMEM_KEY_WATCHER_ALERT_TOKEN_SHA256_PREVIOUS`                                                                                                                                                                                                                                                                           | Optional overlap during key-watcher capability rotation. A malformed value is ignored.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -1749,6 +1749,51 @@ Public health readers certify the latest completed proof, rather than a respondi
 | Control `/healthz`        | PostgreSQL temporary-row write/read                                          | Each minute                  | 180 seconds       |
 | Control `/healthz/email`  | A canary start accepted and delivered, and no stalled or failed queued email | Each 30 minutes              | 3,600 seconds     |
 | Gateway `/healthz/canary` | One synthetic cell's mutable-page write/read                                 | Platform CronJob each minute | 180 seconds       |
+
+Control `/healthz/alarms` holds no proof. It says whether an alarm is active, for a watcher outside the cluster:
+
+| Answer                              | Meaning                                                                                                                                                     |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 200 `{"ok":true}`                   | No alarm is active, and no alarm email is overdue.                                                                                                            |
+| 503 `{"ok":false,"since":"<time>"}` | An alarm is active, or an alarm email waited an hour or failed within the last day. The newest began at that time; a later time than before is a new alarm. |
+| 503 `{"ok":false}`                  | The alarms cannot be read, or the receiver's token digest is missing or malformed.                                                                          |
+
+It is public because its watcher holds no credential, and it names no alarm. Anyone who polls it learns when an alarm
+begins and ends. Its limits:
+
+- A 200 does not prove that the senders work. A sender whose reports do not arrive is silent here. The daily
+  `KEY_WATCHER_STALE` check covers the key watcher; nothing here covers the cluster's own sender.
+- Alarms such as `backup-stale` and `cell-disk-low` cover all cells with one name, so a second cell that joins one
+  adds no new time.
+- The key watcher reports "ended" once per UTC day. When an alarm of that watcher ends later on the same day, it stays
+  active here until the first run of the next day, and when it starts again on that day, the time does not change.
+- `CELL_DELETION_PENDING` and `CELL_DELETION_HIDDEN` do not count: every deletion raises them, and they ask for nothing.
+
+This query lists what the page counts, the newest first. Its first row holds the page's `since`. A row with
+`email_late` is a report whose email did not go out, also the report that an alarm ended; see `last_error_code` there.
+
+```sql
+WITH ended AS (
+  SELECT job, alert, max(received_at) AS at
+  FROM exomem_hosted_alert_transitions WHERE NOT active GROUP BY job, alert
+)
+SELECT job, alert, min(received_at) AS since, false AS email_late
+FROM exomem_hosted_alert_transitions LEFT JOIN ended USING (job, alert)
+WHERE active AND (ended.at IS NULL OR received_at > ended.at)
+  AND NOT (job = 'b2-key-watcher'
+           AND split_part(alert, ':', 1) IN ('CELL_DELETION_PENDING', 'CELL_DELETION_HIDDEN'))
+GROUP BY job, alert
+UNION ALL
+SELECT job, alert, received_at, true FROM exomem_hosted_alert_transitions
+WHERE (notification_state = 'pending' AND received_at < now() - interval '1 hour')
+   OR (notification_state = 'failed' AND received_at > now() - interval '1 day')
+ORDER BY since DESC;
+```
+
+Follow the alarm's own runbook. An alarm that lasts hides no later one, because only the newest start counts. Some
+alarms have no sender that ends them. Leave such an alarm until its cause is gone, and then end it with one report to
+`/api/exomem/alerts/<that job's alert capability>`. The body holds `"schema_version":1`, the same `job` and `alert`,
+`"active":false`, and as `transition_id` 64 new random lowercase hexadecimal digits, which the `X-Exomem-Alert-Transition` header repeats.
 
 The email proof starts a sign-in the way a person does, and checks that the
 email arrives. Every 30 minutes it requests a start for

@@ -90,6 +90,38 @@ export async function readHealthProof(component: HealthComponent): Promise<Healt
   });
 }
 
+/** When the newest active alarm began, or null when none is active.
+ *
+ * A repeated report does not move the start of an alarm, so the time changes only when another alarm begins or ends.
+ * Two alarms of a cell's deletion are left out: they are active for weeks in every deletion and ask for nothing. An
+ * alarm email counts from its report once it has waited for an hour, or for a day after its last attempt failed.
+ */
+export async function newestActiveAlarm(): Promise<Date | null> {
+  return withHealthClient(async (client) => {
+    const { rows } = await client.query<{ began: Date | null }>(
+      `SELECT max(began) AS began
+       FROM (
+         SELECT min(report.received_at) AS began
+         FROM exomem_hosted_alert_transitions AS report
+         LEFT JOIN (
+           SELECT job, alert, max(received_at) AS at
+           FROM exomem_hosted_alert_transitions WHERE NOT active GROUP BY job, alert
+         ) AS ended USING (job, alert)
+         WHERE report.active
+           AND (ended.at IS NULL OR report.received_at > ended.at)
+           AND NOT (job = 'b2-key-watcher'
+                    AND split_part(alert, ':', 1) IN ('CELL_DELETION_PENDING', 'CELL_DELETION_HIDDEN'))
+         GROUP BY job, alert
+         UNION ALL
+         SELECT received_at FROM exomem_hosted_alert_transitions
+         WHERE (notification_state = 'pending' AND received_at < now() - interval '1 hour')
+            OR (notification_state = 'failed' AND received_at > now() - interval '1 day')
+       ) AS alarms`
+    );
+    return rows[0].began;
+  });
+}
+
 export async function saveHealthProof(proof: HealthProof): Promise<void> {
   HealthProof.parse(proof);
   await withHealthClient(async (client) => {

@@ -24,7 +24,7 @@ Keep the latest failure instead of the source brief's older successful email obs
 ### Keep readers read-only and component-local
 
 Control `/healthz` and `/healthz/email` read their respective proofs. Gateway `/healthz/canary` reads the memory proof.
-Use a bounded database query and acquisition deadline. Public responses contain only the specified boolean body and disable caching.
+Use a bounded database query and acquisition deadline. Public responses contain only the specified boolean body, the alarm reader's `since` excepted, and disable caching.
 Unavailability means the proof cannot certify the operation. It does not trigger a workload restart or deny user access.
 
 ### Reuse the scheduler and provider adapter
