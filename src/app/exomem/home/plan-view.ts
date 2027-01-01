@@ -100,7 +100,8 @@ export function planItem(row: Row, today: string): PlanItem {
   return as(status === "candidate" ? "idea" : "none");
 }
 
-const PRIORITIES = ["critical", "urgent", "high", "medium", "normal", "low", "none"];
+/** The memory's own priorities, the heaviest first. */
+export const PRIORITIES = ["critical", "high", "medium", "low", "none"];
 const weight = ({ row }: PlanItem) => {
   const at = PRIORITIES.indexOf(text(row.values.priority).toLowerCase());
   return at < 0 ? PRIORITIES.length : at;
