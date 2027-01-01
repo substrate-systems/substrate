@@ -71,6 +71,14 @@ const GroupsBody = z
       ? !by.bucket && measure.op === "count" && !continuation && !long
       : // The typed question takes whole days of a field with times only where it groups by them.
         !days?.timed || (by.bucket && by.field === days.field)
+  )
+  // It reads a name with a dot as a field of the collection behind a link, which Home never asks for.
+  .refine(
+    ({ plain, by, measure, days, filters = [] }) =>
+      plain ||
+      ![by, days, ...filters, "field" in measure ? measure : null].some((part) =>
+        part?.field.includes(".")
+      )
   );
 type Chosen = Pick<z.infer<typeof RowsBody>, "filters" | "days">;
 

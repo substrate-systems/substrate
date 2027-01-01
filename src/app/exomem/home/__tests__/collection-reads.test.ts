@@ -17,13 +17,15 @@ function memory(...answers: unknown[]) {
   return { ask, asked };
 }
 
+const FILE = { most: 10_000, answers: 400 };
+
 it("reads every row in parts, and says how far it is", async () => {
   const { ask, asked } = memory(
     { rows: many(0, 200), total: 230, continuation: "a" },
     { rows: many(200, 30), total: 230, continuation: null }
   );
   const parts: number[] = [];
-  const all = await everyRow(ask, { id: "x" }, (read) => parts.push(read));
+  const all = await everyRow(ask, { ...FILE, id: "x" }, (read) => parts.push(read));
   assert.ok("rows" in all);
   assert.equal(all.rows.length, 230);
   assert.deepEqual(parts, [200, 230]);
@@ -35,20 +37,45 @@ it("reads every row in parts, and says how far it is", async () => {
 
 it("stops at the most that it may hold, and keeps the whole number", async () => {
   const { ask, asked } = memory({ rows: many(0, 150), total: 900, continuation: "a" });
-  const all = await everyRow(ask, { most: 150 });
+  const all = await everyRow(ask, { ...FILE, most: 150 });
   assert.ok("rows" in all);
   assert.deepEqual([all.rows.length, all.total, asked], [150, 900, [{ limit: 150 }]]);
+});
+
+// Catches a plan with long texts that holds up all of Home, call after call.
+it("ends after so many answers, also inside a row, and when nobody waits any more", async () => {
+  const one = (at: number) => ({ rows: many(at, 1), total: 50, continuation: "on" });
+  const slow = memory(...[0, 1, 2, 3, 4, 5].map(one));
+  const some = await everyRow(slow.ask, { most: 600, answers: 4 });
+  assert.ok("rows" in some);
+  assert.deepEqual([some.rows.length, some.total, slow.asked.length], [4, 50, 4]);
+  const part = (start: number) => ({
+    rows: [],
+    total: 1,
+    continuation: "on",
+    part: { start, end: start + 1, total: 90, text: "x" },
+  });
+  const huge = memory(...Array.from({ length: 9 }, (_, at) => part(at)));
+  const none = await everyRow(huge.ask, { most: 600, answers: 4 });
+  assert.ok("rows" in none);
+  assert.deepEqual([none.rows.length, none.total, huge.asked.length], [0, 1, 4]);
+  const left = memory(...[0, 1, 2].map(one));
+  const leave = () => {
+    throw new Error("left");
+  };
+  await assert.rejects(everyRow(left.ask, FILE, leave));
+  assert.equal(left.asked.length, 1);
 });
 
 it("begins again when the collection changed, and never mixes two states", async () => {
   const changed = { refused: "changed" };
   const first = { rows: many(0, 200), total: 201, continuation: "a" };
   const second = { rows: many(500, 2), total: 2, continuation: null };
-  const all = await everyRow(memory(first, changed, second).ask, {});
+  const all = await everyRow(memory(first, changed, second).ask, FILE);
   assert.deepEqual(all, { rows: many(500, 2), total: 2, continuation: null });
-  assert.deepEqual(await everyRow(memory(first, changed, first, changed).ask, {}), changed);
-  assert.deepEqual(await everyRow(memory({ refused: "absent" }).ask, {}), { refused: "absent" });
-  await assert.rejects(everyRow(memory(first, new Error("away")).ask, {}));
+  assert.deepEqual(await everyRow(memory(first, changed, first, changed).ask, FILE), changed);
+  assert.deepEqual(await everyRow(memory({ refused: "absent" }).ask, FILE), { refused: "absent" });
+  await assert.rejects(everyRow(memory(first, new Error("away")).ask, FILE));
 });
 
 it("fills a page from as many answers as it takes, and says where it ended", async () => {
@@ -109,7 +136,7 @@ it("joins a row that is too large for one answer, and goes on after it", async (
     part(0, 30, "a"),
     { ...part(30, 999, "b"), continuation: null }
   );
-  const all = await everyRow(late.ask, {});
+  const all = await everyRow(late.ask, FILE);
   assert.ok("rows" in all);
   assert.equal(all.rows.length, 121);
 });

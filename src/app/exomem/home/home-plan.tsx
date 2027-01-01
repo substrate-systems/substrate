@@ -13,7 +13,7 @@ import { count } from "./home-format";
 import { PageHead } from "./home-frame";
 import { ListPlaceholder, OutOfReach, StillLoading } from "./library-parts";
 import { PlanBoard, PlanLine, PlanTimeline } from "./plan-parts";
-import { MOST_ITEMS, planFields, planOf } from "./plan-view";
+import { ON_PAGE, planFields, planOf } from "./plan-view";
 import library from "./home-library.module.css";
 import collections from "./home-collections.module.css";
 
@@ -37,7 +37,7 @@ export default function OnePlan({ id }: { id: string }) {
     of: "plans",
     id,
     ...chosen({ ...FIRST_VIEW, filters: view.filters }, []),
-    most: MOST_ITEMS,
+    ...ON_PAGE,
   });
   const known = useKnownTitle("plans", id);
   const title = about.state === "live" ? about.value.title : (known ?? "Plan");
@@ -88,7 +88,7 @@ export default function OnePlan({ id }: { id: string }) {
         <p className={library.empty}>Nothing matches these filters.</p>
       ) : read.state !== "live" ? (
         <OutOfReach what="This plan" again={read.again} />
-      ) : rows.length === 0 ? (
+      ) : read.value.total === 0 ? (
         <p className={library.empty}>
           {view.filters.length > 0
             ? "Nothing matches these filters."

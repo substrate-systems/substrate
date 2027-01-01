@@ -2,9 +2,15 @@
 
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
-import type { Refused } from "@/lib/exomem-hosted/cloud-collections";
+import type { CollectionGroups, Refused } from "@/lib/exomem-hosted/cloud-collections";
 import { refused } from "./collection-reads";
-import { type CollectionView, readView, writeView } from "./collection-view";
+import {
+  type CollectionView,
+  type Field,
+  isCurrency,
+  readView,
+  writeView,
+} from "./collection-view";
 import { useLibraryRead } from "./library-reads";
 import { behindHash } from "./library-name";
 import type { Body, Operation } from "./library-store";
@@ -59,6 +65,24 @@ export function useCollectionRead<T extends object>(
       ? { state: "refused", why: read.value.refused, again: read.again }
       : { state: "live", value: read.value, again: read.again };
   return read;
+}
+
+/**
+ * A field with the words that it holds. The memory lists none for a field with fixed words, nor
+ * for a text in its fast store. A reader has to know the fixed ones, which a table shows as plain
+ * words, and a currency, which amounts wait for.
+ */
+export function useWords(id: string | undefined, field: Field | undefined): Field | undefined {
+  const asks = id && field && !field.values && (field.type === "enum" || isCurrency(field));
+  const words = useCollectionRead<CollectionGroups>(
+    "collections/groups",
+    asks ? { id, by: { field: field.name }, measure: { op: "count" }, plain: true } : null
+  );
+  if (!field || !asks || words.state !== "live" || words.value.cut) return field;
+  const values = words.value.groups.flatMap(({ value }) =>
+    typeof value === "string" && value ? [value] : []
+  );
+  return { ...field, values };
 }
 
 /** What is open over the page closes with Escape and with a press elsewhere. */

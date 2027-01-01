@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import {
+  asFilters,
+  chosen,
   type CollectionView,
   columnsOf,
   type Field,
   FIRST_VIEW,
   firstChart,
   firstGroup,
+  groupable,
+  MOST_FILTERS,
   nameOf,
   orderOf,
   needsCurrency,
@@ -14,6 +18,7 @@ import {
   stepEnd,
   timeline,
   unfit,
+  withFilters,
   writeView,
 } from "../collection-view";
 
@@ -82,7 +87,7 @@ it("a table opens with the newest day first, else by name, until a person choose
 
 it("what an address says wrongly is left out", () => {
   const wrong =
-    'as=everything&where=["a","regex","x"]&where=nonsense&where=["a","eq",{"x":1}]&days=["d","2026","x"]&size=5000&of=median:a&columns={}';
+    'as=everything&where=["a","regex","x"]&where=nonsense&where=["a","eq",{"x":1}]&days=["d","2026-13-01","2026-02-30"]&size=5000&of=median:a&columns={}';
   assert.deepEqual(readView(wrong), { ...FIRST_VIEW, days: { field: "d" } });
 });
 
@@ -140,7 +145,7 @@ it("steps in time have no holes, and years are their months added up", () => {
   const groups = [month("2026-02-01", 2), month("2025-11-01", 1), month(null, 4), month("soon", 1)];
   const monthly = timeline(groups, "month", { op: "count" });
   assert.deepEqual(
-    monthly.map(({ key, rows }) => [key, rows]),
+    monthly!.map(({ key, rows }) => [key, rows]),
     [
       ["2025-11-01", 1],
       ["2025-12-01", 0],
@@ -154,14 +159,37 @@ it("steps in time have no holes, and years are their months added up", () => {
     [{ key: "2026-01-01", rows: 3, measured: 9 }]
   );
   assert.equal(stepEnd("2024-02-01", "month"), "2024-02-29");
-  // One wrong year does not draw thousands of empty days.
-  const wrong = timeline([month("0201-01-01", 1), month("2026-01-01", 1)], "day", { op: "count" });
-  assert.equal(wrong.length, 2);
+  // One wrong year does not draw thousands of empty days, and says so instead of leaving them out.
+  const days = (from: string) =>
+    timeline([month(from, 1), month("2026-01-01", 1)], "day", { op: "count" });
+  assert.equal(days("0201-01-01"), null);
+  assert.equal(days("2016-01-01")!.length, 3654);
 });
 
 it("a sum over several currencies waits for one of them", () => {
-  const fields = [field("price", "number"), field("currency", "enum", ["EUR", "GBP"])];
-  assert.equal(needsCurrency(fields, [])?.name, "currency");
-  assert.equal(needsCurrency(fields, [{ field: "currency", op: "eq", value: "EUR" }]), null);
-  assert.equal(needsCurrency([field("currency", "enum", ["EUR"])], []), null);
+  const currency = field("currency", "enum", ["EUR", "GBP"]);
+  assert.equal(needsCurrency(currency, []), true);
+  assert.equal(needsCurrency(currency, [{ field: "currency", op: "eq", value: "EUR" }]), false);
+  assert.equal(needsCurrency({ ...currency, values: ["EUR"] }, []), false);
+  assert.equal(needsCurrency({ ...currency, type: "string", values: null }, []), true);
+  assert.equal(needsCurrency(undefined, []), false);
+});
+
+// Catches a bar that leads to other rows than it counted.
+it("a bar's filters are kept whole, or the bar leads nowhere", () => {
+  const maker = (value: string) => ({ field: "maker", op: "eq", value }) as const;
+  const many = Array.from({ length: MOST_FILTERS }, (_, number) => maker(String(number)));
+  assert.deepEqual(withFilters([maker("a")], [maker("a"), maker("b")]), [maker("a"), maker("b")]);
+  assert.equal(withFilters(many, [maker("one more")]), null);
+  assert.equal(withFilters(many, [maker("3")])?.length, MOST_FILTERS);
+  assert.equal(withFilters([], [maker("x".repeat(513))]), null);
+  assert.equal(groupable(field("maker.town", "string")), false);
+  // The days of one field stay in force as filters when a bar chooses the days of another.
+  const ordered = asFilters({ field: "ordered_at", from: "2026-01-01", to: "2026-01-31" });
+  const view = { ...FIRST_VIEW, filters: ordered };
+  assert.deepEqual(chosen(view, [field("ordered_at", "datetime")]).filters, [
+    { field: "ordered_at", op: "gte", value: "2026-01-01" },
+    { field: "ordered_at", op: "lt", value: "2026-02-01" },
+  ]);
+  assert.deepEqual(chosen(view, [field("ordered_at", "date")]).filters, ordered);
 });

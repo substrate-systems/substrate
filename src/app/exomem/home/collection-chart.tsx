@@ -7,9 +7,10 @@ import type {
   CollectionNumber,
   Refused,
 } from "@/lib/exomem-hosted/cloud-collections";
-import { type Show, useCollectionRead } from "./collection-state";
+import { type Show, useCollectionRead, useWords } from "./collection-state";
 import { Way } from "./collection-table";
 import {
+  asFilters,
   chosen,
   type ChartKind,
   type CollectionView,
@@ -20,6 +21,7 @@ import {
   firstGroup,
   type Group,
   groupable,
+  isCurrency,
   isDate,
   isNumber,
   isTimed,
@@ -30,9 +32,17 @@ import {
   stepsOf,
   timeline,
   unfit,
+  withFilters,
   within,
 } from "./collection-view";
-import { itemsWord, measureWord, numberWord, stepWord, valueWord } from "./collection-words";
+import {
+  averageWord,
+  itemsWord,
+  measureWord,
+  numberWord,
+  stepWord,
+  valueWord,
+} from "./collection-words";
 import { count } from "./home-format";
 import { Grey } from "./home-placeholders";
 import { OutOfReach, StillLoading } from "./library-parts";
@@ -47,11 +57,23 @@ const KINDS: readonly [ChartKind, string, string][] = [
 ];
 const RANKED = 12;
 
-/** One group or step as it is drawn. `next` is the view with just its rows. */
-type Mark = { key: string; label: string; value: number | null; next: Partial<CollectionView> };
+/** One group or step as it is drawn. */
+type Mark = {
+  key: string;
+  label: string;
+  value: number | null;
+  /** The view with just its rows, or null where that takes more filters than there can be. */
+  next: Partial<CollectionView> | null;
+};
+/** A number of the chart as a person reads it. */
+type Say = (value: number | null) => string;
 
-const shownValue = (value: number | null, field?: Field) =>
-  value === null ? "no number" : `${numberWord(value)}${field?.unit ? ` ${field.unit}` : ""}`;
+const sayFor =
+  (measure: Measure, field?: Field): Say =>
+  (value) =>
+    value === null
+      ? "no number"
+      : `${(measure.op === "avg" ? averageWord : numberWord)(value)}${field?.unit ? ` ${field.unit}` : ""}`;
 
 /** Why the memory gives no groups, where the reader can change that. */
 const WHY: Partial<Record<Refused["refused"], string>> = {
@@ -100,8 +122,13 @@ export function Chart({
       : fields.find(
           (field) => isNumber(field) && "field" in view.measure && field.name === view.measure.field
         );
-  const currency = needsCurrency(fields, view.filters);
-  const measure: Measure = measured && !currency ? view.measure : { op: "count" };
+  const currency = useWords(
+    id,
+    fields.some(isNumber) ? fields.find((field) => isCurrency(field)) : undefined
+  );
+  const waits = needsCurrency(currency, view.filters);
+  const measure: Measure = measured && !waits ? view.measure : { op: "count" };
+  const say = sayFor(measure, measure.op === "count" ? undefined : measured);
   const steps = stepsOf(measure);
   const step: Step = view.step && steps.includes(view.step) ? view.step : "month";
   const bucket = by && isDate(by) ? (step === "year" ? "month" : step) : null;
@@ -124,22 +151,20 @@ export function Chart({
 
   const points =
     by && isDate(by) && read.state === "live" ? timeline(read.value.groups, step, measure) : null;
+  const ours = view.days?.field === by?.name ? view.days : null;
+  // The days of another field go on as filters, or the table would show more than the bar.
+  const filters = withFilters(view.filters, view.days && !ours ? asFilters(view.days) : []);
   const marks: Mark[] =
     !by || read.state !== "live"
       ? []
-      : points
-        ? points.map(({ key, measured: value }) => ({
+      : isDate(by)
+        ? (points ?? []).map(({ key, measured: value }) => ({
             key,
             label: stepWord(key, step),
             value,
-            next: {
-              // The days of another field go on as filters, or the table would show more than the bar.
-              ...(view.days &&
-                view.days.field !== by.name && { filters: [...view.filters, ...asFilters(view.days)] }),
-              days: {
-                field: by.name,
-                ...within(spanAt(key, step), view.days?.field === by.name ? view.days : null),
-              },
+            next: filters && {
+              filters,
+              days: { field: by.name, ...within(spanAt(key, step), ours) },
             },
           }))
         : read.value.groups.map((group) => categoryMark(group, by, view.filters));
@@ -166,7 +191,7 @@ export function Chart({
           >
             <option value="count">Number of items</option>
             {!(by && byName) &&
-              !currency &&
+              !waits &&
               fields.filter(isNumber).flatMap((field) =>
                 (["sum", "avg", "min", "max"] as const).map((op) => (
                   <option key={`${op}:${field.name}`} value={`${op}:${field.name}`}>
@@ -240,13 +265,13 @@ export function Chart({
           })}
         </div>
       </div>
-      {currency && fields.some(isNumber) && (
+      {waits && (
         <p className={styles.aside}>
-          Amounts wait for one {fieldWord(currency.name).toLowerCase()}. Choose it in Filter.
+          Amounts wait for one {fieldWord(currency!.name).toLowerCase()}. Choose it in Filter.
         </p>
       )}
       {!by ? (
-        <OneNumber read={number} measure={measure} field={measured} />
+        <OneNumber read={number} measure={measure} say={say} />
       ) : byName && !simple ? (
         <p className={library.empty}>
           Your memory can count these items by a name, and not by time or as a sum. Choose another
@@ -275,23 +300,19 @@ export function Chart({
       ) : marks.length === 0 ? (
         <p className={library.empty}>There is nothing to draw here.</p>
       ) : kind === "ranked" ? (
-        <Ranked
-          key={JSON.stringify([by.name, measure])}
-          marks={marks}
-          field={measured}
-          show={show}
-        />
+        <Ranked key={JSON.stringify([by.name, measure])} marks={marks} say={say} show={show} />
       ) : kind === "line" ? (
-        <Lines marks={marks} field={measured} what={measureWord(measure)} show={show} />
+        <Lines marks={marks} say={say} what={measureWord(measure)} show={show} />
       ) : (
-        <Bars marks={marks} field={measured} show={show} days={points !== null} />
+        <Bars marks={marks} say={say} show={show} days={points !== null} />
       )}
       {points && read.state === "live" && read.value.undated > 0 && (
         <p className={styles.aside}>
           {view.filters.length > 0 || view.days ? "In the whole collection, " : ""}
           {itemsWord(read.value.undated)} {read.value.undated === 1 ? "has" : "have"} no day in “
           {fieldWord(by!.name)}”, so {read.value.undated === 1 ? "it is" : "they are"} not drawn.
-          {isTimed(by!) && " A time without its time zone stands only in the table."}
+          {isTimed(by!) &&
+            " A time without its time zone is one of them, and the table has it under the day that it names."}
         </p>
       )}
     </section>
@@ -303,22 +324,23 @@ function categoryMark({ value, measured }: Group, by: Field, filters: Filter[]):
     value === null || value === ""
       ? { field: by.name, op: "missing" }
       : { field: by.name, op: "eq", value };
+  const narrowed = withFilters(filters, [filter]);
   return {
     key: JSON.stringify(value),
     label: valueWord(value, by) || "Empty",
     value: measured,
-    next: { filters: [...filters, filter].slice(-16) },
+    next: narrowed && { filters: narrowed },
   };
 }
 
 function OneNumber({
   read,
   measure,
-  field,
+  say,
 }: {
   read: ReturnType<typeof useCollectionRead<CollectionNumber>>;
   measure: Measure;
-  field?: Field;
+  say: Say;
 }) {
   if (read.state === "loading")
     return (
@@ -335,7 +357,7 @@ function OneNumber({
   const { value, held, total } = read.value;
   return (
     <div className={styles.one}>
-      <b>{shownValue(value, field)}</b>
+      <b>{say(value)}</b>
       <span>
         {measure.op === "count"
           ? total === 1
@@ -352,7 +374,15 @@ const largest = (marks: Mark[]) => Math.max(...marks.map(({ value }) => Math.abs
 const share = (value: number | null, most: number) =>
   value && value > 0 && most > 0 ? Math.max((value / most) * 100, 0.6) : 0;
 
-type DrawnProps = { marks: Mark[]; field?: Field; show: Show };
+type DrawnProps = { marks: Mark[]; say: Say; show: Show };
+
+/** What a bar says and does. It opens nothing where its rows would take too many filters. */
+const press = ({ label, value, next }: Mark, say: Say, show: Show) => ({
+  type: "button" as const,
+  disabled: next === null,
+  "aria-label": `${label}: ${say(value)}.${next ? " Show these items" : ""}`,
+  onClick: () => next && show({ as: "table", ...next }),
+});
 
 /** Which of the days under the bars have room: on a wide page, and on a phone. */
 function roomFor(place: number, all: number) {
@@ -365,23 +395,19 @@ function roomFor(place: number, all: number) {
   };
 }
 
-function Bars({ marks, field, show, days }: DrawnProps & { days: boolean }) {
+function Bars({ marks, say, show, days }: DrawnProps & { days: boolean }) {
   const most = largest(marks);
   const few = marks.length <= 14;
   return (
     <ol className={styles.bars} data-many={few ? undefined : ""} data-names={days ? undefined : ""}>
-      {marks.map(({ key, label, value, next }, place) => {
+      {marks.map((mark, place) => {
+        const { key, label, value } = mark;
         const room = days ? roomFor(place, marks.length) : { wide: true, narrow: true };
         return (
           <li key={key}>
-            <button
-              type="button"
-              aria-label={`${label}: ${shownValue(value, field)}. Show these items`}
-              title={few ? undefined : `${label}: ${shownValue(value, field)}`}
-              onClick={() => show({ as: "table", ...next })}
-            >
+            <button {...press(mark, say, show)} title={few ? undefined : `${label}: ${say(value)}`}>
               <span>
-                {few && <em>{value === null ? "" : shownValue(value, field)}</em>}
+                {few && <em>{value === null ? "" : say(value)}</em>}
                 <i style={{ height: `${share(value, most)}%` }} />
               </span>
               <small data-wide={room.narrow ? undefined : ""}>{room.wide ? label : ""}</small>
@@ -393,25 +419,21 @@ function Bars({ marks, field, show, days }: DrawnProps & { days: boolean }) {
   );
 }
 
-function Ranked({ marks, field, show }: DrawnProps) {
+function Ranked({ marks, say, show }: DrawnProps) {
   const [from, setFrom] = useState(0);
   const most = largest(marks);
   const part = marks.slice(from, from + RANKED);
   return (
     <>
       <ol className={styles.ranked} start={from + 1}>
-        {part.map(({ key, label, value, next }) => (
-          <li key={key}>
-            <button
-              type="button"
-              aria-label={`${label}: ${shownValue(value, field)}. Show these items`}
-              onClick={() => show({ as: "table", ...next })}
-            >
-              <span>{label}</span>
+        {part.map((mark) => (
+          <li key={mark.key}>
+            <button {...press(mark, say, show)}>
+              <span>{mark.label}</span>
               <span>
-                <i style={{ width: `${share(value, most)}%` }} />
+                <i style={{ width: `${share(mark.value, most)}%` }} />
               </span>
-              <em>{shownValue(value, field)}</em>
+              <em>{say(mark.value)}</em>
             </button>
           </li>
         ))}
@@ -444,6 +466,7 @@ function Ranked({ marks, field, show }: DrawnProps) {
   );
 }
 
+const high = (values: number[]) => values.reduce((most, value) => Math.max(most, value), -Infinity);
 const WIDE = 1000;
 const HIGH = 240;
 
@@ -459,14 +482,14 @@ function strokes(marks: Mark[], x: (place: number) => number, y: (value: number)
   return parts.join("");
 }
 
-function Lines({ marks, field, what, show }: DrawnProps & { what: string }) {
+function Lines({ marks, say, what, show }: DrawnProps & { what: string }) {
   const [at, setAt] = useState<number | null>(null);
   const values = marks.flatMap(({ value }) => (value === null ? [] : [value]));
-  const low = Math.min(0, ...values);
-  const high = Math.max(0, ...values);
+  const bottom = values.reduce((least, value) => Math.min(least, value), 0);
+  const top = Math.max(0, high(values));
   const x = (place: number) =>
     marks.length === 1 ? WIDE / 2 : (place / (marks.length - 1)) * WIDE;
-  const y = (value: number) => HIGH - ((value - low) / (high - low || 1)) * (HIGH - 8) - 4;
+  const y = (value: number) => HIGH - ((value - bottom) / (top - bottom || 1)) * (HIGH - 8) - 4;
   const near = at === null ? null : marks[at];
   const place = (clientX: number, box: DOMRect) =>
     Math.min(
@@ -478,8 +501,8 @@ function Lines({ marks, field, what, show }: DrawnProps & { what: string }) {
     <div className={styles.line}>
       <p role="status">
         {near
-          ? `${near.label}: ${shownValue(near.value, field)}`
-          : values.length > 0 && `Highest: ${shownValue(Math.max(...values), field)}`}
+          ? `${near.label}: ${say(near.value)}`
+          : values.length > 0 && `Highest: ${say(high(values))}`}
       </p>
       {/* The arrows go along the line, as a pointer does; Enter opens the step. */}
       <button
@@ -498,7 +521,7 @@ function Lines({ marks, field, what, show }: DrawnProps & { what: string }) {
             Math.min(marks.length - 1, Math.max(0, (at ?? (move > 0 ? -1 : marks.length)) + move))
           );
         }}
-        onClick={() => near && show({ as: "table", ...near.next })}
+        onClick={() => near?.next && show({ as: "table", ...near.next })}
       >
         <svg viewBox={`0 0 ${WIDE} ${HIGH}`} preserveAspectRatio="none" aria-hidden="true">
           <path data-base="" d={`M0 ${y(0)}H${WIDE}`} />
@@ -548,9 +571,9 @@ export function SmallChart({ id, about }: { id: string; about: CollectionFields 
   if (!by || read.state !== "live" || read.value.cut) return null;
   let values = read.value.groups.map(({ rows }) => rows);
   if (date) {
-    const months = timeline(read.value.groups, "month", { op: "count" });
+    const months = timeline(read.value.groups, "month", { op: "count" }) ?? [];
     const all = months.length > 24 ? timeline(read.value.groups, "year", { op: "count" }) : months;
-    values = all.slice(-24).map(({ rows }) => rows);
+    values = (all ?? []).slice(-24).map(({ rows }) => rows);
   } else values = values.sort((a, b) => b - a).slice(0, 5);
   const most = Math.max(...values, 1);
   return (

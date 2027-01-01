@@ -9,6 +9,8 @@ export type FakeCollection = {
   plan?: boolean;
   /** Kept in files: the typed question about groups is refused, as the real server does. */
   inFiles?: boolean;
+  /** In the store's short form, which lists no values of a text. */
+  unlisted?: boolean;
   /** So many rows that an order takes too long, and a filtered count needs the longer limit. */
   slow?: boolean;
   key?: string[];
@@ -36,19 +38,33 @@ type Options = {
   date_to?: string;
   query?: Typed;
   detail?: string;
+  lifecycle?: string;
 };
 /** The real server sends each row twice within 32 KB. */
 const BUDGET = 30_000;
 
 const refusal = (code: string) => ({ error: { code, message: code } });
 
-function matches(row: Values, { column, op, value }: Filter): boolean {
+const ID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/;
+/** The plain question compares by the number that a value begins with, a day and an id apart. */
+function leading(value: unknown): number | null {
+  if (typeof value === "number") return value;
+  if (typeof value !== "string" || /^\d{4}-\d{2}/.test(value) || ID.test(value)) return null;
+  const found = /^[+-]?\d+(?:\.\d+)?/.exec(value.trim());
+  return found && Number(found[0]);
+}
+
+function matches(row: Values, { column, op, value }: Filter, typed = false): boolean {
   const held = row[column];
   if (op === "missing") return held === undefined || held === null || held === "";
   if (held === undefined || held === null) return false;
-  if (op === "eq") return held === value;
+  if (op === "in") return (value as unknown[]).map(String).includes(String(held));
   if (op === "icontains") return String(held).toLowerCase().includes(String(value).toLowerCase());
-  return op === "gte" ? held >= (value as string) : held <= (value as string);
+  const numbers = typed ? [null, null] : [leading(held), leading(value)];
+  const [left, right] = (numbers.includes(null) ? [held, value] : numbers) as [string, string];
+  if (op === "eq") return left === right;
+  if (op === "lt") return left < right;
+  return op === "gte" ? left >= right : left <= right;
 }
 
 function bucketOf(day: string, bucket: string): string {
@@ -98,7 +114,11 @@ export function queryCollections(all: FakeCollection[], plans: boolean, args: Va
   if (!found) return refusal("COLLECTION_NOT_FOUND");
   const idField = plans ? "plan_id" : "record_id";
   const options = (args.options ?? {}) as Options;
-  let rows: Values[] = found.rows.map(({ id, ...values }) => ({ ...values, [idField]: id }));
+  const state = options.lifecycle ?? "active";
+  if (!plans && options.lifecycle) return refusal("INVALID_ARGUMENT");
+  let rows: Values[] = found.rows
+    .filter(({ lifecycle = "active" }) => !plans || state === "all" || lifecycle === state)
+    .map(({ id, ...values }) => ({ ...values, [idField]: id }));
   const known = new Set([idField, ...Object.keys(found.fields)]);
   const filters = (args.filters ?? []) as Filter[];
   if (filters.some(({ column }) => !known.has(column)))
@@ -118,7 +138,7 @@ export function queryCollections(all: FakeCollection[], plans: boolean, args: Va
       const { type } = found.fields[column] ?? { type: "" };
       if (type === "link") return refusal("QUERY_FIELD_UNAVAILABLE");
       if (type === "datetime") return refusal("QUERY_VALUE_INVALID");
-      rows = rows.filter((row) => matches(row, { column, op, value }));
+      rows = rows.filter((row) => matches(row, { column, op, value }, true));
     }
     // A step takes only what has a day, and a time has one only with its zone.
     const dated = (row: Values) =>
@@ -254,7 +274,7 @@ export function describeCollection(all: FakeCollection[], id: string): unknown {
     fields: found.fields,
     observed_values: Object.fromEntries(
       Object.entries(found.fields)
-        .filter(([, { type }]) => type === "string")
+        .filter(([, { type }]) => type === "string" && !found.unlisted)
         .map(([name]) => {
           const values = grouped(found.rows, name)
             .filter(([value]) => typeof value === "string")

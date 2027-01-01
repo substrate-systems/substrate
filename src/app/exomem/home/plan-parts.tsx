@@ -19,7 +19,7 @@ import collections from "./home-collections.module.css";
 import library from "./home-library.module.css";
 import styles from "./home-plans.module.css";
 
-/** The dropped ones are no part of the line; the table has them. */
+/** What moves through time. An area only gathers items, and the table has the dropped ones. */
 const LINE = PLAN_GROUPS.filter(([key]) => key !== "dropped" && key !== "area");
 const NAMES = Object.fromEntries(PLAN_GROUPS) as Record<Standing, string>;
 
@@ -151,7 +151,7 @@ const parentOf = ({ row }: PlanItem) => valueWord(row.values.parent, { type: "li
 /** The plan as a line through time, with today between what is under way and what is next. */
 export function PlanLine({ id, plan, today }: { id: string; plan: Plan; today: string }) {
   const [by, setBy] = useState<"date" | "goal">("date");
-  const items = LINE.flatMap(([key]) => plan[key]);
+  const items = [...LINE.flatMap(([key]) => plan[key]), ...plan.area];
   const { goals, alone } = goalsOf(items);
   const title = new Map(items.map((item) => [item.row.id, item.title]));
   const under = (item: PlanItem) => {
@@ -165,8 +165,8 @@ export function PlanLine({ id, plan, today }: { id: string; plan: Plan; today: s
     </p>
   );
   const first = LINE.slice(0, 4);
-  const after = LINE.slice(4);
-  const parts = (of: typeof LINE) =>
+  const after = [...LINE.slice(4), ...PLAN_GROUPS.filter(([key]) => key === "area")];
+  const parts = (of: readonly (typeof PLAN_GROUPS)[number][]) =>
     of.map(
       ([key]) =>
         plan[key].length > 0 && <Part key={key} id={id} of={key} items={plan[key]} under={under} />

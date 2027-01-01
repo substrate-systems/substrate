@@ -1,5 +1,5 @@
 import type { Field, Filter, Measure, Step } from "./collection-view";
-import { fieldWord } from "./collection-view";
+import { fieldWord, isDay } from "./collection-view";
 import { count } from "./home-format";
 
 const LOCALE = "en-GB";
@@ -7,7 +7,6 @@ const dayFormat = (options: Intl.DateTimeFormatOptions, day: string) =>
   new Intl.DateTimeFormat(LOCALE, { ...options, timeZone: "UTC" }).format(
     new Date(`${day}T00:00:00Z`)
   );
-const isDay = (text: string) => /^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(Date.parse(text));
 
 /** "5 July 2026", or "5 Jul 2026" where there is little room. */
 export const wholeDay = (day: string, month: "short" | "long" = "long"): string =>
@@ -34,9 +33,12 @@ export const averageWord = (value: number): string =>
     roundingPriority: "morePrecision",
   }).format(value);
 
-/** "in_use" is "In use". Every other word stays as it is: "O-" and "3-5" mean what they say. */
+/**
+ * "in_use" is "In use". Every other word stays as it is: "O-", "3-5" and "mm" mean what they say,
+ * and two words never become one.
+ */
 const fixedWord = (word: string): string =>
-  /^[a-z]+(?:_[a-z]+)*$/.test(word)
+  /^(?=.{3})\p{Ll}+(?:_\p{Ll}+)*$/u.test(word)
     ? word.charAt(0).toUpperCase() + word.slice(1).replaceAll("_", " ")
     : word;
 
@@ -77,7 +79,7 @@ export function valueWord(
     const month = short ? "short" : "long";
     if (isDay(text)) return wholeDay(text, month);
     const time = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/.exec(text);
-    if (!time) return text;
+    if (!time || !isDay(time[1])) return text;
     const zone = /(?:Z|[+-]\d{2}:?\d{2})$/.exec(text)?.[0];
     const utc = zone && /^(?:Z|[+-]00:?00)$/.test(zone) && !Number.isNaN(Date.parse(text));
     if (!utc) {

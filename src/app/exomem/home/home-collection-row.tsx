@@ -12,6 +12,7 @@ import {
   type Field,
   FIRST_VIEW,
   fieldWord,
+  LONGEST,
   nameOf,
   writeView,
 } from "./collection-view";
@@ -30,7 +31,7 @@ import styles from "./home-collections.module.css";
 const shared = (field: Field, value: unknown): value is string =>
   typeof value === "string" &&
   value.length > 0 &&
-  value.length <= 512 &&
+  value.length <= LONGEST &&
   (field.type === "enum" || field.type === "link" || Boolean(field.values?.includes(value)));
 
 /** One row: every field that it holds, and the way on through the table that it came from. */
@@ -54,6 +55,7 @@ export default function OneRow({
   });
   const known = useKnownTitle(of, id);
   const [going, setGoing] = useState(false);
+  const [changed, setChanged] = useState(false);
   const trail = store.trail?.of === of && store.trail.id === id ? store.trail : null;
   const place = trail ? trail.ids.indexOf(rowId) : -1;
   const row = read.state === "live" ? (read.value.rows[0] ?? null) : null;
@@ -90,7 +92,7 @@ export default function OneRow({
           total: part.total,
         });
         go(part.rows[0].id);
-      } else router.push(collectionHref(of, id, trail.from));
+      } else setChanged(true);
     } catch {
       /* The arrow stays, for another try. */
     } finally {
@@ -135,6 +137,12 @@ export default function OneRow({
           )
         }
       />
+      {changed && (
+        <p className={library.late} role="status">
+          These items changed since their table was read, so the next one is not known.{" "}
+          <Link href={collectionHref(of, id, trail?.from)}>Open the table again</Link>
+        </p>
+      )}
       {failed ? (
         <OutOfReach what="This item" again={failed.again} />
       ) : loading ? (

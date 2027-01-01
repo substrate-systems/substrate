@@ -16,6 +16,9 @@ export type Step = "day" | "week" | "month" | "year";
 export type Measure = { op: "count" } | { op: "sum" | "avg" | "min" | "max"; field: string };
 export type ChartKind = "number" | "bars" | "ranked" | "line";
 export const PAGE_SIZES = [25, 50, 100, 200] as const;
+/** As many filters, and as long a text in one, as the read of rows takes. */
+export const MOST_FILTERS = 16;
+export const LONGEST = 512;
 
 export type Sort = { field: string; descending: boolean };
 
@@ -46,11 +49,11 @@ export const FIRST_VIEW: CollectionView = {
 };
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const isRealDay = (day: string) =>
-  DAY.test(day) &&
-  day < "9999" &&
-  !Number.isNaN(Date.parse(day)) &&
-  new Date(day).toISOString().startsWith(day);
+/** A day of the calendar: 30 February has the form of one, and JavaScript makes it 2 March. */
+export const isDay = (day: string): boolean =>
+  DAY.test(day) && !Number.isNaN(Date.parse(day)) && new Date(day).toISOString().startsWith(day);
+/** One that has a day after it in the same form. */
+const isRealDay = (day: string) => isDay(day) && day < "9999";
 const oneOf = <T extends string>(value: string | null, of: readonly T[]): T | null =>
   of.find((each) => each === value) ?? null;
 
@@ -93,7 +96,7 @@ export function readView(hash: string): CollectionView {
   const params = new URLSearchParams(hash);
   const filters = params
     .getAll("where")
-    .slice(0, 16)
+    .slice(0, MOST_FILTERS)
     .flatMap((text): Filter[] => {
       const [field, op, value] = list(text);
       if (typeof field !== "string" || !field) return [];
@@ -201,9 +204,10 @@ export function orderOf(
   return name && isText(name) ? { field: name.name, descending: false } : null;
 }
 
-/** What a chart can group by. */
+/** What a chart can group by. The memory reads a name with a dot as a field behind a link. */
 export const groupable = (field: Field): boolean =>
-  ["string", "link", "enum", "boolean", "integer"].includes(field.type) || isDate(field);
+  !field.name.includes(".") &&
+  (["string", "link", "enum", "boolean", "integer"].includes(field.type) || isDate(field));
 
 /** The first group: a field that holds a few values and is not the name, else a date, else nothing. */
 export function firstGroup(about: Pick<CollectionFields, "fields" | "key">): string | null {
@@ -215,11 +219,23 @@ export function firstGroup(about: Pick<CollectionFields, "fields" | "key">): str
   return (few ?? fields.find(({ type }) => type === "enum") ?? fields.find(isDate))?.name ?? null;
 }
 
+export const isCurrency = (field?: Pick<Field, "name">): boolean =>
+  /(^|_)currency$/i.test(field?.name ?? "");
+
 /** Amounts of several currencies cannot be added or compared, so one is chosen first. */
-export function needsCurrency(fields: readonly Field[], filters: readonly Filter[]): Field | null {
-  const currency = fields.find(({ name }) => /(^|_)currency$/i.test(name));
-  if (!currency || currency.values?.length === 1) return null;
-  return filters.some(({ field, op }) => field === currency.name && op === "eq") ? null : currency;
+export const needsCurrency = (currency: Field | undefined, filters: readonly Filter[]): boolean =>
+  currency !== undefined &&
+  currency.values?.length !== 1 &&
+  !filters.some(({ field, op }) => field === currency.name && op === "eq");
+
+/** The filters with more of them, or null where the read of rows would not take them all. */
+export function withFilters(held: readonly Filter[], more: readonly Filter[]): Filter[] | null {
+  const words = held.map((filter) => JSON.stringify(filter));
+  const all = [...held, ...more.filter((filter) => !words.includes(JSON.stringify(filter)))];
+  const fits = all.every(
+    (filter) => !("value" in filter) || String(filter.value).length <= LONGEST
+  );
+  return fits && all.length <= MOST_FILTERS ? all : null;
 }
 
 const LONG = 14;
@@ -271,13 +287,13 @@ export type Point = { key: string; rows: number; measured: number | null };
 const MOST_STEPS = 10_000;
 
 /**
- * The server's steps in time, with the empty ones between them. Years are its months added up, so
- * an average has none.
+ * The server's steps in time, with the empty ones between them, or null where these are too many.
+ * Years are its months added up, so an average has none.
  */
 export function timeline(groups: readonly Group[], step: Step, measure: Measure): Point[] | null {
   const points = new Map<string, Point>();
   for (const { value, rows, measured } of groups) {
-    if (typeof value !== "string" || !DAY.test(value.slice(0, 10))) continue;
+    if (typeof value !== "string" || !isDay(value.slice(0, 10))) continue;
     const key = step === "year" ? `${value.slice(0, 4)}-01-01` : value.slice(0, 10);
     const held = points.get(key);
     points.set(key, {

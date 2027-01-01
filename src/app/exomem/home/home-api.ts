@@ -547,8 +547,9 @@ async function readChannel<T>(
 }
 
 export function readLevels(): Promise<HomeLevels | typeof NOT_RELEASED> {
-  return inMemoryTurn((deadline) =>
-    readChannel("/api/evermatter/cloud/home/levels", parseLevels, deadline)
+  return inMemoryTurn(
+    (deadline) => readChannel("/api/evermatter/cloud/home/levels", parseLevels, deadline),
+    { behind: true }
   );
 }
 
@@ -600,8 +601,9 @@ function parseActivity(value: unknown): HomeActivity | null {
 }
 
 export function readActivity(): Promise<HomeActivity | typeof NOT_RELEASED> {
-  return inMemoryTurn((deadline) =>
-    readChannel("/api/evermatter/cloud/home/live", parseActivity, deadline)
+  return inMemoryTurn(
+    (deadline) => readChannel("/api/evermatter/cloud/home/live", parseActivity, deadline),
+    { behind: true }
   );
 }
 
@@ -639,8 +641,9 @@ function parseWhatsNew(value: unknown): HomeWhatsNew | null {
 
 /** Read once when Home loads: the releases do not change while the page is open. */
 export function readWhatsNew(): Promise<HomeWhatsNew | typeof NOT_RELEASED> {
-  return inMemoryTurn((deadline) =>
-    readChannel("/api/evermatter/cloud/home/whats-new", parseWhatsNew, deadline)
+  return inMemoryTurn(
+    (deadline) => readChannel("/api/evermatter/cloud/home/whats-new", parseWhatsNew, deadline),
+    { behind: true }
   );
 }
 

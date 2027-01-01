@@ -2252,6 +2252,49 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.equal(plans.calls[0]!.tool, "query_plan_items");
     });
 
+    it("describes the fields, also one that is named like a part of every object", async () => {
+      const alice = await owner();
+      const { body } = await read(
+        alice,
+        "fields",
+        { id },
+        {
+          contract: { title: "Kites", semantic_profile: "records" },
+          natural_key: ["maker"],
+          fields: { maker: { type: "string" }, constructor: { type: "string", unit: "" } },
+          observed_values: { maker: { values: [{ value: "Ada" }], truncated: false } },
+        }
+      );
+      const field = { type: "string", unit: null, description: null };
+      assert.deepEqual(body.value, {
+        title: "Kites",
+        plan: false,
+        key: ["maker"],
+        fields: [
+          { name: "maker", ...field, values: ["Ada"] },
+          { name: "constructor", ...field, values: null },
+        ],
+      });
+    });
+
+    it("reads a plan with what was finished and put away", async () => {
+      const alice = await owner();
+      const { calls } = await read(
+        alice,
+        "rows",
+        { of: "plans", id, limit: 200 },
+        { rows: [], total_matched: 0 }
+      );
+      assert.equal(calls[0]!.tool, "query_plan_items");
+      assert.deepEqual(calls[0]!.arguments, {
+        collection: id,
+        limit: 200,
+        filters: [],
+        sort_by: "title",
+        options: { lifecycle: "all" },
+      });
+    });
+
     it("turns filters, days and sorting into the server's own words, and hides its columns", async () => {
       const alice = await owner();
       const { body, calls } = await read(
@@ -2263,6 +2306,8 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
           filters: [
             { field: "maker", op: "icontains", value: "ada" },
             { field: "sold", op: "missing" },
+            { field: "strength", op: "eq", value: "5 mg" },
+            { field: "wind", op: "eq", value: 5 },
           ],
           days: { field: "flown_at", timed: true, from: "2026-02-03", to: "2026-02-04" },
           sort: { field: "maker", descending: true },
@@ -2292,6 +2337,11 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         filters: [
           { column: "maker", op: "icontains", value: "ada" },
           { column: "sold", op: "missing" },
+          // The server's plain "eq" takes "5 mg" and "5 ml" for one number.
+          { column: "strength", op: "in", value: ["5 mg"] },
+          { column: "wind", op: "eq", value: 5 },
+          // The whole last day, and not only its first moment.
+          { column: "flown_at", op: "lt", value: "2026-02-05" },
         ],
         sort_by: "maker",
         descending: true,
@@ -2299,8 +2349,6 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         options: {
           date_column: "flown_at",
           date_from: "2026-02-03",
-          // The whole last day, not its first moment.
-          date_to: "2026-02-04T23:59:59.999999",
           detail: "full",
         },
       });
@@ -2432,6 +2480,16 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       const mixed = { by: { field: "maker" }, measure: count, days };
       const refused = await typed(mixed);
       assert.deepEqual([refused.status, refused.calls.length], [400, 0]);
+      // A name with a dot leads the server to the collection behind a link.
+      const sold = { filters: [{ field: "maker.town", op: "eq", value: "Hall" }] };
+      for (const linked of [
+        { by: { field: "maker.town" }, measure: count },
+        { by: { field: "maker" }, measure: { op: "sum", field: "maker.age" } },
+        { by: { field: "maker" }, measure: count, ...sold },
+      ]) {
+        const { status, calls } = await typed(linked);
+        assert.deepEqual([status, calls.length], [400, 0]);
+      }
     });
 
     it("gives one number with the rows that hold it", async () => {

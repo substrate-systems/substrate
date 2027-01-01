@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { spanAfter, spanAt, spanBefore, stepOf, within } from "../collection-view";
-import { filterWord, measureWord, stepWord, valueWord } from "../collection-words";
+import { averageWord, filterWord, measureWord, stepWord, valueWord } from "../collection-words";
 
 it("says a value as a person reads it, and shows as written what does not fit its field", () => {
   const at = (value: unknown, type: string, unit: string | null = null) =>
@@ -22,6 +22,16 @@ it("says a value as a person reads it, and shows as written what does not fit it
   assert.equal(at(["red", "blue"], "array"), "red, blue");
   assert.equal(at([{ a: 1 }, { a: 2 }], "array"), "2 parts");
   assert.equal(at("in_use", "enum"), "In use");
+  // Two words of a field never read as one, and a number is the one that was saved.
+  for (const word of ["O-", "A-", "3-5", "3_5", "mm", "M", "iPhone", "5 mg"])
+    assert.equal(at(word, "enum"), word);
+  assert.equal(at("täidetud_osaliselt", "enum"), "Täidetud osaliselt");
+  assert.equal(at(0.125, "number", "mg"), "0.125 mg");
+  assert.equal(at(0.004, "number"), "0.004");
+  assert.equal(at(0.1 + 0.2, "number"), "0.3");
+  assert.equal(averageWord(10 / 3), "3.33");
+  assert.equal(averageWord(0.0123456), "0.0123");
+  assert.equal(at("2026-02-30", "date"), "2026-02-30");
   assert.equal(at("[[Entities/People/Ada Example]]", "link"), "Ada Example");
   assert.equal(at(false, "boolean"), "No");
   assert.equal(at(null, "date"), "");

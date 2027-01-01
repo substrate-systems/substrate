@@ -99,12 +99,6 @@ function Columns({ of, about, view, show }: Omit<TableProps, "id" | "heading">) 
   );
 }
 
-/** A table that begins again when its question changes, so its pages never mix two questions. */
-export function RowsTable(props: TableProps) {
-  const { of, id, view, about } = props;
-  return <Table key={JSON.stringify(rowsBody(of, id, view, about))} {...props} />;
-}
-
 /** Where a page begins, and how many rows stand before it: pages are not equally long. */
 type Mark = { at: string; first: number };
 
@@ -118,11 +112,15 @@ type TableProps = {
   heading?: string;
 };
 
-function Table({ of, id, about, view, show, heading }: TableProps) {
+/** A table whose pages begin again with each new question, so that they never mix two of them. */
+export function RowsTable({ of, id, about, view, show, heading }: TableProps) {
   const { clock, library: store } = useHome();
   const body = rowsBody(of, id, view, about);
-  const [marks, setMarks] = useLibraryPlace<Mark[]>(`marks ${JSON.stringify(body)}`, []);
-  const [changed, setChanged] = useState(false);
+  const question = JSON.stringify(body);
+  const [marks, setMarks] = useLibraryPlace<Mark[]>(`marks ${question}`, []);
+  /** The question whose rows changed while a later page was open. */
+  const [changedAt, setChangedAt] = useState<string | null>(null);
+  const changed = changedAt === question;
   const mark = marks.at(-1);
   const read = useCollectionRead<RowsPage>(
     "collections/page",
@@ -132,7 +130,7 @@ function Table({ of, id, about, view, show, heading }: TableProps) {
   const box = useRef<HTMLDivElement>(null);
   const turn = (to: Mark[]) => {
     setMarks(to);
-    setChanged(false);
+    setChangedAt(null);
     box.current?.focus({ preventScroll: true });
     box.current?.scrollIntoView({ block: "start" });
   };
@@ -140,7 +138,7 @@ function Table({ of, id, about, view, show, heading }: TableProps) {
   const old = read.state === "refused" && read.why === "changed" && marks.length > 0;
   if (old) {
     setMarks([]);
-    setChanged(true);
+    setChangedAt(question);
   }
   useEffect(() => {
     if (changed) store.load("collections/page", body, true);
@@ -150,6 +148,7 @@ function Table({ of, id, about, view, show, heading }: TableProps) {
   const columns = columnsOf(about, of, view.columns);
   const order = orderOf(about, of, view);
   const page = read.state === "live" ? read.value : null;
+  const loading = read.state === "loading" || old;
   const first = mark?.first ?? 0;
   const next = page && page.rows.length > 0 ? page.continuation : null;
   const narrowed = view.filters.length > 0 || Boolean(view.days);
@@ -170,40 +169,8 @@ function Table({ of, id, about, view, show, heading }: TableProps) {
         </span>
         <Columns of={of} about={about} view={view} show={show} />
       </div>
-      {read.state === "loading" || old ? (
-        <>
-          <StillLoading />
-          <TablePlaceholder />
-        </>
-      ) : read.state === "refused" && read.why === "absent" ? (
-        <p className={library.empty}>This could not be found in your memory.</p>
-      ) : read.state === "refused" &&
-        (read.why === "no_field" || (read.why === "too_long" && (narrowed || order !== null))) ? (
-        <p className={library.empty}>
-          {read.why === "no_field"
-            ? "These filters or this order name something that is not here."
-            : "Your memory needs too long for this order or these filters."}{" "}
-          <button
-            type="button"
-            className={styles.link}
-            onClick={() =>
-              show({
-                filters: [],
-                days: null,
-                sort: read.why === "no_field" ? undefined : null,
-              })
-            }
-          >
-            Show all items
-          </button>
-        </p>
-      ) : read.state !== "live" ? (
-        <OutOfReach what="These items" again={read.again} />
-      ) : page!.rows.length === 0 ? (
-        <p className={library.empty}>
-          {narrowed ? "Nothing matches these filters and days." : "Nothing is saved here yet."}
-        </p>
-      ) : (
+      {/* The heads stay while the rows load, and with them the place of the keyboard. */}
+      {(loading || (page && page.rows.length > 0)) && (
         <table className={styles.table}>
           <thead>
             <tr>
@@ -245,31 +212,67 @@ function Table({ of, id, about, view, show, heading }: TableProps) {
               })}
             </tr>
           </thead>
-          <tbody>
-            {page!.rows.map((row, place) => (
-              <TableRow
-                key={row.id ?? place}
-                row={row}
-                columns={columns}
-                href={row.id && collectionHref(of, `${id}/${row.id}`)}
-                timeZone={clock.timeZone}
-                open={() =>
-                  store.follow({
-                    of,
-                    id,
-                    body,
-                    first,
-                    total: page!.total,
-                    ids: page!.rows.map((each) => each.id),
-                    next,
-                    from: behindHash(),
-                  })
-                }
-              />
-            ))}
-          </tbody>
+          {page && !loading && (
+            <tbody>
+              {page.rows.map((row, place) => (
+                <TableRow
+                  key={row.id ?? place}
+                  row={row}
+                  columns={columns}
+                  href={row.id && collectionHref(of, `${id}/${row.id}`)}
+                  timeZone={clock.timeZone}
+                  open={() =>
+                    store.follow({
+                      of,
+                      id,
+                      body,
+                      first,
+                      total: page.total,
+                      ids: page.rows.map((each) => each.id),
+                      next,
+                      from: behindHash(),
+                    })
+                  }
+                />
+              ))}
+            </tbody>
+          )}
         </table>
       )}
+      {loading ? (
+        <>
+          <StillLoading />
+          <TablePlaceholder />
+        </>
+      ) : read.state === "refused" && read.why === "absent" ? (
+        <p className={library.empty}>This could not be found in your memory.</p>
+      ) : read.state === "refused" &&
+        (read.why === "no_field" || (read.why === "too_long" && (narrowed || order !== null))) ? (
+        <p className={library.empty}>
+          {read.why === "no_field"
+            ? "These filters or this order name something that is not here."
+            : "Your memory needs too long for this order or these filters."}{" "}
+          <button
+            type="button"
+            className={styles.link}
+            onClick={() =>
+              show({
+                filters: [],
+                days: null,
+                sort: read.why === "no_field" ? undefined : null,
+              })
+            }
+          >
+            Show all items
+          </button>
+        </p>
+      ) : read.state !== "live" ? (
+        <OutOfReach what="These items" again={read.again} />
+      ) : page!.rows.length === 0 ? (
+        <p className={library.empty}>
+          {narrowed ? "Nothing matches these filters and days." : "Nothing is saved here yet."}
+        </p>
+      ) : null}
       {(marks.length > 0 || next) && (
         <nav className={library.pager} aria-label="Pages of this table">
           <button

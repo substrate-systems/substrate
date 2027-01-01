@@ -59,7 +59,8 @@ it("sends three reads at once, and none that nobody waits for any more", async (
 });
 
 it("sends nothing that waited behind other parts of Home when the session ends", async () => {
-  for (let index = 0; index < 3; index += 1) void readActivity();
+  const other = new LibraryStore();
+  for (const ref of ["x", "y", "z"]) other.ask("page", { ref }).catch(() => {});
   const store = new LibraryStore();
   store.watch(keyOf("a"));
   store.load("page", { ref: "a" });
@@ -67,8 +68,8 @@ it("sends nothing that waited behind other parts of Home when the session ends",
   sent[0].answer(new Response(null, { status: 503 }));
   await settled();
   assert.deepEqual(
-    sent.map(({ operation }) => operation),
-    ["live", "live", "live"]
+    sent.map(({ body }) => body.ref),
+    ["x", "y", "z"]
   );
 });
 
@@ -88,10 +89,23 @@ it("shares the three places with the other parts of Home that read the memory", 
   assert.deepEqual(names(), ["a", "b", "live"]);
   sent[2].answer(new Response(null, { status: 503 }));
   await settled();
-  assert.deepEqual(names(), ["a", "b", "live", "live"], "a refused read frees its place");
+  assert.deepEqual(names(), ["a", "b", "live", "c"], "a refused read frees its place");
   sent[0].answer(live("first"));
   await settled();
-  assert.deepEqual(names(), ["a", "b", "live", "live", "c"]);
+  assert.deepEqual(names(), ["a", "b", "live", "c", "live"]);
+});
+
+// Catches the news and the live view taking every place before the page asks for its first part.
+it("keeps a place for the page while what stands behind it is read", async () => {
+  for (let index = 0; index < 3; index += 1) void readActivity();
+  assert.equal(sent.length, 2);
+  const store = new LibraryStore();
+  for (const ref of ["a", "b", "c"]) store.ask("page", { ref }).catch(() => {});
+  const names = () => sent.map(({ operation, body }) => body.ref ?? operation);
+  assert.deepEqual(names(), ["live", "live", "a"]);
+  for (const place of [0, 1, 2]) sent[place].answer(live("read"));
+  await settled();
+  assert.deepEqual(names(), ["live", "live", "a", "b", "c", "live"]);
 });
 
 // Catches a download of many parts that keeps its place until the last one.

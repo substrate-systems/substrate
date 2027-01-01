@@ -231,6 +231,16 @@ function useHomeWork({
   });
   const [storageOpen, setStorageOpen] = useState(false);
   const [library] = useState(() => new LibraryStore());
+  // A name, a filter and a searched word stand behind the "#", and go with what was read.
+  useEffect(
+    () =>
+      library.subscribe(() => {
+        if (!library.lost || !window.location.hash) return;
+        window.history.replaceState(window.history.state, "", window.location.pathname);
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      }),
+    [library]
+  );
   const actions = useHomeActions(reads, goToSignIn);
   /** The app that Apps shows. It stays the same one when the owner comes back to the page. */
   const [shownApp, showApp] = useState<string | null>(null);

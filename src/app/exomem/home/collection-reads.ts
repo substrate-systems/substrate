@@ -22,11 +22,19 @@ const FOR_A_PAGE = 6;
 /** One row can take many answers; past this it is no row that a page could show. */
 const FOR_A_ROW = 100;
 
+type Reach = {
+  most: number;
+  answers: number;
+  /** The next read goes on where this one ends, so it never ends inside a row. */
+  goesOn?: boolean;
+  from?: string | null;
+};
+
 /** Rows from a mark on, in as many answers as `most` rows take, or as `answers` allows. */
 async function readRows(
   ask: Ask,
   body: Body,
-  { most, answers, from }: { most: number; answers: number; from: string | null },
+  { most, answers, goesOn = false, from = null }: Reach,
   onPart?: (read: number) => void
 ): Promise<RowsPage | Refused> {
   const rows: AllRows["rows"] = [];
@@ -55,7 +63,8 @@ async function readRows(
     rows.push(...answer.rows);
     continuation = answer.continuation;
     onPart?.(rows.length);
-    if (!continuation || (inside.end === 0 && (rows.length >= most || asked >= answers)))
+    const whole = inside.end === 0;
+    if (!continuation || (whole && rows.length >= most) || (asked >= answers && (whole || !goesOn)))
       return { rows, total: answer.total, continuation };
     if (!part && answer.rows.length === 0) throw new Error("no rows, and more to come");
   }
@@ -67,7 +76,8 @@ export const readPage = (
   { limit, continuation, ...body }: Body
 ): Promise<RowsPage | Refused> => {
   const from = typeof continuation === "string" ? continuation : null;
-  const read = () => readRows(ask, body, { most: Number(limit), answers: FOR_A_PAGE, from });
+  const read = () =>
+    readRows(ask, body, { most: Number(limit), answers: FOR_A_PAGE, goesOn: true, from });
   return from ? read() : twice(read);
 };
 
@@ -78,15 +88,15 @@ async function twice<T extends object>(read: () => Promise<T | Refused>): Promis
 }
 
 /**
- * The rows of one question, up to `most`. Rows of two states of a collection never stand together:
- * the memory refuses to go on after a change.
+ * The rows of one question, up to `most` and in up to `answers` answers; `total` says whether these
+ * are all. Rows of two states of a collection never stand together: the memory refuses to go on
+ * after a change. An `onPart` that throws ends the read.
  */
 export const everyRow = (
   ask: Ask,
-  { most = 10_000, ...body }: Body & { most?: number },
+  { most, answers, ...body }: Body & { most: number; answers: number },
   onPart?: (read: number) => void
-): Promise<AllRows | Refused> =>
-  twice(() => readRows(ask, body, { most, answers: Infinity, from: null }, onPart));
+): Promise<AllRows | Refused> => twice(() => readRows(ask, body, { most, answers }, onPart));
 
 /** The server's own ceiling is 1,000 groups, 200 in one answer. */
 const ANSWERS = 5;

@@ -12,7 +12,7 @@ import { PageHead } from "./home-frame";
 import { Grey, Line } from "./home-placeholders";
 import { StillLoading } from "./library-parts";
 import { Rail } from "./plan-parts";
-import { MOST_ITEMS, nextItem, planOf, type Standing } from "./plan-view";
+import { IN_LIST, nextItem, planOf, type Standing } from "./plan-view";
 import collections from "./home-collections.module.css";
 import styles from "./home-plans.module.css";
 
@@ -33,7 +33,7 @@ function PlanRow({ id, title, count: number }: CollectionList["collections"][num
   const today = useToday();
   const read = useCollectionRead<AllRows>(
     "collections/all",
-    seen && number !== 0 ? { of: "plans", id, most: MOST_ITEMS } : null
+    seen && number !== 0 ? { of: "plans", id, ...IN_LIST } : null
   );
   const whole = read.state === "live" && read.value.rows.length === read.value.total;
   const plan = whole ? planOf(read.value.rows, today) : null;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { goalsOf, nextItem, planItem, planOf, planWords } from "../plan-view";
+import { goalsOf, nextItem, planFields, planItem, planOf, planWords } from "../plan-view";
 
 const TODAY = "2026-10-12";
 const item = (title: string, values: Record<string, unknown> = {}) => ({
@@ -34,6 +34,34 @@ it("an item stands where its state and its days put it", () => {
   assert.deepEqual(stands({}), ["none", ""]);
   assert.deepEqual(stands({ status: "candidate" }), ["idea", ""]);
   assert.deepEqual(stands({ window_end: "some day" }), ["none", ""]);
+  assert.deepEqual(stands({ window_end: "2026-13-01" }), ["none", ""]);
+  // A plan can keep its deadline in a field of its own.
+  assert.deepEqual(stands({ due: "2026-10-05" }), ["late", "7 days late"]);
+  assert.deepEqual(stands({ status: "in-review" }), ["now", "in-review"]);
+  // What was finished and put away is done; what was put away unfinished is not late.
+  const away = { lifecycle: "archived", due: "2026-10-05" };
+  assert.deepEqual(stands({ ...away, status: "completed" })[0], "done");
+  assert.deepEqual(stands({ ...away, status: "active" }), ["dropped", "put away"]);
+});
+
+it("an area is nobody's next step, and the sum names what the line leaves out", () => {
+  const plan = planOf(
+    [
+      item("Workshop", { kind: "area", status: undefined }),
+      item("Old", { status: "completed", lifecycle: "archived" }),
+      item("Given up", { status: "cancelled" }),
+    ],
+    TODAY
+  );
+  assert.equal(nextItem(plan), null);
+  assert.equal(planWords(plan), "1 done, 1 area, 1 dropped");
+  const names = (...rows: ReturnType<typeof item>[]) => planFields(rows).map(({ name }) => name);
+  assert.ok(names(...plan.done.map(({ row }) => ({ ...row, id: "x" }))).includes("lifecycle"));
+  assert.ok(!names(item("New", { lifecycle: "active" })).includes("lifecycle"));
+  assert.equal(
+    planFields([item("New", { due: TODAY })]).find(({ name }) => name === "due")?.type,
+    "date"
+  );
 });
 
 it("a plan is read by date, then by weight, and names the one thing that comes next", () => {

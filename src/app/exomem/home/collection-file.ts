@@ -3,20 +3,28 @@ import type { Field, Row } from "./collection-view";
 /** Home builds the file in the browser, so it has an end; an assistant can export more. */
 export const MOST_ROWS = 10_000;
 
-/** A spreadsheet runs a cell that begins like this, so it is written as text. */
-const RUNS = /^[=+\-@\t\r]/;
+/**
+ * A spreadsheet runs a cell that begins with one of these signs. It can cut this file at ";" or a
+ * tab as well as at ",", so such a sign also counts where either of them, or a new line, stands
+ * before it. Quotation marks and spaces between the two change nothing.
+ */
+const RUNS = /([\s;"]+|^)([=+\-@\uFF1D\uFF0B\uFF0D\uFF20]?)/gu;
+const CUTS = /[;\t\n\v\f\r\u0085\u2028\u2029]/;
+const asText = (text: string): string =>
+  text.replace(RUNS, (all, before: string, sign: string, at: number) =>
+    sign && (at === 0 || CUTS.test(before)) ? `${before}'${sign}` : all
+  );
 
 function csvCell(value: unknown): string {
   if (value === null || value === undefined) return "";
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (typeof value === "number" || typeof value === "boolean") return `"${value}"`;
   const text =
     typeof value === "string"
       ? value
       : Array.isArray(value) && value.every((part) => typeof part !== "object")
         ? value.join("; ")
         : JSON.stringify(value);
-  const safe = RUNS.test(text) ? `'${text}` : text;
-  return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
+  return `"${asText(text).replaceAll('"', '""')}"`;
 }
 
 /** With a mark at the start, so that a spreadsheet reads letters such as "õ" rightly. */

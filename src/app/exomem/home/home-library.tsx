@@ -152,6 +152,8 @@ function GreyChips() {
   );
 }
 
+const isRefusal = (value: unknown) => typeof value === "object" && value !== null && refused(value);
+
 /** The chips of one read: grey while it is on its way, a sentence when it fails or holds none. */
 function ChipsOf<T>({
   read,
@@ -163,7 +165,7 @@ function ChipsOf<T>({
   chips: (value: T) => ReactNode;
 }) {
   if (read.state === "loading") return <GreyChips />;
-  if (read.state === "failed")
+  if (read.state === "failed" || isRefusal(read.value))
     return (
       <p className={styles.note} role="alert">
         {what} can’t be read right now.{" "}
@@ -274,7 +276,15 @@ function Tracked({
       read={read}
       what={of === "plans" ? "Your plans" : "Your collections"}
       chips={(value) => {
-        if (refused(value) || value.collections.length === 0) return null;
+        if (refused(value)) return null;
+        if (value.collections.length === 0)
+          return (
+            value.partial && (
+              <p className={styles.note}>
+                Some could not be read, so this may not be all of your {of}.
+              </p>
+            )
+          );
         const all = [...value.collections].sort((a, b) => a.title.localeCompare(b.title, "en"));
         return (
           <Chips

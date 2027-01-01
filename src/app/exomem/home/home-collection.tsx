@@ -13,6 +13,7 @@ import {
   type CollectionView,
   type Field,
   fieldWord,
+  LONGEST,
   nameOf,
   orderOf,
   plansHref,
@@ -73,7 +74,7 @@ export function NameFind({
           filters: [
             ...view.filters.filter((filter) => !ours(filter)),
             ...(phrase
-              ? [{ field: field.name, op: "icontains" as const, value: phrase.slice(0, 512) }]
+              ? [{ field: field.name, op: "icontains" as const, value: phrase.slice(0, LONGEST) }]
               : []),
           ],
         })

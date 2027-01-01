@@ -1,19 +1,23 @@
 "use client";
 
-import { type FormEvent, type ReactNode, useCallback, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/exomem/Button";
 import { Popover } from "@/components/exomem/Popover";
 import { csvOf, fileName, jsonOf, MOST_ROWS, saveFile } from "./collection-file";
 import { everyRow, refused } from "./collection-reads";
-import { type Show, useCollectionRead, useLeave } from "./collection-state";
+import { type Show, useCollectionRead, useLeave, useWords } from "./collection-state";
 import {
   chosen,
   type CollectionView,
   type Field,
   type Filter,
   fieldWord,
+  isCurrency,
   isDate,
   isNumber,
+  isTimed,
+  LONGEST,
+  MOST_FILTERS,
   spanAfter,
   spanAt,
   spanBefore,
@@ -21,6 +25,7 @@ import {
   stepOf,
   timeline,
   type Sort,
+  withFilters,
 } from "./collection-view";
 import { filterWord, itemsWord, stepWord, valueWord, wholeDay } from "./collection-words";
 import { count } from "./home-format";
@@ -81,24 +86,12 @@ function FilterForm({
 }) {
   const [name, setName] = useState(fields[0]?.name ?? "");
   const [empty, setEmpty] = useState(false);
-  const described = fields.find((each) => each.name === name);
-  // The memory lists no values of a field with fixed words, and a table shows them as plain words,
-  // so the reader could not know what to type.
-  const words = useCollectionRead<CollectionGroups>(
-    "collections/groups",
-    id && described?.type === "enum" && !described.values
-      ? { id, by: { field: name }, measure: { op: "count" }, plain: true }
-      : null
+  const field = useWords(
+    id,
+    fields.find((each) => each.name === name)
   );
-  const field =
-    described && words.state === "live" && !words.value.cut
-      ? {
-          ...described,
-          values: words.value.groups.flatMap(({ value }) =>
-            typeof value === "string" && value ? [value] : []
-          ),
-        }
-      : described;
+  // Amounts wait for one whole currency, also where there are too many of them to list.
+  const exact = Boolean(field?.values) || isCurrency(field);
   const between = isNumber(field) || isDate(field);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -115,7 +108,7 @@ function FilterForm({
       );
     const text = said("value");
     if (field.type === "boolean") return add([{ field: name, op: "eq", value: text === "yes" }]);
-    if (text) add([{ field: name, op: field.values ? "eq" : "icontains", value: text }]);
+    if (text) add([{ field: name, op: exact ? "eq" : "icontains", value: text }]);
   };
   return (
     <form className={styles.form} onSubmit={submit}>
@@ -159,8 +152,8 @@ function FilterForm({
           </label>
         ) : (
           <label>
-            Has
-            <input name="value" type="text" autoComplete="off" maxLength={512} />
+            {exact ? "Is" : "Has"}
+            <input name="value" type="text" autoComplete="off" maxLength={LONGEST} />
           </label>
         )}
       </fieldset>
@@ -201,16 +194,21 @@ export function FilterTool({
         </>
       }
     >
-      {(leave) => (
-        <FilterForm
-          id={id}
-          fields={usable}
-          add={(filters) => {
-            leave();
-            show({ filters: [...view.filters, ...filters].slice(0, 16) });
-          }}
-        />
-      )}
+      {(leave) =>
+        // One form can give two filters, from and up to.
+        view.filters.length > MOST_FILTERS - 2 ? (
+          <p>These are as many filters as your memory takes at once. Take one away first.</p>
+        ) : (
+          <FilterForm
+            id={id}
+            fields={usable}
+            add={(filters) => {
+              leave();
+              show({ filters: withFilters(view.filters, filters) ?? view.filters });
+            }}
+          />
+        )
+      }
     </Drop>
   );
 }
@@ -264,6 +262,9 @@ type Saving =
   | { state: "reading"; read: number }
   | { state: "failed"; why: string };
 
+/** Enough for the most rows with long texts; past it the file would take many minutes. */
+const MOST_ANSWERS = 400;
+
 /** The rows of the filter in force, as one file that the browser builds. */
 export function ExportTool({
   of,
@@ -285,6 +286,11 @@ export function ExportTool({
 }) {
   const { library } = useHome();
   const [saving, setSaving] = useState<Saving>({ state: "ready" });
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => void (here.current = false);
+  }, []);
   const save = async (kind: "csv" | "json") => {
     if (saving.state === "reading") return;
     setSaving({ state: "reading", read: 0 });
@@ -297,14 +303,24 @@ export function ExportTool({
           ...chosen(view, fields),
           ...(order && { sort: order }),
           most: MOST_ROWS,
+          answers: MOST_ANSWERS,
         },
-        (read) => setSaving({ state: "reading", read })
+        (read) => {
+          // Nobody waits for the file of a page that they left.
+          if (!here.current) throw new Error("left");
+          setSaving({ state: "reading", read });
+        }
       );
       if (refused(all) && all.refused !== "changed") throw new Error(all.refused);
-      if (refused(all) || all.rows.length !== all.total)
+      if (refused(all))
         return setSaving({
           state: "failed",
-          why: "These items changed while they were read, so no file was made.",
+          why: "These items changed while they were read, so no file was made. Try again.",
+        });
+      if (all.rows.length < all.total)
+        return setSaving({
+          state: "failed",
+          why: "These items are too large for one file from here, so none was made. Filter them, or ask your assistant to export them all.",
         });
       // A plan's fields are known from its items, and here all of them were read.
       const columns =
@@ -317,7 +333,10 @@ export function ExportTool({
       saveFile(fileName(title, kind), kind, (kind === "csv" ? csvOf : jsonOf)(columns, all.rows));
       setSaving({ state: "ready" });
     } catch {
-      setSaving({ state: "failed", why: "Some items could not be read, so no file was made." });
+      setSaving({
+        state: "failed",
+        why: "Some items could not be read, so no file was made. Try again.",
+      });
     }
   };
   return (
@@ -348,7 +367,7 @@ export function ExportTool({
               ))}
               <p role="status">
                 {saving.state === "reading" && `Reading ${count(saving.read)} of ${count(total)}…`}
-                {saving.state === "failed" && `${saving.why} Try again.`}
+                {saving.state === "failed" && saving.why}
               </p>
             </>
           )}
@@ -444,15 +463,11 @@ export function DaysTool({
     }
   );
   if (!field) return null;
-  const months =
-    groups.state === "live" && !groups.value.cut
-      ? timeline(groups.value.groups, "month", { op: "count" })
-      : [];
+  const all = groups.state === "live" && !groups.value.cut ? groups.value : null;
+  const months = (all && timeline(all.groups, "month", { op: "count" })) ?? [];
   const step = months.length > MOST_BARS ? "year" : "month";
   const bars =
-    step === "month"
-      ? months
-      : timeline(groups.state === "live" ? groups.value.groups : [], "year", { op: "count" });
+    step === "month" ? months : ((all && timeline(all.groups, "year", { op: "count" })) ?? []);
   const shown = bars.length <= MOST_BARS * 2 ? bars : [];
   const most = Math.max(1, ...shown.map(({ rows }) => rows));
   const days = view.days;
@@ -549,6 +564,12 @@ export function DaysTool({
             );
           })}
         </div>
+      )}
+      {all && days && isTimed(field) && all.undated > 0 && (
+        <p className={styles.aside}>
+          A time without its time zone is in the table under the day that it names. The bars and the
+          charts leave it out.
+        </p>
       )}
     </section>
   );

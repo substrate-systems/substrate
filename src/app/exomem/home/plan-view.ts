@@ -1,5 +1,5 @@
-import type { Field, Row } from "./collection-view";
-import { readable } from "./library-kinds";
+import { type Field, isDay, type Row } from "./collection-view";
+import { valueWord } from "./collection-words";
 
 /** Where an item of a plan stands, in the order that a plan is read in. */
 export const PLAN_GROUPS = [
@@ -31,8 +31,10 @@ export type Plan = Record<Standing, PlanItem[]>;
 const STATUSES = ["candidate", "planned", "active", "blocked", "waiting", "completed", "cancelled"];
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
-const dayOf = (value: unknown): string | null =>
-  /^\d{4}-\d{2}-\d{2}/.exec(text(value))?.[0] ?? null;
+const dayOf = (value: unknown): string | null => {
+  const day = text(value).slice(0, 10);
+  return isDay(day) ? day : null;
+};
 const between = (from: string, to: string) =>
   Math.round((Date.parse(to.slice(0, 10)) - Date.parse(from.slice(0, 10))) / 86_400_000);
 
@@ -71,7 +73,7 @@ export function planItem(row: Row, today: string): PlanItem {
   if (status === "cancelled") return as("dropped");
   if (values.lifecycle === "archived") return as("dropped", "put away");
   // A memory can have statuses of its own, and Home does not know which of them are finished.
-  if (unsure) return as("now", readable(status));
+  if (unsure) return as("now", valueWord(status, { type: "enum", unit: null }));
   if (to && to < today) {
     const late = between(to, today);
     return as("late", `${late} ${late === 1 ? "day" : "days"} late`);
@@ -122,7 +124,7 @@ export const nextItem = (plan: Plan): PlanItem | null =>
   plan.now[0] ??
   null;
 
-/** "1 under way, 18 to come, 2 ideas". */
+/** "1 under way, 18 to come, 2 ideas". What the line leaves out is named too. */
 export function planWords(plan: Plan): string {
   const parts: [number, string][] = [
     [plan.done.length, "done"],
@@ -131,6 +133,8 @@ export function planWords(plan: Plan): string {
     [plan.wait.length, "waiting"],
     [plan.next.length + plan.none.length, "to come"],
     [plan.idea.length, plan.idea.length === 1 ? "idea" : "ideas"],
+    [plan.area.length, plan.area.length === 1 ? "area" : "areas"],
+    [plan.dropped.length, "dropped"],
   ];
   return parts
     .filter(([number]) => number > 0)
@@ -177,8 +181,14 @@ export function goalsOf(items: readonly PlanItem[]): { goals: Goal[]; alone: Pla
   };
 }
 
-/** As many items as Home reads of one plan: three answers of the memory. */
-export const MOST_ITEMS = 600;
+/** As many items as Home reads of one plan. */
+const MOST_ITEMS = 600;
+/**
+ * How much of a plan the list of plans reads, and how much its own page. The memory limits the size
+ * of an answer, so items with long texts take more answers than their number says.
+ */
+export const IN_LIST = { most: MOST_ITEMS, answers: 4 };
+export const ON_PAGE = { most: MOST_ITEMS, answers: 20 };
 
 const PLAN_FIELDS: readonly [name: string, type: string][] = [
   ["title", "string"],
@@ -186,20 +196,24 @@ const PLAN_FIELDS: readonly [name: string, type: string][] = [
   ["priority", "enum"],
   ["window_start", "date"],
   ["window_end", "date"],
+  ["due", "date"],
   ["health", "enum"],
   ["kind", "enum"],
   ["horizon", "enum"],
   ["commitment", "enum"],
+  ["lifecycle", "enum"],
 ];
 /** Every item has these; the memory refuses a question about a field that no item holds. */
 const ALWAYS = new Set(["title", "status", "priority", "health", "kind", "horizon", "commitment"]);
 
-/** What the memory server puts beside them, and the one value that every open item shares. */
-const SERVERS = new Set(["id", "row_id", "changed", "lifecycle"]);
+/** What the memory server puts beside them. */
+const SERVERS = new Set(["id", "row_id", "changed"]);
 
 /** The fields of a plan, which the memory does not describe as it does a collection's. */
 export function planFields(rows: readonly Row[], named: readonly string[] = []): Field[] {
   const held = new Set([...named, ...rows.flatMap(({ values }) => Object.keys(values))]);
+  // Where nothing was put away, every item says the same there.
+  if (rows.every(({ values }) => values.lifecycle !== "archived")) held.delete("lifecycle");
   const known = PLAN_FIELDS.filter(([name]) => ALWAYS.has(name) || held.has(name));
   const others = [...held].filter(
     (name) => !SERVERS.has(name) && !PLAN_FIELDS.some(([each]) => each === name)
