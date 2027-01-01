@@ -107,7 +107,7 @@ Authorization loss SHALL clear that content instead of retaining it as an unreac
 
 #### Scenario: A request names an address that is no page
 
-- **WHEN** a request asks to read an address other than a memory address, a short id or a path
+- **WHEN** a request asks to read an address other than a memory address, a short id or a path, also with white space or a control character around it
 - **THEN** the bridge refuses it without calling the memory server
 
 #### Scenario: A rule releases only an excerpt
