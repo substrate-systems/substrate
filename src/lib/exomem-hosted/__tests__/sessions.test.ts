@@ -10,7 +10,6 @@ import {
   mintSessionMaterial,
   validatePublicAccessRequest,
   resolveExomemSession,
-  rotateResolvedSession,
   validateMutationRequest,
 } from "../sessions";
 import { digestSecret } from "../security";
@@ -20,21 +19,6 @@ const EXOMEM_SESSION_COOKIE = SESSION_COOKIE.name;
 const EXOMEM_CSRF_COOKIE = CSRF_COOKIE.name;
 
 describe("Exomem product sessions", () => {
-  it("caps rotated reviewer material at the resolved session expiry", async () => {
-    const material = await rotateResolvedSession(
-      {
-        id: "reviewer",
-        userId: "user",
-        tenantId: "tenant",
-        csrfDigest: Buffer.alloc(32),
-        expiresAt: "2026-10-01T00:00:00.000Z",
-        reviewerCredentialId: "credential",
-        reviewerCredentialKind: "cloud_provider_review",
-      },
-      { now: new Date("2026-09-30T00:00:00Z"), rotate: async () => ({ sessionId: "replacement" }) }
-    );
-    assert.equal(material.expiresAt.toISOString(), "2026-10-01T00:00:00.000Z");
-  });
   it("requires same-origin JSON before any access token can set cookies", () => {
     assert.doesNotThrow(() =>
       validatePublicAccessRequest(
@@ -119,39 +103,6 @@ describe("Exomem product sessions", () => {
     });
     assert.equal("sessionToken" in resolved, false);
     assert.equal(JSON.stringify(resolved).includes(sessionToken), false);
-  });
-
-  it("rotates by revoking the old row and storing only new digests", async () => {
-    let stored:
-      | {
-          sessionId: string;
-          sessionDigest: Buffer;
-          csrfDigest: Buffer;
-          expiresAt: Date;
-        }
-      | undefined;
-    const material = await rotateResolvedSession(
-      {
-        id: "session-old",
-        userId: "user-1",
-        tenantId: "tenant-1",
-        csrfDigest: Buffer.alloc(32),
-        expiresAt: "2026-07-13T00:00:00.000Z",
-      },
-      {
-        now: new Date("2026-07-12T12:00:00.000Z"),
-        randomBytes: (size) => Buffer.alloc(size, 0x62),
-        rotate: async (input) => {
-          stored = input;
-          return { sessionId: "session-new" };
-        },
-      }
-    );
-    assert.equal(stored?.sessionId, "session-old");
-    assert.deepEqual(stored?.sessionDigest, digestSecret(material.sessionToken));
-    assert.deepEqual(stored?.csrfDigest, digestSecret(material.csrfToken));
-    assert.equal(JSON.stringify(stored).includes(material.sessionToken), false);
-    assert.equal(JSON.stringify(stored).includes(material.csrfToken), false);
   });
 
   it("requires same Origin/Host and matching cookie/header/session CSRF", () => {

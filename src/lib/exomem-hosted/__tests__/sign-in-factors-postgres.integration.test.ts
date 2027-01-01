@@ -10,7 +10,6 @@ import {
   claimMagicLinkDelivery,
   createMagicAccessToken,
   markMagicLinkDeliverySent,
-  rotateExomemSessionAtomic,
   type ExomemSql,
 } from "../db";
 import { requestExomemEmailChange } from "../email-change";
@@ -111,10 +110,6 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
   }
 
   const refusedByTrigger = { code: "23514", constraint: "exomem_sessions_second_factor" };
-  const signInUnavailable = {
-    code: "SIGN_IN_UNAVAILABLE",
-    message: "Sign-in for this account is unavailable for now.",
-  };
 
   it("refuses an owner session from the emailed code alone for an account with a passkey, and allows one that names the passkey", async () => {
     await addPasskey();
@@ -301,50 +296,6 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
     );
     const changes = await pool.query("SELECT count(*)::int AS n FROM exomem_email_changes");
     assert.equal(changes.rows[0]!.n, 0);
-  });
-
-  it("rotates a passkey session with how it authenticated, and refuses to rotate a session from before the first factor", async () => {
-    const before = await insertSession(pool, []);
-    await addPasskey();
-    const passkeySession = await insertSession(pool, ["email_code", "passkey"]);
-    await pool.query(
-      `UPDATE exomem_sessions
-       SET authenticated_at = now() - interval '5 minutes', factor_checked_at = now(),
-           factor_check_misses = 2, sign_in_check_used_at = now()
-       WHERE id = $1`,
-      [passkeySession.rows[0]!.id]
-    );
-
-    const rotated = await rotateExomemSessionAtomic({
-      sessionId: passkeySession.rows[0]!.id,
-      sessionDigest: randomBytes(32),
-      csrfDigest: randomBytes(32),
-      expiresAt: new Date(Date.now() + 60 * 60_000),
-    });
-    assert.ok(rotated);
-    const pair = await pool.query(
-      `SELECT authenticated_at, auth_methods, factor_checked_at, factor_check_misses, sign_in_check_used_at
-       FROM exomem_sessions WHERE id = ANY($1::uuid[]) ORDER BY created_at, id`,
-      [[passkeySession.rows[0]!.id, rotated.sessionId]]
-    );
-    assert.equal(pair.rows.length, 2);
-    assert.deepEqual(pair.rows[0], pair.rows[1]);
-    assert.deepEqual(pair.rows[1]!.auth_methods, ["email_code", "passkey"]);
-    assert.equal(pair.rows[1]!.factor_check_misses, 2);
-
-    await assert.rejects(
-      rotateExomemSessionAtomic({
-        sessionId: before.rows[0]!.id,
-        sessionDigest: randomBytes(32),
-        csrfDigest: randomBytes(32),
-        expiresAt: new Date(Date.now() + 60 * 60_000),
-      }),
-      signInUnavailable
-    );
-    const kept = await pool.query("SELECT revoked_at FROM exomem_sessions WHERE id = $1", [
-      before.rows[0]!.id,
-    ]);
-    assert.equal(kept.rows[0]!.revoked_at, null, "a refused rotation revokes nothing");
   });
 
   it("prunes expired challenges, second steps, email checks, recovery sessions and unconfirmed apps, and keeps live ones", async () => {

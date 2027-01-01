@@ -1024,25 +1024,6 @@ export async function pruneExpiredInviteCodes(limit = 1_000): Promise<number> {
   return rows.length;
 }
 
-/**
- * Throws `signInUnavailable` when an owner session with these sign-in methods must not be created
- * for the tenant: it holds a passkey or an authenticator app and the methods name neither, or it
- * is pending enrolment. The caller must already hold the tenant row `FOR UPDATE`, taken in an
- * earlier statement of its transaction, so a recovery or an enrolment cannot slip in between.
- * The session trigger enforces the same rule (migration 0112); this check gives the readable answer.
- */
-export async function refuseAccountNeedingFactor(
-  tx: ExomemSql,
-  tenantId: string,
-  methods: readonly string[] = []
-): Promise<void> {
-  const { rows } = await tx`
-    /* exomem:owner-session-refused */
-    SELECT exomem_owner_session_refused(${tenantId}::uuid, ${[...methods]}::text[]) AS refused
-  `;
-  if (rows[0]?.refused === true) throw exomemErrors.signInUnavailable();
-}
-
 /** Whether the tenant is pending enrolment, and whether it holds a factor the session rule counts. */
 export async function readOwnerFactorState(
   tx: ExomemSql,
@@ -1282,16 +1263,6 @@ export async function revokeExomemSession(sessionId: string): Promise<void> {
   `;
 }
 
-export async function revokeTenantSessions(tenantId: string): Promise<number> {
-  const { rowCount } = await sql`
-    /* exomem:revoke-tenant-sessions */
-    UPDATE exomem_sessions
-    SET revoked_at = COALESCE(revoked_at, now())
-    WHERE tenant_id = ${tenantId} AND revoked_at IS NULL
-  `;
-  return rowCount ?? 0;
-}
-
 export async function createDeletionConfirmationToken(input: {
   userId: string;
   tenantId: string;
@@ -1440,73 +1411,6 @@ export async function consumeDeletionConfirmationAtomic(
     SELECT consumed.id FROM consumed JOIN tenant_gated ON tenant_gated.id = consumed.tenant_id
   `;
   return rows.length > 0;
-}
-
-export async function rotateExomemSessionAtomic(input: {
-  sessionId: string;
-  sessionDigest: Buffer;
-  csrfDigest: Buffer;
-  expiresAt: Date;
-}): Promise<{ sessionId: string } | null> {
-  return withExomemTransaction(async (tx) => {
-    const locked = await tx`
-      SELECT tenant.id, session.auth_methods
-      FROM exomem_tenants AS tenant JOIN exomem_sessions AS session ON session.tenant_id = tenant.id
-      WHERE session.id = ${input.sessionId}::uuid FOR UPDATE OF tenant
-    `;
-    const lockedSession = locked.rows[0] as { id: string; auth_methods: string[] } | undefined;
-    if (!lockedSession) return null;
-    // The replacement keeps the session's methods, so a session from before the account's first
-    // factor cannot rotate into a new owner session.
-    await refuseAccountNeedingFactor(tx, lockedSession.id, lockedSession.auth_methods);
-    const { rows } = await tx`
-    /* exomem:rotate-session */
-    WITH previous AS (
-      UPDATE exomem_sessions
-      SET revoked_at = now()
-      WHERE id = ${input.sessionId}
-        AND revoked_at IS NULL
-        AND expires_at > now()
-        AND (reviewer_credential_id IS NULL OR EXISTS (
-          SELECT 1 FROM exomem_marketplace_reviewer_credentials AS credential
-          WHERE credential.id = exomem_sessions.reviewer_credential_id
-            AND credential.revoked_at IS NULL AND credential.expires_at > now()
-            AND (credential.credential_kind <> 'cloud_provider_review' OR (
-              ${marketplaceReviewerAccessEnabled()}
-              AND exomem_cloud_reviewer_authorized(credential.id, exomem_sessions.tenant_id, exomem_sessions.user_id, NULL)
-            ))
-        ))
-      RETURNING id, user_id, tenant_id, reviewer_credential_id, candidate_id, assignment_id,
-        assignment_generation, staged_client_release_id, oauth_client_id,
-        authenticated_at, auth_methods, sign_in_check_used_at, factor_checked_at, factor_check_misses
-    ),
-    replacement AS (
-      -- How the session authenticated carries over, so a rotation regains no mailbox proof, no
-      -- factor check and no spent budget, and the session trigger sees the original methods.
-      INSERT INTO exomem_sessions (
-        user_id, tenant_id, session_digest, csrf_digest,
-        expires_at, rotated_from_session_id, reviewer_credential_id, candidate_id, assignment_id,
-        assignment_generation, staged_client_release_id, oauth_client_id,
-        authenticated_at, auth_methods, sign_in_check_used_at, factor_checked_at, factor_check_misses
-      )
-      SELECT previous.user_id,
-             previous.tenant_id,
-             ${input.sessionDigest},
-             ${input.csrfDigest},
-             LEAST(${input.expiresAt.toISOString()}, credential.expires_at),
-             previous.id, previous.reviewer_credential_id, previous.candidate_id, previous.assignment_id,
-             previous.assignment_generation, previous.staged_client_release_id, previous.oauth_client_id,
-             previous.authenticated_at, previous.auth_methods, previous.sign_in_check_used_at,
-             previous.factor_checked_at, previous.factor_check_misses
-      FROM previous
-      LEFT JOIN exomem_marketplace_reviewer_credentials AS credential ON credential.id = previous.reviewer_credential_id
-      RETURNING id
-    )
-    SELECT id FROM replacement
-  `;
-    const row = rows[0] as { id: string } | undefined;
-    return row ? { sessionId: row.id } : null;
-  });
 }
 
 export type OwnerTenant = {

@@ -5,7 +5,6 @@ import { OWNER_SIGN_IN_TTL_MS } from "@/lib/exomem/access-limits";
 import {
   findExomemSessionByDigest,
   revokeExomemSession,
-  rotateExomemSessionAtomic,
   type ExomemSessionRow,
 } from "./db";
 import type { CookieMove } from "./cookie-path-move";
@@ -275,28 +274,4 @@ export async function revokeResolvedSession(
   revoke: typeof revokeExomemSession = revokeExomemSession
 ): Promise<void> {
   await revoke(session.id);
-}
-
-export async function rotateResolvedSession(
-  session: ExomemSessionContext,
-  options: {
-    now?: Date;
-    randomBytes?: RandomBytesSource;
-    rotate?: typeof rotateExomemSessionAtomic;
-  } = {}
-): Promise<SessionMaterial> {
-  const material = mintSessionMaterial(options);
-  if (session.reviewerCredentialId) {
-    material.expiresAt = new Date(
-      Math.min(material.expiresAt.getTime(), new Date(session.expiresAt).getTime())
-    );
-  }
-  const row = await (options.rotate ?? rotateExomemSessionAtomic)({
-    sessionId: session.id,
-    sessionDigest: material.sessionDigest,
-    csrfDigest: material.csrfDigest,
-    expiresAt: material.expiresAt,
-  });
-  if (!row) throw exomemErrors.sessionInvalid();
-  return material;
 }
