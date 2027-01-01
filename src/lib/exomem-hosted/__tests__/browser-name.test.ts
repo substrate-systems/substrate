@@ -45,6 +45,16 @@ describe("the name of a browser in the new-browser email", () => {
     }
   });
 
+  // The library names these. The owner could take one for an app that they connected.
+  it("names no crawler and no AI agent", () => {
+    for (const userAgent of [
+      "Claude-User/1.0",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko; compatible; ChatGPT-User/1.0; +https://openai.com/bot)",
+    ]) {
+      assert.equal(browserName(userAgent), null, userAgent);
+    }
+  });
+
   it("reads only the start of a very long header", () => {
     const started = performance.now();
     assert.equal(browserName(`${"x".repeat(1_000_000)} Firefox/140.0`), null);

@@ -3,6 +3,17 @@
 
 SET LOCAL lock_timeout = '5s';
 
+-- A browser that signed in before this migration proves it with its sign-in device cookie, which
+-- holds the time of its issue. The accounts of today accept such a cookie up to now. Later accounts
+-- hold NULL, and so does an account that forgot its browsers: their cookies prove nothing here.
+-- Device cookies last 400 days, so the column and its rule can go 400 days after the release.
+-- This stands before the new table, whose reference takes a weaker lock on exomem_tenants. Taking
+-- the strongest lock first leaves no order in which a sign-in and this migration wait for each other.
+ALTER TABLE exomem_tenants
+  ADD COLUMN device_cookie_counts_until timestamptz DEFAULT now();
+ALTER TABLE exomem_tenants
+  ALTER COLUMN device_cookie_counts_until DROP DEFAULT;
+
 CREATE TABLE exomem_recorded_browsers (
   tenant_id uuid NOT NULL REFERENCES exomem_tenants(id) ON DELETE CASCADE,
   browser_digest bytea NOT NULL CHECK (octet_length(browser_digest) = 32),
@@ -13,15 +24,6 @@ CREATE TABLE exomem_recorded_browsers (
 -- For the prune of rows without a sign-in for 400 days.
 CREATE INDEX exomem_recorded_browsers_last_signed_in_idx
   ON exomem_recorded_browsers (last_signed_in_at);
-
--- A browser that signed in before this migration proves it with its sign-in device cookie, which
--- holds the time of its issue. The accounts of today accept such a cookie up to now. Later accounts
--- hold NULL, and so does an account that forgot its browsers: their cookies prove nothing here.
--- Device cookies last 400 days, so the column and its rule can go 400 days after the release.
-ALTER TABLE exomem_tenants
-  ADD COLUMN device_cookie_counts_until timestamptz DEFAULT now();
-ALTER TABLE exomem_tenants
-  ALTER COLUMN device_cookie_counts_until DROP DEFAULT;
 
 ALTER TABLE exomem_email_outbox DROP CONSTRAINT exomem_email_outbox_kind_check;
 ALTER TABLE exomem_email_outbox ADD CONSTRAINT exomem_email_outbox_kind_check CHECK (

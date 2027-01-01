@@ -95,7 +95,7 @@ async function seedOwner(input: { timeZone?: string; reviewer?: boolean } = {}):
 const signIn = (
   owner: Owner,
   browser: SigningInBrowser = testBrowser(),
-  more: { admission?: true; timeZoneBefore?: string | null } = {}
+  more: { opensAccount?: boolean; timeZoneBefore?: string | null } = {}
 ) =>
   interactiveTransaction(async (tx) => {
     await tx`SELECT 1 FROM exomem_tenants WHERE id = ${owner.tenantId}::uuid FOR UPDATE`;
@@ -228,10 +228,10 @@ describe("recorded browsers on PostgreSQL", { skip: !databaseUrl }, () => {
   });
 
   describe("which sign-in sends the email", () => {
-    it("sends none at the account's admission, nor from a recorded browser, whose record each sign-in renews", async () => {
+    it("sends none when the sign-in opens the account, nor from a recorded browser, whose record each sign-in renews", async () => {
       const owner = await seedOwner();
       const browser = testBrowser();
-      await signIn(owner, browser, { admission: true });
+      await signIn(owner, browser, { opensAccount: true });
       await pool.query(
         "UPDATE exomem_recorded_browsers SET last_signed_in_at = now() - interval '399 days' WHERE tenant_id = $1",
         [owner.tenantId]
@@ -267,6 +267,22 @@ describe("recorded browsers on PostgreSQL", { skip: !databaseUrl }, () => {
       assert.equal((await emails(ownerOfToday)).length, 2, "another account's cookie");
       await signIn(later, testBrowser(cookie(later.tenantId, before)));
       assert.equal((await emails(later)).length, 1, "an account from after the release");
+    });
+
+    it("accepts no device cookie from before a recovery or a reset that came before the release", async () => {
+      const owner = await seedOwner();
+      const recoveredAt = new Date(Math.floor((Date.now() - DAY) / 1000) * 1000 + 500);
+      await pool.query(
+        "UPDATE exomem_tenants SET device_cookie_counts_until = now(), recovered_at = $2 WHERE id = $1",
+        [owner.tenantId, recoveredAt]
+      );
+      const signedInAt = (now: Date) =>
+        testBrowser({ deviceCookie: mintSignInDeviceCookie(owner.tenantId, { now }) });
+      // The cookie counts whole seconds, so this one says half a second before the recovery.
+      await signIn(owner, signedInAt(recoveredAt));
+      assert.deepEqual(await emails(owner), [], "the browser that the owner came back with");
+      await signIn(owner, signedInAt(new Date(recoveredAt.getTime() - 1_000)));
+      assert.equal((await emails(owner)).length, 1, "a browser that the recovery signed out");
     });
 
     it("records one browser of two accounts as two rows that cannot be matched, and tells both owners", async () => {
@@ -436,7 +452,7 @@ describe("recorded browsers on PostgreSQL", { skip: !databaseUrl }, () => {
     });
   });
 
-  it("signs in all the same when the record fails, logs it without content, and tells the owner at the next sign-in", async () => {
+  it("signs in all the same when the record fails, logs the kind of error and no content, and tells the owner at the next sign-in", async () => {
     const owner = await seedOwner();
     const browser = testBrowser({ userAgent: FIREFOX_ON_LINUX });
     const events: string[] = [];
@@ -466,6 +482,11 @@ describe("recorded browsers on PostgreSQL", { skip: !databaseUrl }, () => {
     assert.equal(await liveSessions(owner), 2);
     assert.deepEqual(await browserRows(owner), []);
     assert.equal(events.length, 2);
+    // The SQLSTATE of a missing table, then the class of an error that is not PostgreSQL's.
+    assert.deepEqual(
+      events.map((line) => (JSON.parse(line) as { reason?: string }).reason),
+      ["42P01", "ExomemHostedError"]
+    );
     for (const line of events) {
       assert.match(line, /access\.recorded_browser\.failed/);
       assert.ok(!line.includes(browser.token) && !line.includes("Firefox"), line);
@@ -566,29 +587,30 @@ describe("recorded browsers on PostgreSQL", { skip: !databaseUrl }, () => {
       assert.deepEqual(await accessTo(other.owner), otherBefore);
     });
 
-    it("forgets every browser except the one that asks, and the proof by an old device cookie", async () => {
+    it("keeps only the browser that asks, under a new token, and ends the proof by an old device cookie", async () => {
       const owner = await seedOwner();
       await pool.query(
         "UPDATE exomem_tenants SET device_cookie_counts_until = now() WHERE id = $1",
         [owner.tenantId]
       );
       const asking = testBrowser();
-      await signIn(owner, asking, { admission: true });
-      const [kept] = await browserRows(owner);
+      await signIn(owner, asking, { opensAccount: true });
+      const [held] = await browserRows(owner);
       const stranger = testBrowser();
       await signIn(owner, stranger);
 
-      await signOutEverywhere(await ownerSession(owner), asking);
-      assert.deepEqual(
-        (await browserRows(owner)).map((row) => row.digest),
-        [kept!.digest]
-      );
+      const { browserToken } = await signOutEverywhere(await ownerSession(owner), asking);
+      const kept = await browserRows(owner);
+      assert.equal(kept.length, 1);
+      assert.notEqual(kept[0]!.digest, held!.digest);
       const told = (await emails(owner)).length;
-      await signIn(owner, asking);
+      await signIn(owner, { ...asking, token: browserToken });
       assert.equal((await emails(owner)).length, told, "the asking browser signs in silently");
+      await signIn(owner, asking);
+      assert.equal((await emails(owner)).length, told + 1, "a copy of its former token is new");
       const old = mintSignInDeviceCookie(owner.tenantId, { now: new Date(Date.now() - DAY) });
       await signIn(owner, { ...stranger, deviceCookie: old });
-      assert.equal((await emails(owner)).length, told + 1, "the stranger's browser is new again");
+      assert.equal((await emails(owner)).length, told + 2, "the stranger's browser is new again");
     });
 
     it("records no asking browser that no sign-in recorded", async () => {

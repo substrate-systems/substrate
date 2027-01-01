@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { accessErrorResponse, emitAccessEvent, newRequestId } from "@/lib/exomem-hosted/http";
-import { signingInBrowser } from "@/lib/exomem-hosted/recorded-browsers";
+import { setRecordedBrowserCookie, signingInBrowser } from "@/lib/exomem-hosted/recorded-browsers";
 import {
   clearSessionCookies,
   resolveExomemSession,
@@ -20,7 +20,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   try {
     const session = await resolveExomemSession(request);
     validateMutationRequest(request, session);
-    await signOutEverywhere(session, signingInBrowser(request));
+    const { browserToken } = await signOutEverywhere(session, signingInBrowser(request));
     const response = NextResponse.json(
       { success: true, status: "signed_out", requestId },
       { status: 200, headers: { "cache-control": "no-store" } }
@@ -28,6 +28,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     // The sign-in device cookie stays, unlike at an ordinary sign-out: the owner comes back here to
     // repair the account, and a stranger must not use up their tries at a code meanwhile.
     clearSessionCookies(response, request);
+    setRecordedBrowserCookie(response, browserToken);
     emitAccessEvent({
       event: "access.sign_out_everywhere.succeeded",
       outcome: "succeeded",

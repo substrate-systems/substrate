@@ -15,11 +15,15 @@ const MAX_USER_AGENT_LENGTH = 512;
 const BROWSER_NAMES = new Set(Object.values(Bowser.BROWSER_MAP));
 const SYSTEM_NAMES = new Set(Object.values(Bowser.OS_MAP));
 
-/** Null when the library does not know the browser. */
+/**
+ * Null when the library does not know the browser, and for a crawler or an AI agent. Its lists hold
+ * those too, and "ClaudeBot signed in" would read like the owner's own connected app.
+ */
 export function browserName(userAgent: string | null): string | null {
   const header = userAgent?.slice(0, MAX_USER_AGENT_LENGTH);
   if (!header) return null;
-  const { browser, os } = Bowser.parse(header);
+  const { browser, os, platform } = Bowser.parse(header);
+  if (platform.type === Bowser.PLATFORMS_MAP.bot) return null;
   if (!browser.name || !BROWSER_NAMES.has(browser.name)) return null;
   // "Samsung Internet for Android" names its system already.
   const system =

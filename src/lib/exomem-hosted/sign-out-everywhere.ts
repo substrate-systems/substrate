@@ -1,7 +1,11 @@
 /** "Sign out everywhere" in Home's settings (the OpenSpec change `email-owner-on-new-browser`). */
 
 import { withExomemTransaction } from "./db";
-import { forgetOtherBrowsers, type SigningInBrowser } from "./recorded-browsers";
+import {
+  forgetOtherBrowsers,
+  replaceBrowserToken,
+  type SigningInBrowser,
+} from "./recorded-browsers";
 import type { ExomemSessionContext } from "./sessions";
 import { keepOnlySession, lockFactorAccount } from "./sign-in-factor-state";
 
@@ -9,7 +13,7 @@ import { keepOnlySession, lockFactorAccount } from "./sign-in-factor-state";
  * Ends everything that signs somebody in to the account or is about to: every owner session, the
  * asking one too, app approvals that no app has exchanged, unused emailed codes, second steps in
  * progress and a pending change of the address. It forgets every recorded browser except the one
- * that asks.
+ * that asks, and that one gets a new token, which the caller sets in its cookie.
  *
  * All of it runs in one transaction under the account's row lock. A sign-in, a consent and a code
  * exchange take that lock too, so each one finishes before this and ends here, or finds its code
@@ -18,9 +22,9 @@ import { keepOnlySession, lockFactorAccount } from "./sign-in-factor-state";
 export async function signOutEverywhere(
   session: ExomemSessionContext,
   browser: Pick<SigningInBrowser, "token">
-): Promise<void> {
+): Promise<{ browserToken: string }> {
   const { tenantId } = session;
-  await withExomemTransaction(async (tx) => {
+  return withExomemTransaction(async (tx) => {
     // Refuses a reviewer, and a session that ended while this request waited for the lock.
     await lockFactorAccount(tx, {
       kind: "owner",
@@ -45,5 +49,6 @@ export async function signOutEverywhere(
       DELETE FROM exomem_email_changes WHERE tenant_id = ${tenantId}::uuid
     `;
     await forgetOtherBrowsers(tx, tenantId, browser);
+    return { browserToken: await replaceBrowserToken(tx, tenantId, browser) };
   });
 }

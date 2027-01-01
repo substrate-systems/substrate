@@ -242,7 +242,7 @@ export type RedeemCloudInviteInput = {
   monthlyUpdateEmail?: boolean;
   /** The second step's factor check, when an existing owner with a factor completes it here. */
   ownerFactorCheck?: OwnerFactorCheck;
-  /** Recorded without an email: the admission opens the account. */
+  /** Recorded without an email, unless the account exists already (`accountBefore`). */
   browser?: SigningInBrowser;
 };
 
@@ -421,7 +421,7 @@ export async function redeemCloudInviteAtomic(
     const session = sessionResult.rows[0] as { id: string } | undefined;
     if (!session) throw exomemErrors.accessTokenInvalid();
     if (input.browser) {
-      await recordBrowserSignIn(tx, { tenantId, browser: input.browser, admission: true });
+      await recordBrowserSignIn(tx, { tenantId, browser: input.browser, ...accountBefore(existing) });
     }
 
     const consumedResult = await tx`
@@ -443,6 +443,9 @@ export async function redeemCloudInviteAtomic(
 }
 
 const REFUSED = Symbol("cloud-readmission-refused");
+
+/** The owner's account from before this admission, as it was under its lock. */
+type ExistingCloudTenant = { id: string; deleted: boolean; timeZone: string | null };
 
 /**
  * Every account block bars Cloud admission except the one the hosted alpha's
@@ -490,9 +493,9 @@ async function lockExistingCloudTenant(
   tx: ExomemSql,
   ownerUserId: string,
   reviewerPurpose: boolean
-): Promise<{ id: string } | undefined | typeof REFUSED> {
+): Promise<ExistingCloudTenant | undefined | typeof REFUSED> {
   const { rows } = await tx`
-    SELECT tenant.id, tenant.status, tenant.marketplace_reviewer_purpose,
+    SELECT tenant.id, tenant.status, tenant.time_zone, tenant.marketplace_reviewer_purpose,
            entitlement.source_state, entitlement.provider_subscription_ref,
            EXISTS (
              SELECT 1 FROM exomem_cloud_cells AS cell
@@ -507,6 +510,7 @@ async function lockExistingCloudTenant(
     | {
         id: string;
         status: string;
+        time_zone: string | null;
         marketplace_reviewer_purpose: boolean;
         source_state: string | null;
         provider_subscription_ref: string | null;
@@ -522,8 +526,20 @@ async function lockExistingCloudTenant(
   if (liveSubscription) return REFUSED;
   const prePayment =
     row.source_state === "awaiting_checkout" || row.source_state === "checkout_pending";
-  if (row.status === "deleted" || prePayment) return { id: row.id };
+  const deleted = row.status === "deleted";
+  if (deleted || prePayment) return { id: row.id, deleted, timeZone: row.time_zone };
   return REFUSED;
+}
+
+/**
+ * What the check for a new browser needs to know. An invitation opens a new account or a deleted
+ * one. An account that was never paid for exists already, so a new browser there sends the email,
+ * with the time in the zone from before this admission.
+ */
+function accountBefore(existing: ExistingCloudTenant | undefined) {
+  return existing && !existing.deleted
+    ? { timeZoneBefore: existing.timeZone }
+    : { opensAccount: true };
 }
 
 export type RedeemedCloudBrowserAccess = RedeemedCloudAccess & SessionMaterial;
@@ -786,7 +802,7 @@ export async function admitFirstCloudOAuthInviteAtomic(input: {
       const session = sessionResult.rows[0] as { id: string } | undefined;
       if (!session) throw new CloudOAuthAdmissionRejected();
       if (input.browser) {
-        await recordBrowserSignIn(tx, { tenantId, browser: input.browser, admission: true });
+        await recordBrowserSignIn(tx, { tenantId, browser: input.browser, ...accountBefore(existing) });
       }
 
       if (!isComplimentary) {

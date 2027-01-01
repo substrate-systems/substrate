@@ -4,8 +4,10 @@
  *
  * A browser holds a random token in a cookie that outlives sign-out. The account keeps a digest of
  * it, so the next sign-in finds the browser on record. The token is no credential: it signs nobody
- * in, and no check or limit reads it. A caller who sends a token of their own choice gains nothing,
- * because it is recorded only by their own sign-in, and that sign-in sends the email.
+ * in, and no check or limit reads it. A token of the caller's own choice is recorded only by a
+ * sign-in, and that sign-in sends the email. A token copied from the owner's browser, or planted
+ * there before the owner signs in, does keep a later sign-in elsewhere silent, until "Sign out
+ * everywhere" replaces it.
  */
 
 import { createHash, randomUUID } from "node:crypto";
@@ -60,11 +62,16 @@ export function signingInBrowser(request: Request): SigningInBrowser {
 
 /** Gives the browser its token, or renews it, in the answer to a sign-in. No sign-out clears it. */
 export function applyRecordedBrowserCookie(response: NextResponse, request: Request): void {
-  response.cookies.set(RECORDED_BROWSER_COOKIE.name, signingInBrowser(request).token, {
+  setRecordedBrowserCookie(response, signingInBrowser(request).token);
+}
+
+export function setRecordedBrowserCookie(response: NextResponse, token: string): void {
+  response.cookies.set(RECORDED_BROWSER_COOKIE.name, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
-    path: "/",
+    // Both API prefixes lie under it, and every route that signs an owner in.
+    path: "/api",
     maxAge: RECORDED_BROWSER_DAYS * 24 * 60 * 60,
   });
 }
@@ -77,8 +84,8 @@ function browserDigest(tenantId: string, token: string): Buffer {
 type BrowserSignIn = {
   tenantId: string;
   browser: SigningInBrowser;
-  /** The sign-in opens the account or admits it by invitation, so it sends no email. */
-  admission?: true;
+  /** The sign-in opens the account, or a deleted one again, so it sends no email. */
+  opensAccount?: boolean;
   /** The account's time zone from before the sign-in, where the sign-in overwrites it. */
   timeZoneBefore?: string | null;
 };
@@ -88,23 +95,32 @@ type BrowserSignIn = {
  * transaction that inserts the session, under the account's row lock. So a crash cannot lose the
  * warning, and two sign-ins at once count the limit one after the other.
  *
- * An error here never fails the sign-in: it rolls back to the savepoint and logs an event without
- * content. The browser stays unrecorded, so its next sign-in sends the email.
+ * An error here never fails the sign-in: it rolls back to the savepoint and logs an event with the
+ * kind of error and nothing else of it. The browser stays unrecorded, so its next sign-in sends the
+ * email.
  */
 export async function recordBrowserSignIn(tx: ExomemSql, signIn: BrowserSignIn): Promise<void> {
   await tx`SAVEPOINT exomem_recorded_browser`;
   try {
     await recordBrowser(tx, signIn);
     await tx`RELEASE SAVEPOINT exomem_recorded_browser`;
-  } catch {
+  } catch (error) {
     await tx`ROLLBACK TO SAVEPOINT exomem_recorded_browser`;
     emitAccessEvent({
       event: "access.recorded_browser.failed",
       outcome: "failed",
       tenantId: signIn.tenantId,
       errorCode: "INTERNAL_ERROR",
+      reason: errorKind(error),
     });
   }
+}
+
+/** PostgreSQL's SQLSTATE, or the name of any other error's class. Its message could hold content. */
+function errorKind(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)) return code;
+  return error instanceof Error ? error.name : "unknown";
 }
 
 type BrowserAccount = {
@@ -132,10 +148,16 @@ async function recordBrowser(tx: ExomemSql, signIn: BrowserSignIn): Promise<void
     /* exomem:new-browser-account */
     SELECT owner.email::text AS email, tenant.time_zone, tenant.email_scheme, tenant.theme_choice,
            tenant.marketplace_reviewer_purpose AS reviewer,
-           COALESCE(${issuedAt?.toISOString() ?? null}::timestamptz < tenant.device_cookie_counts_until, false)
-             AS signed_in_before_release
+           COALESCE(
+             device.issued_at < tenant.device_cookie_counts_until
+               -- A recovery or a reset before the release signed every browser out. The cookie
+               -- counts whole seconds.
+               AND (tenant.recovered_at IS NULL OR device.issued_at >= date_trunc('second', tenant.recovered_at)),
+             false
+           ) AS signed_in_before_release
     FROM exomem_tenants AS tenant
     JOIN exomem_users AS owner ON owner.id = tenant.owner_user_id
+    CROSS JOIN (SELECT ${issuedAt?.toISOString() ?? null}::timestamptz AS issued_at) AS device
     WHERE tenant.id = ${tenantId}::uuid
   `;
   const account = read.rows[0] as BrowserAccount | undefined;
@@ -156,7 +178,7 @@ async function recordBrowser(tx: ExomemSql, signIn: BrowserSignIn): Promise<void
     /* exomem:record-browser */
     INSERT INTO exomem_recorded_browsers (tenant_id, browser_digest) VALUES (${tenantId}::uuid, ${digest})
   `;
-  if (signIn.admission || account.signed_in_before_release) return;
+  if (signIn.opensAccount || account.signed_in_before_release) return;
   await queueNewBrowserEmail(tx, {
     tenantId,
     account,
@@ -262,4 +284,23 @@ export async function forgetOtherBrowsers(
     UPDATE exomem_tenants SET device_cookie_counts_until = NULL
     WHERE id = ${tenantId}::uuid AND device_cookie_counts_until IS NOT NULL
   `;
+}
+
+/**
+ * Gives the asking browser a new token, so a copy of the one that it holds proves nothing any more.
+ * Its row moves to the new token; a browser without a row still gets none. Returns the token for the
+ * answer's cookie. The caller holds the account's row lock.
+ */
+export async function replaceBrowserToken(
+  tx: ExomemSql,
+  tenantId: string,
+  asking: Pick<SigningInBrowser, "token">
+): Promise<string> {
+  const token = generateExternalToken();
+  await tx`
+    /* exomem:replace-browser-token */
+    UPDATE exomem_recorded_browsers SET browser_digest = ${browserDigest(tenantId, token)}
+    WHERE tenant_id = ${tenantId}::uuid AND browser_digest = ${browserDigest(tenantId, asking.token)}
+  `;
+  return token;
 }

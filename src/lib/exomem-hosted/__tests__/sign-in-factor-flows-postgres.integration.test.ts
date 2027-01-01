@@ -1977,10 +1977,16 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         enrolled.secretText,
         again.secretText,
       ];
-      // Timestamps are left out: their microseconds could spell a six-digit code by chance.
-      const columns = await pool.query<{ table_name: string; column_name: string }>(
-        `SELECT table_name, column_name FROM information_schema.columns
-         WHERE table_schema = current_schema() AND data_type NOT LIKE 'timestamp%'
+      // Timestamps and random ids are left out: their digits could spell a six-digit code by chance.
+      // So could the hex text of random bytes: a bytea column is searched for the code's own bytes.
+      const columns = await pool.query<{
+        table_name: string;
+        column_name: string;
+        data_type: string;
+      }>(
+        `SELECT table_name, column_name, data_type FROM information_schema.columns
+         WHERE table_schema = current_schema()
+           AND data_type NOT LIKE 'timestamp%' AND data_type <> 'uuid'
            AND table_name = ANY($1::text[])`,
         [
           [
@@ -2000,10 +2006,15 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       );
       assert.ok(columns.rows.length > 50);
       const holders: string[] = [];
-      for (const { table_name, column_name } of columns.rows) {
+      for (const { table_name, column_name, data_type } of columns.rows) {
+        const held =
+          data_type === "bytea"
+            ? `position(convert_to(secret.plaintext, 'UTF8') IN "${column_name}") > 0`
+            : `"${column_name}"::text LIKE '%' || secret.plaintext || '%'`;
         const found = await pool.query<{ n: number }>(
-          `SELECT count(*)::int AS n FROM "${table_name}" WHERE "${column_name}"::text LIKE ANY ($1::text[])`,
-          [plaintexts.map((text) => `%${text}%`)]
+          `SELECT count(*)::int AS n FROM "${table_name}"
+           WHERE EXISTS (SELECT 1 FROM unnest($1::text[]) AS secret(plaintext) WHERE ${held})`,
+          [plaintexts]
         );
         if (found.rows[0]!.n > 0) holders.push(`${table_name}.${column_name}`);
       }
@@ -2026,7 +2037,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
     async function recordedBrowser() {
       const browser = testBrowser();
       await interactiveTransaction((tx) =>
-        recordBrowserSignIn(tx, { tenantId: TENANT, browser, admission: true })
+        recordBrowserSignIn(tx, { tenantId: TENANT, browser, opensAccount: true })
       );
       return browser;
     }

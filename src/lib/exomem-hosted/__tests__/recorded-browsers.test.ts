@@ -33,7 +33,7 @@ describe("the browser of a sign-in", () => {
     applyRecordedBrowserCookie(response, request);
     const cookie = response.headers.get("set-cookie")!;
     assert.match(cookie, new RegExp(`^evermatter_recorded_browser=${TOKEN};`));
-    assert.match(cookie, /Path=\/;/);
+    assert.match(cookie, /Path=\/api;/);
     assert.match(cookie, /Max-Age=34560000/);
     assert.match(cookie, /HttpOnly/i);
     assert.match(cookie, /SameSite=lax/i);
