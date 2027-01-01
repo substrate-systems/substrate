@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/exomem/Button";
 import type { LibraryPages, LibraryView } from "@/lib/exomem-hosted/cloud-library";
 import { count } from "./home-format";
@@ -335,21 +335,86 @@ export function PageList({
     { view, ...(query && { query }), ...(mark && { continuation: mark }) },
     { refresh: marks.length === 0 }
   );
-  const waiting = query ? "Searching your memory…" : "Still loading…";
-  if (read.state === "loading")
-    return (
-      <div aria-busy="true">
-        <StillLoading>{waiting}</StillLoading>
-        <ListPlaceholder look={look} />
-      </div>
-    );
-  if (read.state === "failed") return <OutOfReach what={what} again={read.again} />;
-  const { hits, continuation, partial, cutOff } = read.value;
+  const box = useRef<HTMLDivElement>(null);
+  /** To another page of the list: the eye and the keyboard go to where it begins. */
+  const turn = (to: string[]) => {
+    setMarks(to);
+    box.current?.focus({ preventScroll: true });
+    box.current?.scrollIntoView({ block: "start" });
+  };
+  const next = read.state === "live" ? read.value.continuation : null;
+  const hits = read.state === "live" ? read.value.hits : [];
   const first = marks.length * PAGE_SIZE + 1;
   const last = first + hits.length - 1;
-  const known = total !== null && !partial && total >= last && !query;
+  const known = read.state === "live" && !read.value.partial && total !== null && total >= last;
   return (
-    <div>
+    <div
+      ref={box}
+      className={styles.list}
+      role="region"
+      aria-label={query ? "What was found" : what}
+      aria-busy={read.state === "loading"}
+      tabIndex={-1}
+    >
+      {read.state === "loading" ? (
+        <>
+          <StillLoading>{query ? "Searching your memory…" : "Still loading…"}</StillLoading>
+          <ListPlaceholder look={look} />
+        </>
+      ) : read.state === "failed" ? (
+        <OutOfReach what={what} again={read.again} />
+      ) : (
+        <LivePart
+          read={read.value}
+          look={look}
+          folders={folders}
+          none={query ? "Nothing found." : empty}
+        />
+      )}
+      {(marks.length > 0 || next) && (
+        <nav className={styles.pager} aria-label="Pages of this list">
+          <button
+            type="button"
+            aria-label="Previous page"
+            disabled={marks.length === 0}
+            onClick={() => turn(marks.slice(0, -1))}
+          >
+            <Arrow back />
+          </button>
+          <span aria-current="page">{count(marks.length + 1)}</span>
+          <button
+            type="button"
+            aria-label="Next page"
+            disabled={!next}
+            onClick={() => next && turn([...marks, next])}
+          >
+            <Arrow />
+          </button>
+          {hits.length > 0 && (
+            <span className={styles.small}>
+              {count(first)} to {count(last)}
+              {known && !query && ` of ${count(total)}`}
+            </span>
+          )}
+        </nav>
+      )}
+    </div>
+  );
+}
+
+function LivePart({
+  read: { hits, partial, cutOff },
+  look,
+  folders,
+  none,
+}: {
+  read: LibraryPages;
+  look: Look;
+  folders: Folders;
+  none: string;
+}) {
+  return (
+    <>
       {/* The room of the waiting line, so that the list stands where its grey stood. */}
       <p className={styles.late} role="status">
         {partial
@@ -361,38 +426,9 @@ export function PageList({
       {hits.length > 0 ? (
         <Entries hits={hits} look={look} folders={folders} />
       ) : (
-        <p className={styles.empty}>
-          {partial || cutOff ? "Nothing to show here." : query ? "Nothing found." : empty}
-        </p>
+        <p className={styles.empty}>{partial || cutOff ? "Nothing to show here." : none}</p>
       )}
-      {(marks.length > 0 || continuation) && (
-        <nav className={styles.pager} aria-label="Pages">
-          <button
-            type="button"
-            aria-label="Previous page"
-            disabled={marks.length === 0}
-            onClick={() => setMarks(marks.slice(0, -1))}
-          >
-            <Arrow back />
-          </button>
-          <span aria-current="page">{count(marks.length + 1)}</span>
-          <button
-            type="button"
-            aria-label="Next page"
-            disabled={!continuation}
-            onClick={() => continuation && setMarks([...marks, continuation])}
-          >
-            <Arrow />
-          </button>
-          {hits.length > 0 && (
-            <span className={styles.small}>
-              {count(first)} to {count(last)}
-              {known && ` of ${count(total)}`}
-            </span>
-          )}
-        </nav>
-      )}
-    </div>
+    </>
   );
 }
 

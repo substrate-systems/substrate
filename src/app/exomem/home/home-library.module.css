@@ -416,6 +416,15 @@
 
 /* --- One kind --- */
 
+/* Another page of the list begins here, with some air above it. */
+.list {
+  scroll-margin-top: 24px;
+}
+
+.list:focus-visible {
+  box-shadow: none;
+}
+
 .tabs {
   display: flex;
   flex-wrap: wrap;

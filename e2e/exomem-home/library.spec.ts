@@ -155,6 +155,10 @@ test("one kind is read to its end, and a page opens and leads back", async ({ pa
   await expect(page.getByText("26 to 31 of 31")).toBeVisible();
   await expect(page.getByRole("link", { name: /^Lantern note 30/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Next page" })).toBeDisabled();
+  // The list begins in view and the keyboard goes on from there.
+  const list = page.getByRole("region", { name: "Insights" });
+  await expect(list).toBeFocused();
+  await expect(list).toBeInViewport();
   await page.getByRole("button", { name: "Previous page" }).click();
 
   await page.getByRole("link", { name: /^Lanterns last longer/ }).click();
@@ -168,6 +172,17 @@ test("one kind is read to its end, and a page opens and leads back", async ({ pa
   await page.goBack();
   await page.goBack();
   await expect(title(page, "Insights")).toBeVisible();
+});
+
+test("a page of a list that fails leaves the way back", async ({ page }) => {
+  const owner = await open(page);
+  await page.goto("/exomem/home/library/insight");
+  await expect(page.getByText("1 to 25 of 31")).toBeVisible();
+  await setCell(owner, { library: { ...LIBRARY, pages: null } });
+  await page.getByRole("button", { name: "Next page" }).click();
+  await expect(page.getByText("Insights can’t be read right now.")).toBeVisible();
+  await page.getByRole("button", { name: "Previous page" }).click();
+  await expect(page.getByRole("link", { name: /^Lanterns last longer/ })).toBeVisible();
 });
 
 test("entities and files have a page for each kind", async ({ page }) => {
