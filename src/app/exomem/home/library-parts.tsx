@@ -391,6 +391,7 @@ export function PageList({
         <LivePart
           page={page!}
           partial={read.value.partial}
+          behind={read.value.behind ?? false}
           look={look}
           folders={folders}
           none={query ? "Nothing found." : steps.length > 0 ? "That was the last page." : empty}
@@ -430,12 +431,14 @@ export function PageList({
 function LivePart({
   page: { hits, lacks },
   partial,
+  behind,
   look,
   folders,
   none,
 }: {
   page: Turned;
   partial: boolean;
+  behind: boolean;
   look: Look;
   folders: Folders;
   none: string;
@@ -453,7 +456,9 @@ function LivePart({
               ? "More is saved than this list can show. Find reaches the rest."
               : lacks
                 ? `This list may not show everything that was changed ${onDay(lacks.day, clock)}. Find reaches the rest.`
-                : ""}
+                : behind
+                  ? "Your memory is still sorting what was saved last, so it may not be here yet."
+                  : ""}
       </p>
       {hits.length > 0 ? (
         <Entries hits={hits} look={look} folders={folders} />

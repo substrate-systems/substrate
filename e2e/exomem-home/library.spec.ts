@@ -68,6 +68,7 @@ const LIBRARY = {
   byTopic: {
     "paper-craft": {
       state: "ready",
+      stale: true,
       items: [
         { kind: "note", title: "Folding a lantern", ref: "evermatter://memory/folding" },
         { kind: "collection", title: "Paper stock", ref: "evermatter://memory/stock" },
@@ -332,11 +333,15 @@ test("entities and files have a page for each kind", async ({ page }) => {
   await expect(title(page, "Paper craft")).toBeVisible();
   await expect(page.getByRole("link", { name: /Folding a lantern/ })).toBeVisible();
   await expect(page.getByRole("link", { name: /Paper stock/ })).toBeVisible();
+  await expect(page.getByText(/Sources and files are not listed here\./)).toBeVisible();
+  await expect(page.getByText(/still sorting what was saved last/)).toBeVisible();
   // The memory does not search inside a topic, so the page offers no Find there.
   await expect(page.getByRole("searchbox")).toHaveCount(0);
   await page.goBack();
   await page.getByRole("link", { name: "Weather" }).click();
-  await expect(page.getByText("Nothing is saved under this topic yet.")).toBeVisible();
+  await expect(
+    page.getByText("Nothing that your apps wrote is under this topic yet.")
+  ).toBeVisible();
 
   await page.goto("/exomem/home/library/sources");
   await expect(page.getByRole("link", { name: /Kite plan/ })).toBeVisible();

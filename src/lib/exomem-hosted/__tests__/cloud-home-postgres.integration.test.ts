@@ -2429,6 +2429,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         ],
         continuation: "next",
         partial: false,
+        behind: true,
         cutOff: false,
       });
       const refused = (code: string) => ({ error: { code } });

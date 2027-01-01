@@ -67,9 +67,10 @@ const TURN_WAITS_MS = [200, 300, 400, 500, 600, 700];
 // A Source save answers after its files commit, which takes longer than a read on a large vault.
 // Only the paste save waits this long; a slower answer is still "unknown" and is never retried.
 const CELL_SAVE_TIMEOUT_MS = 15_000;
-// A person waits for a list or a search of their own memory, and a large one takes longer.
-const CELL_VIEW_TIMEOUT_MS = 12_000;
 const MAX_CELL_ANSWER_BYTES = 256 * 1024;
+type CallLimits = { timeoutMs: number; maxBytes?: number };
+/** A person waits for a list or a search of their own memory, and a large one takes longer. */
+export const LIBRARY_LIMITS: CallLimits = { timeoutMs: 12_000, maxBytes: 1024 * 1024 };
 // MCP 2026-07-28 carries the protocol metadata in each request, so a stateless
 // call needs no `initialize` round trip first.
 const MCP_PROTOCOL_VERSION = "2026-07-28";
@@ -630,7 +631,7 @@ async function callHomeTool(
   principal: CloudHomePrincipal,
   call: HomeToolCall | CloudViewerToolCall,
   dependencies: CloudHomeDependencies,
-  timeoutMs: number = CELL_CALL_TIMEOUT_MS
+  { timeoutMs, maxBytes: room }: CallLimits = { timeoutMs: CELL_CALL_TIMEOUT_MS }
 ): Promise<CellAnswer> {
   const { mcpUrl, acceptedResources } = loadExomemCloudResource(dependencies.env);
   const minted = await mintHomeAccessToken(principal, mcpUrl, acceptedResources);
@@ -682,11 +683,11 @@ async function callHomeTool(
   try {
     // Viewer content needs more room; an oversized answer remains unavailable, never truncated JSON.
     const maxBytes =
-      call.name === "read_page" ||
-      call.name === "search_memory" ||
+      room ??
+      (call.name === "read_page" ||
       (call.name === "inspect_memory" && call.arguments.operation === "graph.map")
         ? 1024 * 1024
-        : MAX_CELL_ANSWER_BYTES;
+        : MAX_CELL_ANSWER_BYTES);
     body = await readCellAnswer(response, maxBytes, requestId);
   } catch {
     body = undefined;
@@ -761,7 +762,7 @@ export async function startSourceRefresh(
         },
       },
       dependencies,
-      CELL_SAVE_TIMEOUT_MS
+      { timeoutMs: CELL_SAVE_TIMEOUT_MS }
     );
   } catch {
     // The connection is made by now, so a failure here only means that the fetch has not started.
@@ -786,11 +787,12 @@ export async function startSourceRefresh(
 export async function callCloudViewerTool(
   principal: CloudHomePrincipal,
   call: CloudViewerToolCall,
-  dependencies: CloudHomeDependencies = {}
+  dependencies: CloudHomeDependencies = {},
+  limits?: CallLimits
 ): Promise<CellAnswer> {
   const cell = await servingCell(principal);
   if (cell.state !== "serving") return { kind: "unavailable", view: cell };
-  return callHomeTool(principal, call, dependencies, CELL_VIEW_TIMEOUT_MS);
+  return callHomeTool(principal, call, dependencies, limits);
 }
 
 /** Both levels from a `memory_settings` reply, or null when it holds no readable involvement setting. */
@@ -1288,7 +1290,7 @@ export async function handleCloudHomePasteRequest(
         },
       },
       dependencies,
-      CELL_SAVE_TIMEOUT_MS
+      { timeoutMs: CELL_SAVE_TIMEOUT_MS }
     );
     return respond(pasteOutcome(answer));
   } catch (error) {

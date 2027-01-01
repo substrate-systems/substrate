@@ -6,8 +6,9 @@
 | --- | --- | --- |
 | Counts | `inspect_memory` `schema.inspect` for `note-types` and `entity-types`, 64 entries at most | Library or a kind opens |
 | Topics and projects | `read_page` of `evermatter://map`, and its continuation | Library, or a list of names, opens |
-| List | `search_memory` with an empty query, one view's filter, 25 results, its continuation, and the day up to which it lists | A view opens, or the person asks for the next page |
-| Find | The same call with the person's words | The person submits |
+| List | `search_memory` with an empty query, one view's filter, 25 results or 100 for one kind of entity, its continuation, and the day up to which it lists | A view opens, or the person asks for the next page |
+| A topic's list | `read_page` of the topic's view, and its continuation | A topic opens, or the person asks for the next page |
+| Find | The same call as a list, with the person's words | The person submits |
 | One page | `read_page` with the text part, as the viewer reads it | A page opens |
 
 The browser names a view, not a tool or an argument. The route turns it into the server's own filter:
@@ -29,8 +30,8 @@ The server stores evidence as a source page with the tag, so the tag separates t
 A key that the memory does not know gives an empty list. The list of one page type uses the short answer. All others use the full answer, because only the full answer holds an entity's folder, which names its kind, and the kind of a file. The browser gets the folder's name. It gets a page's path only when the server names the page by nothing else.
 The server filters by the fields that it keeps an index for. By any other field of a page, such as `entity_type` or `topics`, it refuses the question or opens every page for it, which a large memory does not do in time. So no view asks by one.
 A list of one kind asks for 100 entities at a time and leaves out the other kinds. It goes on by itself past an answer that holds none of its own.
-The view of a topic holds what the server joins to it, through its project, its folder, its tags or the page's own word. It takes no phrase, so the page of a topic has no Find.
-The bridge keeps the viewer's rules: a strict body, session, Origin, CSRF and tenant binding before a token is minted, a deadline and a bounded answer. The deadline is twelve seconds, because a slow answer serves a person better than none.
+The view of a topic holds what the server joins to it: through the page's own word, its project, its folder, its tags or a page that it links to. It never holds sources, evidence or files, and the page says so. It takes no phrase, so the page of a topic has no Find.
+The bridge keeps the viewer's rules: a strict body, session, Origin, CSRF and tenant binding before a token is minted, a deadline and a bounded answer. For Library alone, the deadline is twelve seconds instead of the viewer's five and a list may be as large as a page, 1 MiB, because a slow answer serves a person better than none.
 A page is read by a memory address, a short id or a path. The server gives other addresses to views that are no page, and reading one of those can write a small mark, so the route refuses them. The server strips white space from the ends of an address, so the route refuses an address that has any there, or a control character.
 
 ## What the owner's reading leaves behind
@@ -58,12 +59,13 @@ The number of notes is the sum of its types, and only when every type is in the 
 ## What a list may claim
 
 A list is ordered by the last change. The server gives a mark for the next page and no number of pages, so the list shows the page it is on and the way to the next and the previous one.
-One question to the server lists at most 100 pages. The list then asks again for the pages up to the day where the last answer ended, and leaves out what it has shown of that day, so no page is lost or repeated.
+The rest of this section is about lists from the server's search. One question to the server lists at most 100 pages, and for one kind of entity these are entities of every kind. The list then asks again for the pages up to the day where the last answer ended, and leaves out what it has shown of that day, so no page is lost or repeated.
 When one day alone holds more than 100 pages, no question reaches the rest of that day. The list says so and goes on with the day before.
 A search has no order by day, so it ends at 100 matches and says that a narrower phrase finds more.
 A list ends when the server says that there are no more. When it ends below the memory's own count, or when a full answer does not say whether there are more, the list does not pass for complete.
 A page without a date stands last, and a question by day never gives it. A list with a count then says that more is saved; a list without one, such as a project's, cannot know.
-The marks of an incomplete answer are those of the viewer's search. A list never says that it is complete when one of them is present.
+A topic's view goes on by its own mark until it ends. It is incomplete when its state is not `ready`. When it says that it is `stale`, it can lack what was saved last, and the list says that.
+The marks of an incomplete answer to a search are those of the viewer's search. A list never says that it is complete when one of them is present.
 
 ## Addresses
 

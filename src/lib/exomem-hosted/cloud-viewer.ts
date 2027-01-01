@@ -6,6 +6,7 @@ import {
   callCloudViewerTool,
   type CloudHomeDependencies,
   type CloudViewerToolCall,
+  LIBRARY_LIMITS,
 } from "./cloud-home-mcp";
 import type { EnvironmentSource } from "./cloud-config";
 import { ERROR_CODE_FORMAT } from "./error-code-format";
@@ -304,7 +305,12 @@ export async function handleOwnedRead<Body extends OwnedBody>(
       logRead(read.surface, read.operation, outcome, started);
       return respond({ tenantId: session.tenantId, state: "unavailable" }, 503);
     };
-    const answer = await callCloudViewerTool(session, read.call(parsed.data), dependencies);
+    const answer = await callCloudViewerTool(
+      session,
+      read.call(parsed.data),
+      dependencies,
+      read.surface === "library" ? LIBRARY_LIMITS : undefined
+    );
     if (answer.kind === "refused") {
       const absent = answer.code === "NOT_FOUND" ? read.absent?.(parsed.data) : undefined;
       if (absent !== undefined) {

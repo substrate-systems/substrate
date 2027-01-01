@@ -120,8 +120,14 @@ function OneKind({ address, kind }: { address: readonly string[]; kind: Kind }) 
       >
         {total ? <span className={styles.total}>{count(total)}</span> : null}
       </PageHead>
-      {/* The memory gives a topic as a whole and does not search inside it. */}
-      {view.of !== "topic" && <Find label={`Find in ${title}`} asked={asked} onFind={setAsked} />}
+      {/* The memory gives a topic as a whole, without what came in, and does not search inside it. */}
+      {view.of === "topic" ? (
+        <p className={styles.empty}>
+          What your apps wrote on this topic. Sources and files are not listed here.
+        </p>
+      ) : (
+        <Find label={`Find in ${title}`} asked={asked} onFind={setAsked} />
+      )}
       {view.of === "entities" && entities.state === "live" && (
         <Tabs
           all={libraryHref("entities")}
@@ -169,7 +175,11 @@ function OneKind({ address, kind }: { address: readonly string[]; kind: Kind }) 
             oneKind ? ({ folder }) => folder !== null && folders.get(folder) === key : undefined
           }
           what={title}
-          empty={view.of === "topic" ? "Nothing is saved under this topic yet." : undefined}
+          empty={
+            view.of === "topic"
+              ? "Nothing that your apps wrote is under this topic yet."
+              : undefined
+          }
         />
       )}
     </>

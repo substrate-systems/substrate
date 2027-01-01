@@ -152,12 +152,16 @@ const TopicsAnswer = z
   });
 export type LibraryTopics = z.infer<typeof TopicsAnswer>;
 export type { LibraryPage } from "./cloud-viewer";
-export type LibraryPages = z.infer<ReturnType<typeof searchAnswer>>;
+export type LibraryPages = z.infer<ReturnType<typeof searchAnswer>> & {
+  /** The list trails the memory, so what was saved last can be missing. */
+  behind?: boolean;
+};
 
 /** What a topic holds: the memory joins pages to it by more than a word on the page itself. */
 const TopicAnswer = z
   .object({
     state: z.string(),
+    stale: z.boolean().nullish(),
     items: z
       .array(
         z.object({
@@ -184,6 +188,7 @@ const TopicAnswer = z
       })),
       continuation: answer.continuation || null,
       partial: answer.state !== "ready",
+      behind: answer.stale === true,
       cutOff: false,
     })
   );
