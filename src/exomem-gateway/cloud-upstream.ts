@@ -9,6 +9,7 @@ import { connect } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Agent } from "undici";
 import { ExomemCloudConfigurationError } from "../lib/exomem-hosted/cloud-config";
+import type { CloudCallSlot } from "./cloud-call-slots";
 
 const CLOUD_UPSTREAM_ENV = [
   "EXOMEM_CLOUD_HOLD_BUDGET_SECONDS",
@@ -176,7 +177,7 @@ function cellAccepts(origin: URL, timeoutMs: number, signal: AbortSignal): Promi
 }
 
 /** The in-flight slot a held request gives back while it waits, and takes again when the cell accepts. */
-export type HeldInflightSlot = { leave(): void; retake(): boolean };
+export type HeldInflightSlot = Pick<CloudCallSlot, "leave" | "take">;
 
 export type HoldOutcome =
   /** The cell accepts connections, and the request holds an in-flight slot again. */
@@ -185,7 +186,7 @@ export type HoldOutcome =
   | "expired"
   /** The hold caps are full. */
   | "full"
-  /** The cell accepts, and no in-flight slot is free. */
+  /** The cell accepts, and no in-flight slot became free in time. */
   | "busy"
   /** The client disconnected. */
   | "left";
@@ -220,7 +221,10 @@ export async function holdForCell(input: {
       }
       const accepts = await cellAccepts(origin, upstream.connectTimeoutMs, signal);
       if (signal.aborted) return "left";
-      if (accepts) return input.inflight.retake() ? "accepted" : "busy";
+      if (!accepts) continue;
+      // The hold slot stays taken here, so the hold caps still bound the bodies kept in memory.
+      const outcome = await input.inflight.take();
+      return outcome === "taken" ? "accepted" : outcome;
     }
   } finally {
     releaseHold();

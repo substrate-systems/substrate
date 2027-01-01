@@ -14,6 +14,13 @@ import {
   handleCloudUploadSessionSenderRequest,
 } from "./cloud-handler";
 import {
+  CALL_SLOT_RETRY_AFTER,
+  cloudCallCounts,
+  cloudCallLimit,
+  countCallRefusal,
+  startWaitingCalls,
+} from "./cloud-call-slots";
+import {
   CLOUD_DISCOVERY_PATH,
   CLOUD_DOWNLOAD_PATH,
   CLOUD_UPLOAD_PATH,
@@ -222,11 +229,8 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
   const cloudMetadataPath = cloudMcpPath
     ? `/.well-known/oauth-protected-resource${cloudMcpPath}`
     : null;
-  const maxInflight = options.maxInflight ?? Number(process.env.EXOMEM_GATEWAY_MAX_INFLIGHT ?? 16);
-  if (!Number.isInteger(maxInflight) || maxInflight < 1 || maxInflight > 128) {
-    throw new Error("EXOMEM_GATEWAY_MAX_INFLIGHT must be an integer from 1 to 128");
-  }
-  // All three settings fail at start, not on the first request that reads them.
+  const maxInflight = options.maxInflight ?? cloudCallLimit();
+  // These three settings fail at start too, not on the first request that reads them.
   cloudMediaDownloadLimit();
   cloudUploadSessionLimit();
   downloadTicketLifetimeSeconds();
@@ -242,6 +246,11 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
   const mcpBodyMs = boundedMilliseconds(options.mcpBodyMs ?? MCP_BODY_TIMEOUT_MS, "mcpBodyMs");
   let inflight = 0;
   let abandoned = 0;
+  // A freed slot goes to a call that already waits before a new request can take it.
+  const freeSlot = () => {
+    inflight -= 1;
+    startWaitingCalls();
+  };
   const state: GatewayServerState = { draining: false, aborts: new Set() };
   const server = createServer(async (request, response) => {
     let counted = false;
@@ -262,7 +271,13 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
         return;
       }
       if (path === "/readyz") {
-        response.writeHead(state.draining ? 503 : 200, CACHE_HEADERS).end();
+        // The platform publishes no route to this path, so an operator reads the counts here.
+        response
+          .writeHead(state.draining ? 503 : 200, {
+            ...CACHE_HEADERS,
+            "content-type": "application/json",
+          })
+          .end(JSON.stringify({ calls: cloudCallCounts() }));
         return;
       }
       if (path === FAVICON_PATH && (request.method === "GET" || request.method === "HEAD")) {
@@ -325,12 +340,10 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
         response.writeHead(503, CACHE_HEADERS).end();
         return;
       }
-      if (
-        state.draining ||
-        inflight >= maxInflight ||
-        abandoned >= maxInflight * ABANDONED_PER_SLOT
-      ) {
-        response.writeHead(503, CACHE_HEADERS).end();
+      const full = inflight >= maxInflight || abandoned >= maxInflight * ABANDONED_PER_SLOT;
+      if (state.draining || full) {
+        if (!state.draining) countCallRefusal("server");
+        response.writeHead(503, { ...CACHE_HEADERS, "retry-after": CALL_SLOT_RETRY_AFTER }).end();
         return;
       }
       inflight += 1;
@@ -349,12 +362,12 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
       }
       request.once("aborted", cancel);
       response.once("close", cancel);
-      // A held request gives this slot back while it waits for its cell (D5).
+      // A request gives this slot back while it waits for a shared slot or for its cell (D5).
       const serverSlot = {
         release: () => {
           if (!counted) return;
           counted = false;
-          inflight -= 1;
+          freeSlot();
         },
         // An admitted request finishes during a drain; only new requests are refused.
         take: () => {
@@ -403,8 +416,10 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
       clearTimeout(bodyTimer);
       if (boundedDownload) response.setTimeout(0);
       // A stream or an abort that ends after this must not give the same slot back again.
-      if (counted) inflight -= 1;
-      counted = false;
+      if (counted) {
+        counted = false;
+        freeSlot();
+      }
       if (abort) state.aborts.delete(abort);
     }
   });

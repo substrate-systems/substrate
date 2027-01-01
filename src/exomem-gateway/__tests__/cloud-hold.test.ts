@@ -386,7 +386,7 @@ describe("Cloud gateway hold and upstream timeouts (D5)", () => {
     await (await held).text();
   });
 
-  it("answers as a full in-flight cap when the cell accepts with no slot free, and frees the hold slot", async () => {
+  it("answers as a full in-flight cap when the cell accepts and no slot becomes free, and frees the hold slot", async () => {
     const cell = await stoppedCell();
     const settings = upstream({
       EXOMEM_CLOUD_HOLD_BUDGET_SECONDS: "10",
@@ -405,6 +405,7 @@ describe("Cloud gateway hold and upstream timeouts (D5)", () => {
 
     const answer = await held;
     assert.equal(answer.status, 429);
+    assert.equal(answer.headers.get("retry-after"), "1");
     assert.deepEqual(await answer.json(), { error: "RATE_LIMITED" });
 
     // The cell stops again. If the 429 kept its hold slot, the tenant's one
