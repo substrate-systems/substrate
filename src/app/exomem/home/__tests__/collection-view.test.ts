@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import {
+  type CollectionView,
+  columnsOf,
+  type Field,
+  FIRST_VIEW,
+  firstChart,
+  firstGroup,
+  nameOf,
+  needsCurrency,
+  readView,
+  stepEnd,
+  timeline,
+  unfit,
+  writeView,
+} from "../collection-view";
+
+const field = (name: string, type: string, values: string[] | null = null): Field => ({
+  name,
+  type,
+  unit: null,
+  description: null,
+  values,
+});
+const named = (length: number, label = "Kite") =>
+  Array.from({ length }, (_, number) => ({ label: `${label} ${number}` }));
+
+it("an address gives back the view that it was written from", () => {
+  const view: CollectionView = {
+    as: "chart",
+    filters: [
+      { field: "maker", op: "icontains", value: "a&b = “c”" },
+      { field: "price", op: "gte", value: 3 },
+      { field: "sold", op: "missing" },
+    ],
+    days: { field: "flown_on", from: "2026-02-01" },
+    sort: { field: "price", descending: true },
+    columns: ["price", "odd, name"],
+    size: 100,
+    by: null,
+    step: "year",
+    measure: { op: "sum", field: "price:eur" },
+    chart: "line",
+  };
+  assert.deepEqual(readView(writeView(view)), view);
+  assert.equal(writeView(FIRST_VIEW), "");
+  assert.deepEqual(readView(""), FIRST_VIEW);
+});
+
+it("what an address says wrongly is left out", () => {
+  const wrong =
+    'as=everything&where=["a","regex","x"]&where=nonsense&where=["a","eq",{"x":1}]&days=["d","2026","x"]&size=5000&of=median:a&columns={}';
+  assert.deepEqual(readView(wrong), { ...FIRST_VIEW, days: { field: "d" } });
+});
+
+it("a collection with unknown fields gets a name and a few columns", () => {
+  const fields = [
+    field("when", "date"),
+    field("parts", "array"),
+    field("maker", "string"),
+    ...["a", "b", "c", "d", "e"].map((name) => field(name, "number")),
+  ];
+  assert.equal(nameOf({ fields, key: ["when", "maker"] })?.name, "maker");
+  assert.equal(nameOf({ fields: [field("x", "number")], key: [] })?.name, "x");
+  const about = { fields, key: ["when", "maker"] };
+  assert.deepEqual(
+    columnsOf(about, null).map(({ name }) => name),
+    ["maker", "when", "a", "b", "c", "d"]
+  );
+  assert.deepEqual(
+    columnsOf(about, ["parts"]).map(({ name }) => name),
+    ["maker", "parts"]
+  );
+  assert.deepEqual(columnsOf({ fields: [], key: [] }, null), []);
+});
+
+it("the first group is a field with a few values, then a date, then nothing", () => {
+  const date = field("when", "date");
+  // The name itself also has few values in a small collection, and each is its own group.
+  const title = field("title", "string", ["Red", "Blue"]);
+  const first = (...fields: ReturnType<typeof field>[]) => firstGroup({ fields, key: [] });
+  assert.equal(first(title, date, field("state", "string", ["kept", "sold"])), "state");
+  assert.equal(first(title, field("state", "string"), date), "when");
+  assert.equal(first(title, field("note", "string")), null);
+});
+
+it("the first chart follows from what it groups by, and the others say why they do not fit", () => {
+  const maker = field("maker", "string");
+  const when = field("when", "date");
+  assert.equal(firstChart(null, []), "number");
+  assert.equal(firstChart(maker, named(7)), "bars");
+  assert.equal(firstChart(maker, named(8)), "ranked");
+  assert.equal(firstChart(maker, named(2, "A name that is long")), "ranked");
+  assert.equal(firstChart(when, named(60)), "bars");
+  assert.equal(firstChart(when, named(61)), "line");
+  assert.equal(unfit("line", maker, named(2)), "Needs a date");
+  assert.equal(unfit("bars", maker, named(8)), "Too many bars");
+  assert.equal(unfit("number", maker, []), "Needs no group");
+});
+
+it("steps in time have no holes, and years are their months added up", () => {
+  const month = (value: string | null, rows: number, measured: number | null = rows) => ({
+    value,
+    rows,
+    measured,
+  });
+  const groups = [month("2026-02-01", 2), month("2025-11-01", 1), month(null, 4), month("soon", 1)];
+  const monthly = timeline(groups, "month", { op: "count" });
+  assert.deepEqual(
+    monthly.map(({ key, rows }) => [key, rows]),
+    [
+      ["2025-11-01", 1],
+      ["2025-12-01", 0],
+      ["2026-01-01", 0],
+      ["2026-02-01", 2],
+    ]
+  );
+  const highest = { op: "max", field: "price" } as const;
+  assert.deepEqual(
+    timeline([month("2026-02-01", 2, 9), month("2026-03-01", 1, 4)], "year", highest),
+    [{ key: "2026-01-01", rows: 3, measured: 9 }]
+  );
+  assert.equal(stepEnd("2024-02-01", "month"), "2024-02-29");
+  // One wrong year does not draw thousands of empty days.
+  const wrong = timeline([month("0201-01-01", 1), month("2026-01-01", 1)], "day", { op: "count" });
+  assert.equal(wrong.length, 2);
+});
+
+it("a sum over several currencies waits for one of them", () => {
+  const fields = [field("price", "number"), field("currency", "enum", ["EUR", "GBP"])];
+  assert.equal(needsCurrency(fields, [])?.name, "currency");
+  assert.equal(needsCurrency(fields, [{ field: "currency", op: "eq", value: "EUR" }]), null);
+  assert.equal(needsCurrency([field("currency", "enum", ["EUR"])], []), null);
+});

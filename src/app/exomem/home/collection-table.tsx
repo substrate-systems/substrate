@@ -1,0 +1,358 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import type { RowsPage } from "./collection-reads";
+import { type Show, useCollectionRead } from "./collection-state";
+import { Drop } from "./collection-tools";
+import {
+  chosen,
+  type CollectionView,
+  collectionHref,
+  columnsOf,
+  type Field,
+  fieldWord,
+  isDate,
+  isNumber,
+  PAGE_SIZES,
+  type Row,
+} from "./collection-view";
+import { itemsWord, valueWord } from "./collection-words";
+import { count } from "./home-format";
+import { Grey, Line } from "./home-placeholders";
+import { useHome } from "./home-provider";
+import { OutOfReach, StillLoading } from "./library-parts";
+import { behindHash } from "./library-name";
+import { useLibraryPlace } from "./library-place";
+import library from "./home-library.module.css";
+import styles from "./home-collections.module.css";
+
+type About = { fields: Field[]; key: string[] };
+
+/** The rows of a view, with the columns that stand in the table and no others. */
+export const rowsBody = (
+  of: "collections" | "plans",
+  id: string,
+  view: CollectionView,
+  about: About
+) => ({
+  of,
+  id,
+  ...chosen(view, about.fields),
+  ...(view.sort && { sort: view.sort }),
+  columns: columnsOf(about, view.columns).map(({ name }) => name),
+  limit: view.size,
+});
+
+/** Grey in the shape of a table. */
+export function TablePlaceholder({ first }: { first?: boolean }) {
+  return (
+    <Grey first={first} className={styles.greyTable}>
+      {[280, 220, 250, 190, 260, 230, 200, 240].map((width, row) => (
+        <span key={row}>
+          <Line width={width} />
+          <Line width={90} />
+          <Line width={70} />
+        </span>
+      ))}
+    </Grey>
+  );
+}
+
+/** As many as one question to the memory names, the one of the name among them. */
+const MOST_COLUMNS = 63;
+
+function Columns({ about, view, show }: { about: About; view: CollectionView; show: Show }) {
+  const [name, ...rest] = columnsOf(about, view.columns);
+  const shown = rest.map((field) => field.name);
+  return (
+    <Drop label="Columns" className={styles.link}>
+      {() => (
+        <fieldset className={styles.form}>
+          <legend className="sr-only">Columns of the table</legend>
+          {about.fields
+            .filter((field) => field.name !== name?.name)
+            .map((field) => (
+              <label key={field.name} className={styles.check}>
+                <input
+                  type="checkbox"
+                  checked={shown.includes(field.name)}
+                  disabled={shown.length >= MOST_COLUMNS && !shown.includes(field.name)}
+                  onChange={({ target }) =>
+                    show({
+                      columns: target.checked
+                        ? [...shown, field.name]
+                        : shown.filter((each) => each !== field.name),
+                    })
+                  }
+                />
+                {fieldWord(field.name)}
+              </label>
+            ))}
+        </fieldset>
+      )}
+    </Drop>
+  );
+}
+
+/** A table that begins again when its question changes, so its pages never mix two questions. */
+export function RowsTable(props: TableProps) {
+  const { of, id, view, about } = props;
+  return <Table key={JSON.stringify(rowsBody(of, id, view, about))} {...props} />;
+}
+
+/** Where a page begins, and how many rows stand before it: pages are not equally long. */
+type Mark = { at: string; first: number };
+
+type TableProps = {
+  of: "collections" | "plans";
+  id: string;
+  about: About;
+  view: CollectionView;
+  show: Show;
+  /** Over the table, as where a chart stands above it. */
+  heading?: string;
+};
+
+function Table({ of, id, about, view, show, heading }: TableProps) {
+  const { clock, library: store } = useHome();
+  const body = rowsBody(of, id, view, about);
+  const [marks, setMarks] = useLibraryPlace<Mark[]>(`marks ${JSON.stringify(body)}`, []);
+  const [changed, setChanged] = useState(false);
+  const mark = marks.at(-1);
+  const read = useCollectionRead<RowsPage>(
+    "collections/page",
+    { ...body, ...(mark && { continuation: mark.at }) },
+    { refresh: marks.length === 0 }
+  );
+  const box = useRef<HTMLDivElement>(null);
+  const turn = (to: Mark[]) => {
+    setMarks(to);
+    setChanged(false);
+    box.current?.focus({ preventScroll: true });
+    box.current?.scrollIntoView({ block: "start" });
+  };
+  // The mark belongs to an older state of the collection: the pages begin again.
+  const old = read.state === "refused" && read.why === "changed" && marks.length > 0;
+  if (old) {
+    setMarks([]);
+    setChanged(true);
+  }
+  useEffect(() => {
+    if (changed) store.load("collections/page", body, true);
+    // Only the moment of the change reads the first page again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [changed]);
+  const columns = columnsOf(about, view.columns);
+  const page = read.state === "live" ? read.value : null;
+  const first = mark?.first ?? 0;
+  const next = page && page.rows.length > 0 ? page.continuation : null;
+  const narrowed = view.filters.length > 0 || Boolean(view.days);
+  return (
+    <div
+      ref={box}
+      className={styles.tableBox}
+      role="region"
+      aria-label="Items"
+      aria-busy={read.state === "loading"}
+      tabIndex={-1}
+    >
+      <div className={styles.over}>
+        {heading && <h2>{heading}</h2>}
+        <span role="status">
+          {page ? itemsWord(page.total) : ""}
+          {changed && ". The collection changed, so the table began again."}
+        </span>
+        <Columns about={about} view={view} show={show} />
+      </div>
+      {read.state === "loading" || old ? (
+        <>
+          <StillLoading />
+          <TablePlaceholder />
+        </>
+      ) : read.state === "refused" && read.why === "absent" ? (
+        <p className={library.empty}>This could not be found in your memory.</p>
+      ) : read.state === "refused" && read.why === "no_field" ? (
+        <p className={library.empty}>
+          These filters or this order name something that is not here.{" "}
+          <button
+            type="button"
+            className={styles.link}
+            onClick={() => show({ filters: [], days: null, sort: null })}
+          >
+            Show all items
+          </button>
+        </p>
+      ) : read.state !== "live" ? (
+        <OutOfReach what="These items" again={read.again} />
+      ) : page!.rows.length === 0 ? (
+        <p className={library.empty}>
+          {narrowed ? "Nothing matches these filters and days." : "Nothing is saved here yet."}
+        </p>
+      ) : (
+        <table className={styles.table}>
+          <thead>
+            <tr>
+              {columns.map((field) => {
+                const sorted = view.sort?.field === field.name;
+                const plain = field.type === "array" || field.type === "object";
+                const face = field.unit
+                  ? `${fieldWord(field.name)}, ${field.unit}`
+                  : fieldWord(field.name);
+                return (
+                  <th
+                    key={field.name}
+                    scope="col"
+                    data-right={isNumber(field) || isDate(field) ? "" : undefined}
+                    aria-sort={
+                      sorted ? (view.sort!.descending ? "descending" : "ascending") : undefined
+                    }
+                    title={field.description ?? undefined}
+                  >
+                    {plain ? (
+                      face
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          show({
+                            sort:
+                              sorted && view.sort!.descending
+                                ? null
+                                : { field: field.name, descending: sorted },
+                          })
+                        }
+                      >
+                        {face}
+                        {sorted && (
+                          <span aria-hidden="true">{view.sort!.descending ? " ↓" : " ↑"}</span>
+                        )}
+                      </button>
+                    )}
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+          <tbody>
+            {page!.rows.map((row, place) => (
+              <TableRow
+                key={row.id ?? place}
+                row={row}
+                columns={columns}
+                href={row.id && collectionHref(of, `${id}/${row.id}`)}
+                timeZone={clock.timeZone}
+                open={() =>
+                  store.follow({
+                    of,
+                    id,
+                    body,
+                    first,
+                    total: page!.total,
+                    ids: page!.rows.map((each) => each.id),
+                    next,
+                    from: behindHash(),
+                  })
+                }
+              />
+            ))}
+          </tbody>
+        </table>
+      )}
+      {(marks.length > 0 || next) && (
+        <nav className={library.pager} aria-label="Pages of this table">
+          <button
+            type="button"
+            aria-label="Previous page"
+            disabled={marks.length === 0}
+            onClick={() => turn(marks.slice(0, -1))}
+          >
+            <Way back />
+          </button>
+          <span aria-current="page">{count(marks.length + 1)}</span>
+          <button
+            type="button"
+            aria-label="Next page"
+            disabled={!next}
+            onClick={() => next && turn([...marks, { at: next, first: first + page!.rows.length }])}
+          >
+            <Way />
+          </button>
+          {page && page.rows.length > 0 && (
+            <span className={library.small}>
+              {count(first + 1)} to {count(first + page.rows.length)} of {count(page.total)}
+            </span>
+          )}
+        </nav>
+      )}
+      {page && page.total > PAGE_SIZES[0] && (
+        <label className={styles.size}>
+          Items on a page
+          <select
+            value={view.size}
+            onChange={({ target }) =>
+              show({ size: PAGE_SIZES.find((size) => String(size) === target.value) })
+            }
+          >
+            {PAGE_SIZES.map((size) => (
+              <option key={size}>{size}</option>
+            ))}
+          </select>
+        </label>
+      )}
+    </div>
+  );
+}
+
+export function Way({ back = false }: { back?: boolean }) {
+  return (
+    <svg className={styles.way} width="9" height="14" viewBox="0 0 8 12" aria-hidden="true">
+      <path d={back ? "M6.5 1l-5 5 5 5" : "M1.5 1l5 5-5 5"} />
+    </svg>
+  );
+}
+
+function TableRow({
+  row,
+  columns,
+  href,
+  timeZone,
+  open,
+}: {
+  row: Row;
+  columns: Field[];
+  href: string | null;
+  timeZone?: string;
+  open: () => void;
+}) {
+  return (
+    <tr>
+      {columns.map((field, place) => {
+        const word = valueWord(
+          row.values[field.name],
+          isNumber(field) ? { ...field, unit: null } : field,
+          {
+            short: true,
+            timeZone,
+          }
+        );
+        const right = isNumber(field) || isDate(field) ? "" : undefined;
+        return place === 0 ? (
+          <th key={field.name} scope="row" data-right={right}>
+            {href ? (
+              <Link href={href} prefetch={false} onClick={open}>
+                {word || "Without a name"}
+              </Link>
+            ) : (
+              word || "Without a name"
+            )}
+          </th>
+        ) : (
+          <td key={field.name} data-right={right} title={word || undefined}>
+            {word}
+          </td>
+        );
+      })}
+    </tr>
+  );
+}

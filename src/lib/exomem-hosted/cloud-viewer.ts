@@ -265,14 +265,16 @@ function logRead(surface: string, operation: string, outcome: string, started: n
 export async function handleOwnedRead<Body extends OwnedBody>(
   request: Request,
   read: {
-    surface: "viewer" | "library";
+    surface: "viewer" | "library" | "collections";
     operation: string;
     enabled: boolean;
     /** For a switch that is on for some accounts only. */
     enabledFor?: (tenantId: string) => boolean;
     body: z.ZodType<Body>;
     call: (body: Body) => CloudViewerToolCall;
-    answer: z.ZodType;
+    answer: z.ZodType | ((body: Body) => z.ZodType);
+    /** The server's refusals that the page can act on, in Home's own words. */
+    refusals?: Readonly<Record<string, string>>;
   },
   dependencies: CloudHomeDependencies = {}
 ): Promise<Response> {
@@ -299,13 +301,25 @@ export async function handleOwnedRead<Body extends OwnedBody>(
       return respond({ tenantId: session.tenantId, state: "unavailable" }, 503);
     };
     const answer = await callCloudViewerTool(session, read.call(parsed.data), dependencies);
+    if (answer.kind === "refused" && read.refusals && Object.hasOwn(read.refusals, answer.code)) {
+      const refused = read.refusals[answer.code];
+      logRead(read.surface, read.operation, refused, started);
+      return respond({ tenantId: session.tenantId, state: "live", value: { refused } });
+    }
     if (answer.kind !== "result") return unavailable(answer.kind);
-    const value = read.answer.safeParse(answer.value);
+    const shape = typeof read.answer === "function" ? read.answer(parsed.data) : read.answer;
+    const value = shape.safeParse(answer.value);
     if (!value.success) {
       // Each field once and without its position in a list: an issue's message can quote what
-      // the memory server sent, and a list can hold hundreds of entries.
+      // the memory server sent, and a list can hold hundreds of entries. Inside a collection the
+      // names are the person's own, so only the first part is logged.
+      const depth = read.surface === "collections" ? 1 : undefined;
       const named = value.error.issues.map(
-        (issue) => issue.path.filter((part) => typeof part === "string").join(".") || "whole answer"
+        (issue) =>
+          issue.path
+            .filter((part) => typeof part === "string")
+            .slice(0, depth)
+            .join(".") || "whole answer"
       );
       const fields = [...new Set(named)];
       console.warn({

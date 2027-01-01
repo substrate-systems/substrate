@@ -13,5 +13,7 @@ import { createHmac } from "node:crypto";
 const CELL_TOKEN_CONTEXT = "exomem-cloud-cell-token-v1:";
 
 export function deriveCloudCellBearer(key: Buffer, cellId: string): string {
-  return createHmac("sha256", key).update(`${CELL_TOKEN_CONTEXT}${cellId}`, "ascii").digest("base64url");
+  return createHmac("sha256", key)
+    .update(`${CELL_TOKEN_CONTEXT}${cellId}`, "ascii")
+    .digest("base64url");
 }

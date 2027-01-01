@@ -425,16 +425,16 @@ export async function reconcileCloudCellDesiredState(
     const mapped: CloudDesiredCellState = accountDeleted
       ? "deleted"
       : sourceProjection
-      ? desiredCloudCellState(
-          {
-            tenantId,
-            manuallySuspended: row.manual_suspended_at !== null,
-            sourceProjection,
-            sourceOccurredAt: row.source_occurred_at ? new Date(row.source_occurred_at) : null,
-          },
-          options
-        )
-      : "stopped";
+        ? desiredCloudCellState(
+            {
+              tenantId,
+              manuallySuspended: row.manual_suspended_at !== null,
+              sourceProjection,
+              sourceOccurredAt: row.source_occurred_at ? new Date(row.source_occurred_at) : null,
+            },
+            options
+          )
+        : "stopped";
     // A lapsed export window deletes the cell only once no Paddle checkout
     // is bound to it: a resubscription opened inside the window could
     // otherwise be paid for a deleted cell. `settleLapsedCheckouts` clears
@@ -453,16 +453,22 @@ export async function reconcileCloudCellDesiredState(
     //
     // An overlapping reconcile that deleted the cell committed before the
     // lock above returned, so this transaction found no live cell and stopped.
-    const activeCellId = (await tx`
+    const activeCellId = (
+      await tx`
       SELECT exomem_cloud_active_cell_id(${tenantId}::uuid) AS cell_id
-    `).rows[0]?.cell_id as string | undefined;
-    const activeIsMarked = liveCells.some((cell) => cell.cell_id === activeCellId && cell.rekey_new_cell_id);
-    const targetCellIds = target === "deleted"
-      ? liveCells.map((cell) => cell.cell_id as string)
-      : activeIsMarked
-        ? []
-        : [activeCellId ?? (liveCells[0].cell_id as string)];
-    if (targetCellIds.length > 0) await tx`
+    `
+    ).rows[0]?.cell_id as string | undefined;
+    const activeIsMarked = liveCells.some(
+      (cell) => cell.cell_id === activeCellId && cell.rekey_new_cell_id
+    );
+    const targetCellIds =
+      target === "deleted"
+        ? liveCells.map((cell) => cell.cell_id as string)
+        : activeIsMarked
+          ? []
+          : [activeCellId ?? (liveCells[0].cell_id as string)];
+    if (targetCellIds.length > 0)
+      await tx`
       UPDATE exomem_cloud_cells
       SET desired_state = ${target},
           cancellation_notice_sent_at =

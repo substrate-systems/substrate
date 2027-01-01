@@ -35,6 +35,8 @@
   --fg-primary: #ece9e2; /* headings, primary text */
   --fg-body: #c9c5bc; /* long reading text, list values */
   --fg-secondary: #a39e93; /* body, descriptions */
+  /* The marks of a chart, the same on light and dark. */
+  --exo-mark: #8b8576;
   --fg-muted: #858075; /* labels, metadata */
   --fg-tertiary: #5c574d; /* disabled controls and non-text marks only: below AA as text */
   --fg-dim-struck: #6b655a; /* struck / superseded text */

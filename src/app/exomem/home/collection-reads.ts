@@ -1,0 +1,140 @@
+import { collectionRow } from "@/lib/exomem-hosted/collection-row";
+import type {
+  CollectionGroups,
+  CollectionRows,
+  Refused,
+} from "@/lib/exomem-hosted/cloud-collections";
+
+/** One question to the memory: its answer, or an error when there is none. */
+export type Ask = (operation: string, body: Record<string, unknown>) => Promise<unknown>;
+
+export const refused = <T extends object>(answer: T | Refused): answer is Refused =>
+  "refused" in answer;
+
+type Body = Record<string, unknown>;
+export type AllRows = Pick<CollectionRows, "rows" | "total">;
+export type RowsPage = AllRows & { continuation: string | null };
+
+/** The most rows of one answer. The memory gives fewer where the rows are large. */
+const IN_ONE = 200;
+/** A page of a table waits for no more answers than this, and then shows what it has. */
+const FOR_A_PAGE = 6;
+/** One row can take many answers; past this it is no row that a page could show. */
+const FOR_A_ROW = 100;
+
+/** Rows from a mark on, in as many answers as `most` rows take, or as `answers` allows. */
+async function readRows(
+  ask: Ask,
+  body: Body,
+  { most, answers, from }: { most: number; answers: number; from: string | null },
+  onPart?: (read: number) => void
+): Promise<RowsPage | Refused> {
+  const rows: AllRows["rows"] = [];
+  let continuation = from;
+  let text = "";
+  /** Where the part of a large row ended, and how many answers that row has taken. */
+  let inside = { end: 0, asked: 0 };
+  for (let asked = 1; ; asked += 1) {
+    const answer = (await ask("collections/rows", {
+      ...body,
+      limit: Math.min(IN_ONE, most - rows.length),
+      ...(continuation && { continuation }),
+    })) as CollectionRows | Refused;
+    if (refused(answer)) return answer;
+    const { part } = answer;
+    if (part) {
+      if (part.start !== inside.end || inside.asked >= FOR_A_ROW) throw new Error("no whole row");
+      text += part.text;
+      inside = { end: part.end, asked: inside.asked + 1 };
+      if (part.end >= part.total) {
+        rows.push(collectionRow((JSON.parse(text) as { row: Body }).row));
+        text = "";
+        inside = { end: 0, asked: 0 };
+      }
+    }
+    rows.push(...answer.rows);
+    continuation = answer.continuation;
+    onPart?.(rows.length);
+    if (!continuation || (inside.end === 0 && (rows.length >= most || asked >= answers)))
+      return { rows, total: answer.total, continuation };
+    if (!part && answer.rows.length === 0) throw new Error("no rows, and more to come");
+  }
+}
+
+/** One page of a table. It can hold fewer rows than asked for, and then says where it ended. */
+export const readPage = (
+  ask: Ask,
+  { limit, continuation, ...body }: Body
+): Promise<RowsPage | Refused> => {
+  const from = typeof continuation === "string" ? continuation : null;
+  const read = () => readRows(ask, body, { most: Number(limit), answers: FOR_A_PAGE, from });
+  return from ? read() : twice(read);
+};
+
+/** What changed while it was read is read again from its beginning, once. */
+async function twice<T extends object>(read: () => Promise<T | Refused>): Promise<T | Refused> {
+  const first = await read();
+  return refused(first) && first.refused === "changed" ? read() : first;
+}
+
+/**
+ * The rows of one question, up to `most`. Rows of two states of a collection never stand together:
+ * the memory refuses to go on after a change.
+ */
+export const everyRow = (
+  ask: Ask,
+  { most = 10_000, ...body }: Body & { most?: number },
+  onPart?: (read: number) => void
+): Promise<AllRows | Refused> =>
+  twice(() => readRows(ask, body, { most, answers: Infinity, from: null }, onPart));
+
+/** The server's own ceiling is 1,000 groups, 200 in one answer. */
+const ANSWERS = 5;
+
+export const everyGroup = (ask: Ask, body: Body): Promise<CollectionGroups | Refused> =>
+  twice(async () => {
+    const groups: CollectionGroups["groups"] = [];
+    let continuation: string | null = null;
+    for (let part = 1; ; part += 1) {
+      const answer = (await ask("collections/groups", {
+        ...body,
+        ...(continuation && { continuation }),
+      })) as CollectionGroups | Refused;
+      if (refused(answer)) return answer;
+      groups.push(...answer.groups);
+      continuation = answer.continuation;
+      if (!continuation || part === ANSWERS)
+        return {
+          ...answer,
+          groups: oneEmpty(groups, (body.measure as { op: string }).op),
+          continuation: null,
+          cut: answer.cut || continuation !== null,
+        };
+    }
+  });
+
+/** No field, no value and an empty text are three groups of the memory, and one for a person. */
+const isEmpty = (value: unknown) => value === null || value === "";
+function oneEmpty(groups: CollectionGroups["groups"], op: string): CollectionGroups["groups"] {
+  const empty = groups.filter(({ value }) => isEmpty(value));
+  if (empty.length < 2) return groups;
+  const held = empty.flatMap(({ measured }) => (measured === null ? [] : [measured]));
+  const sum = held.reduce((all, each) => all + each, 0);
+  const measured = {
+    min: Math.min(...held),
+    max: Math.max(...held),
+    // Two averages make no average.
+    avg: held.length === 1 ? held[0] : null,
+  }[op];
+  const one = {
+    value: null,
+    rows: empty.reduce((all, { rows }) => all + rows, 0),
+    measured: held.length === 0 ? null : measured === undefined ? sum : measured,
+  };
+  // The memory gives the largest first, and the joined one has grown.
+  const joined = groups.flatMap((group) =>
+    group === empty[0] ? [one] : isEmpty(group.value) ? [] : [group]
+  );
+  const size = ({ measured }: { measured: number | null }) => measured ?? -Infinity;
+  return joined.sort((one, other) => (size(one) === size(other) ? 0 : size(other) - size(one)));
+}

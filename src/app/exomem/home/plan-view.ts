@@ -1,0 +1,226 @@
+import type { Field, Row } from "./collection-view";
+import { readable } from "./library-kinds";
+
+/** Where an item of a plan stands, in the order that a plan is read in. */
+export const PLAN_GROUPS = [
+  ["done", "Done"],
+  ["late", "Late"],
+  ["now", "Under way"],
+  ["wait", "Waiting on someone"],
+  ["next", "Next"],
+  ["none", "No date yet"],
+  ["idea", "Ideas"],
+  ["dropped", "Dropped"],
+] as const;
+export type Standing = (typeof PLAN_GROUPS)[number][0];
+
+export type PlanItem = {
+  row: Row;
+  title: string;
+  standing: Standing;
+  /** "3 days late", "until 4 January" or "4 January to 10 January". */
+  when: string;
+  from: string | null;
+  to: string | null;
+  /** Its status is the memory's own word, so Home cannot tell whether it is finished. */
+  unsure: boolean;
+};
+export type Plan = Record<Standing, PlanItem[]>;
+
+const STATUSES = ["candidate", "planned", "active", "blocked", "waiting", "completed", "cancelled"];
+
+const text = (value: unknown): string => (typeof value === "string" ? value : "");
+const dayOf = (value: unknown): string | null =>
+  /^\d{4}-\d{2}-\d{2}/.exec(text(value))?.[0] ?? null;
+const between = (from: string, to: string) =>
+  Math.round((Date.parse(to.slice(0, 10)) - Date.parse(from.slice(0, 10))) / 86_400_000);
+
+function sayDay(day: string, today: string): string {
+  const away = between(today, day);
+  if (away === 0) return "today";
+  if (away === 1) return "tomorrow";
+  if (away === -1) return "yesterday";
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+    ...(day.slice(0, 4) !== today.slice(0, 4) && Math.abs(away) > 60 && { year: "numeric" }),
+  }).format(new Date(`${day}T00:00:00Z`));
+}
+
+export function planItem(row: Row, today: string): PlanItem {
+  const { values } = row;
+  const status = text(values.status);
+  const unsure = status !== "" && !STATUSES.includes(status);
+  const from = dayOf(values.window_start);
+  const to = dayOf(values.window_end);
+  const as = (standing: Standing, when = ""): PlanItem => ({
+    row,
+    title: text(values.title) || "Without a name",
+    standing,
+    when,
+    from,
+    to,
+    unsure,
+  });
+  if (status === "completed") return as("done", to ? sayDay(to, today) : "");
+  if (status === "cancelled") return as("dropped");
+  // A memory can have statuses of its own, and Home does not know which of them are finished.
+  if (unsure) return as("now", readable(status));
+  if (to && to < today) {
+    const late = between(to, today);
+    return as("late", `${late} ${late === 1 ? "day" : "days"} late`);
+  }
+  if (status === "waiting" || status === "blocked")
+    return as("wait", to ? `by ${sayDay(to, today)}` : "");
+  if (status === "active" || (from && from <= today))
+    return as("now", to ? (to === today ? "today" : `until ${sayDay(to, today)}`) : "");
+  if (from && to && from !== to)
+    return as("next", `${sayDay(from, today)} to ${sayDay(to, today)}`);
+  if (from) return as("next", sayDay(from, today));
+  if (to) return as("next", `by ${sayDay(to, today)}`);
+  return as(status === "candidate" ? "idea" : "none");
+}
+
+const PRIORITIES = ["critical", "urgent", "high", "medium", "normal", "low", "none"];
+const weight = ({ row }: PlanItem) => {
+  const at = PRIORITIES.indexOf(text(row.values.priority).toLowerCase());
+  return at < 0 ? PRIORITIES.length : at;
+};
+/** What is under way ends; what is to come begins. */
+const sorted = ({ standing, from, to }: PlanItem) =>
+  (standing === "next" ? (from ?? to) : (to ?? from)) ?? "9999";
+
+export function planOf(rows: readonly Row[], today: string): Plan {
+  const plan = Object.fromEntries(PLAN_GROUPS.map(([key]) => [key, []])) as unknown as Plan;
+  for (const row of rows) {
+    const item = planItem(row, today);
+    plan[item.standing].push(item);
+  }
+  for (const [key] of PLAN_GROUPS)
+    plan[key].sort(
+      (a, b) =>
+        sorted(a).localeCompare(sorted(b)) * (key === "done" ? -1 : 1) || weight(a) - weight(b)
+    );
+  return plan;
+}
+
+/** The one item that a plan waits for. */
+export const nextItem = (plan: Plan): PlanItem | null =>
+  plan.late[0] ??
+  plan.now.find(({ to, unsure }) => to && !unsure) ??
+  plan.next[0] ??
+  plan.now.find(({ unsure }) => !unsure) ??
+  plan.wait[0] ??
+  plan.none[0] ??
+  plan.idea[0] ??
+  plan.now[0] ??
+  null;
+
+/** "1 under way, 18 to come, 2 ideas". */
+export function planWords(plan: Plan): string {
+  const parts: [number, string][] = [
+    [plan.done.length, "done"],
+    [plan.now.length, "under way"],
+    [plan.late.length, "late"],
+    [plan.wait.length, "waiting"],
+    [plan.next.length + plan.none.length, "to come"],
+    [plan.idea.length, plan.idea.length === 1 ? "idea" : "ideas"],
+  ];
+  return parts
+    .filter(([number]) => number > 0)
+    .map(([number, word]) => `${number} ${word}`)
+    .join(", ");
+}
+
+export type Goal = { item: PlanItem; done: number; parts: Goal[] };
+
+/** The items under the one that they serve. A circle in the memory ends where it closes. */
+export function goalsOf(items: readonly PlanItem[]): { goals: Goal[]; alone: PlanItem[] } {
+  const names = new Map<string, PlanItem>();
+  for (const item of items) {
+    if (item.row.id) names.set(item.row.id, item);
+    if (!names.has(item.title)) names.set(item.title, item);
+  }
+  const above = new Map(
+    items.map((item) => {
+      const named = text(item.row.values.parent).replace(/^\[\[|\]\]$/g, "");
+      const parent = names.get(named) ?? names.get(named.split("/").at(-1)!);
+      return [item, parent === item ? undefined : parent];
+    })
+  );
+  const seen = new Set<PlanItem>();
+  const grow = (item: PlanItem): Goal => {
+    seen.add(item);
+    const under = items.filter((each) => above.get(each) === item && !seen.has(each));
+    for (const each of under) seen.add(each);
+    return {
+      item,
+      done: under.filter(({ standing }) => standing === "done").length,
+      parts: under.map(grow),
+    };
+  };
+  const roots = items.filter((item) => !above.get(item)).map(grow);
+  // Items of a circle have no first one: each that nothing reached begins a goal of its own.
+  const circles = items
+    .filter((item) => !seen.has(item))
+    .flatMap((item) => (seen.has(item) ? [] : grow(item)));
+  const all = [...roots, ...circles];
+  return {
+    goals: all.filter(({ parts }) => parts.length > 0),
+    alone: all.filter(({ parts }) => parts.length === 0).map(({ item }) => item),
+  };
+}
+
+/** As many items as Home reads of one plan: three answers of the memory. */
+export const MOST_ITEMS = 600;
+
+const PLAN_FIELDS: readonly [name: string, type: string][] = [
+  ["title", "string"],
+  ["status", "enum"],
+  ["priority", "enum"],
+  ["window_start", "date"],
+  ["window_end", "date"],
+  ["health", "enum"],
+  ["kind", "enum"],
+  ["horizon", "enum"],
+  ["commitment", "enum"],
+];
+/** Every item has these; the memory refuses a question about a field that no item holds. */
+const ALWAYS = new Set(["title", "status", "priority", "health", "kind", "horizon", "commitment"]);
+
+/** What the memory server puts beside them, and the one value that every open item shares. */
+const SERVERS = new Set(["id", "row_id", "changed", "lifecycle"]);
+
+/** The fields of a plan, which the memory does not describe as it does a collection's. */
+export function planFields(rows: readonly Row[], named: readonly string[] = []): Field[] {
+  const held = new Set([...named, ...rows.flatMap(({ values }) => Object.keys(values))]);
+  const known = PLAN_FIELDS.filter(([name]) => ALWAYS.has(name) || held.has(name));
+  const others = [...held].filter(
+    (name) => !SERVERS.has(name) && !PLAN_FIELDS.some(([each]) => each === name)
+  );
+  return [
+    ...known.map(([name, type]) => ({
+      name,
+      type,
+      unit: null,
+      description: null,
+      values:
+        type === "enum"
+          ? [
+              ...new Set([
+                ...(name === "status" ? STATUSES : []),
+                ...rows.map(({ values }) => text(values[name])),
+              ]),
+            ].filter(Boolean)
+          : null,
+    })),
+    ...others.map((name) => ({
+      name,
+      type: name === "parent" ? "link" : "string",
+      unit: null,
+      description: null,
+      values: null,
+    })),
+  ];
+}

@@ -14,6 +14,8 @@ import web from "./home-web.module.css";
 const PAGES = {
   overview: { path: "/exomem/home", title: "Home" },
   library: { path: "/exomem/home/library", title: "Library" },
+  collections: { path: "/exomem/home/collections", title: "Collections" },
+  plans: { path: "/exomem/home/plans", title: "Plans" },
   apps: { path: "/exomem/home/apps", title: "Apps" },
   settings: { path: "/exomem/home/settings", title: "Settings" },
 } as const;
@@ -24,7 +26,9 @@ export type HomePage = keyof typeof PAGES;
 export function homePageOf(folder: string | null): HomePage {
   // One page of the memory is a part of Library.
   if (folder === "page") return "library";
-  return folder === "library" || folder === "apps" || folder === "settings" ? folder : "overview";
+  return folder && folder !== "overview" && Object.hasOwn(PAGES, folder)
+    ? (folder as HomePage)
+    : "overview";
 }
 
 export const homePageTitle = (page: HomePage): string => PAGES[page].title;
@@ -47,6 +51,8 @@ export function PageIcon({ page }: { page: HomePage }) {
     <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
       {page === "overview" && <path d="M3 11l9-8 9 8v10H3z" />}
       {page === "library" && <path d="M5 3.5h14v17H5zM8.5 8.5h7M8.5 12h7M8.5 15.5h4" />}
+      {page === "collections" && <path d="M3.5 4.5h17v15h-17zM3.5 9.5h17M9 9.5v10" />}
+      {page === "plans" && <path d="M4 4h16v16H4zM8.5 12l2.5 2.5 4.5-5" />}
       {page === "apps" && (
         <path d="M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z" />
       )}
@@ -91,7 +97,12 @@ export function HomeFrame({
 }) {
   const path = usePathname();
   const inside = page !== null && page !== "overview";
-  const offered = (to: HomePage) => to !== "library" || libraryOffered;
+  const offered = (to: HomePage) =>
+    libraryOffered || !["library", "collections", "plans"].includes(to);
+  // A phone has room for the memory's own pages; the tiles of Home lead to Apps and Settings.
+  const bar: readonly HomePage[] = libraryOffered
+    ? ["overview", "library", "collections", "plans"]
+    : ["overview", "apps", "settings"];
   useEffect(() => {
     if (!inside) return;
     // Esc goes one step back, as in a pane. What is open over the page takes it first.
@@ -132,11 +143,18 @@ export function HomeFrame({
             )}
             {page && (
               <nav className={styles.pages} aria-label="Menu">
-                {(["library", "apps", "settings"] as const).filter(offered).map((to) => (
-                  <HomeLink key={to} to={to} className={styles.menuItem} aria-current={current(to)}>
-                    {PAGES[to].title}
-                  </HomeLink>
-                ))}
+                {(["library", "collections", "plans", "apps", "settings"] as const)
+                  .filter(offered)
+                  .map((to) => (
+                    <HomeLink
+                      key={to}
+                      to={to}
+                      className={styles.menuItem}
+                      aria-current={current(to)}
+                    >
+                      {PAGES[to].title}
+                    </HomeLink>
+                  ))}
               </nav>
             )}
             <span className={styles.theme}>
@@ -162,9 +180,9 @@ export function HomeFrame({
         </footer>
       </div>
       {page && (
-        // Equal columns, so that Collections, Plans and Graph find room when they come.
+        // Equal columns, so that Graph finds room when it comes.
         <nav className={styles.bar} aria-label="Pages" data-home-bar>
-          {(["overview", "library", "apps", "settings"] as const).filter(offered).map((to) => (
+          {bar.map((to) => (
             <HomeLink key={to} to={to} aria-current={current(to)}>
               <PageIcon page={to} />
               {PAGES[to].title}
@@ -186,11 +204,14 @@ export function PageHead({
   page,
   through = [],
   title = PAGES[page].title,
+  aside,
   children,
 }: {
   page: Exclude<HomePage, "overview">;
   through?: readonly Step[];
   title?: string;
+  /** At the end of the way here, such as how many items a collection has. */
+  aside?: ReactNode;
   /** Beside the title. */
   children?: ReactNode;
 }) {
@@ -224,6 +245,7 @@ export function PageHead({
           ))}
         {steps.length === 1 && <span aria-hidden="true">›</span>}
         <span aria-current="page">{title}</span>
+        {aside != null && <div className={styles.aside}>{aside}</div>}
       </nav>
       {children ? (
         <div className={styles.titleRow}>

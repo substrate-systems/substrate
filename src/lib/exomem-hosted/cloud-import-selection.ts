@@ -156,8 +156,7 @@ async function folderFiles(
     for (const entry of batch) {
       const path = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (entry.isFile) into.push({ path, file: await entryFile(entry as FileSystemFileEntry) });
-      else if (entry.isDirectory)
-        await folderFiles(entry as FileSystemDirectoryEntry, path, into);
+      else if (entry.isDirectory) await folderFiles(entry as FileSystemDirectoryEntry, path, into);
     }
   }
 }
@@ -166,7 +165,8 @@ async function folderFiles(
 export async function pickedFromEntries(entries: FileSystemEntry[]): Promise<PickedItem[]> {
   const items: PickedItem[] = [];
   for (const entry of entries) {
-    if (entry.isFile) items.push({ kind: "file", file: await entryFile(entry as FileSystemFileEntry) });
+    if (entry.isFile)
+      items.push({ kind: "file", file: await entryFile(entry as FileSystemFileEntry) });
     else if (entry.isDirectory) {
       const files: { path: string; file: File }[] = [];
       await folderFiles(entry as FileSystemDirectoryEntry, "", files);

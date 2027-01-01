@@ -315,7 +315,7 @@ function HomeSession({ children, ...session }: Session & { children: ReactNode }
           <HomeWeb
             live={live && home.liveView}
             lost={inHome && lostAt !== null}
-            reading={page === "library"}
+            reading={page === "library" || page === "collections" || page === "plans"}
             activity={
               pulse
                 ? {

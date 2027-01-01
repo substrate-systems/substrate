@@ -2,7 +2,10 @@
 
 import Link from "next/link";
 import { useRef, useState, type ReactNode } from "react";
+import type { CollectionList, Refused } from "@/lib/exomem-hosted/cloud-collections";
 import type { LibraryCounts, LibraryPages, LibraryTopics } from "@/lib/exomem-hosted/cloud-library";
+import { refused } from "./collection-reads";
+import { collectionHref, collectionsHref, plansHref } from "./collection-view";
 import { count } from "./home-format";
 import { HomeLink, PageHead } from "./home-frame";
 import { Grey, Line } from "./home-placeholders";
@@ -172,6 +175,8 @@ function ChipsOf<T>({
 }
 
 const PROFILES = { view: { of: "type", type: "profile" } };
+const COLLECTIONS = { of: "collections" };
+const PLANS = { of: "plans" };
 const SKILLS = { view: { of: "type", type: "skill" } };
 
 /** Profiles and Skills: the last changed ones by name, and the way to the others. */
@@ -253,6 +258,50 @@ function Names({
   );
 }
 
+/** The collections or the plans by name, each with the memory's own number of its rows. */
+function Tracked({
+  of,
+  read,
+  shown,
+}: {
+  of: "collections" | "plans";
+  read: Read<CollectionList | Refused> & { again: () => void };
+  shown: number;
+}) {
+  return (
+    <ChipsOf
+      read={read}
+      what={of === "plans" ? "Your plans" : "Your collections"}
+      chips={(value) => {
+        if (refused(value) || value.collections.length === 0) return null;
+        const all = [...value.collections].sort((a, b) => a.title.localeCompare(b.title, "en"));
+        return (
+          <Chips
+            icon={of === "plans" ? "plan" : "table"}
+            chips={all.slice(0, shown).map(({ id, title, count: number }) => ({
+              key: id,
+              icon: "table",
+              name: title,
+              href: collectionHref(of, id),
+              number,
+            }))}
+            more={
+              (all.length > shown || value.partial) && (
+                <Link
+                  className={styles.more}
+                  href={of === "plans" ? plansHref() : collectionsHref()}
+                >
+                  All {of}
+                </Link>
+              )
+            }
+          />
+        );
+      }}
+    />
+  );
+}
+
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className={styles.group}>
@@ -272,8 +321,8 @@ const PARTS = {
     { icon: "entity", name: "Entities", href: "entities" },
   ],
   tracked: [
-    { icon: "table", name: "Collections", href: null },
-    { icon: "plan", name: "Plans", href: null },
+    { icon: "table", name: "Collections", href: "/collections" },
+    { icon: "plan", name: "Plans", href: "/plans" },
   ],
   guides: [
     { icon: "profile", name: "Profiles", href: "profiles" },
@@ -309,7 +358,16 @@ function PartBox({
             </>
           );
           return href ? (
-            <Link key={name} href={libraryHref(href)}>
+            <Link
+              key={name}
+              href={
+                href === "/collections"
+                  ? collectionsHref()
+                  : href === "/plans"
+                    ? plansHref()
+                    : libraryHref(href)
+              }
+            >
               {face}
             </Link>
           ) : (
@@ -421,6 +479,8 @@ export default function Library() {
   const map = useLibraryRead<LibraryTopics>("topics", {});
   const profiles = useLibraryRead<LibraryPages>("pages", PROFILES);
   const skills = useLibraryRead<LibraryPages>("pages", SKILLS);
+  const collections = useLibraryRead<CollectionList | Refused>("collections/list", COLLECTIONS);
+  const plans = useLibraryRead<CollectionList | Refused>("collections/list", PLANS);
   const folders = foldersOf(entities);
   const nothingSaved =
     notes.state === "live" &&
@@ -453,9 +513,9 @@ export default function Library() {
         </div>
       ) : (
         <>
-          {[notes, entities, map, profiles, skills].some(({ state }) => state === "loading") && (
-            <StillLoading />
-          )}
+          {[notes, entities, collections, plans, map, profiles, skills].some(
+            ({ state }) => state === "loading"
+          ) && <StillLoading />}
           <div className={styles.groups}>
             <Group title="Comes in">
               <div className={styles.part}>
@@ -517,6 +577,21 @@ export default function Library() {
                     return chips.length > 0 && <Chips chips={chips} />;
                   }}
                 />
+              </div>
+            </Group>
+            <Group title="Tracked">
+              <div className={styles.part}>
+                <RowHead
+                  icon="table"
+                  title="Collections"
+                  line="what you keep a list of"
+                  href={collectionsHref()}
+                />
+                <Tracked of="collections" read={collections} shown={9} />
+              </div>
+              <div className={styles.part}>
+                <RowHead icon="plan" title="Plans" line="what comes next" href={plansHref()} />
+                <Tracked of="plans" read={plans} shown={6} />
               </div>
             </Group>
             <Group title="Guides your apps">

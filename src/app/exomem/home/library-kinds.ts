@@ -52,7 +52,7 @@ export const NOTE_KINDS = [
 ];
 
 /** "vault.garden-log" is "Garden log". */
-function readable(key: string): string {
+export function readable(key: string): string {
   const words = key
     .replace(/^vault\./, "")
     .replace(/[-_]+/g, " ")

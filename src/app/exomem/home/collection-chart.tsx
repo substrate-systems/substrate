@@ -1,0 +1,557 @@
+"use client";
+
+import { useState } from "react";
+import type {
+  CollectionFields,
+  CollectionGroups,
+  CollectionNumber,
+  Refused,
+} from "@/lib/exomem-hosted/cloud-collections";
+import { type Show, useCollectionRead } from "./collection-state";
+import { Way } from "./collection-table";
+import {
+  chosen,
+  type ChartKind,
+  type CollectionView,
+  type Field,
+  fieldWord,
+  type Filter,
+  firstChart,
+  firstGroup,
+  type Group,
+  groupable,
+  isDate,
+  isNumber,
+  isTimed,
+  type Measure,
+  needsCurrency,
+  spanAt,
+  type Step,
+  stepsOf,
+  timeline,
+  unfit,
+  within,
+} from "./collection-view";
+import { itemsWord, measureWord, numberWord, stepWord, valueWord } from "./collection-words";
+import { count } from "./home-format";
+import { Grey } from "./home-placeholders";
+import { OutOfReach, StillLoading } from "./library-parts";
+import library from "./home-library.module.css";
+import styles from "./home-collections.module.css";
+
+const KINDS: readonly [ChartKind, string, string][] = [
+  ["number", "One number", ""],
+  ["bars", "Bars", "M4 16V9M10 16V4M16 16v-4"],
+  ["ranked", "Ranked bars", "M3 5h14M3 10h9M3 15h5"],
+  ["line", "Line", "M3 14l4-4 4 2 6-7"],
+];
+const RANKED = 12;
+
+/** One group or step as it is drawn. `next` is the view with just its rows. */
+type Mark = { key: string; label: string; value: number | null; next: Partial<CollectionView> };
+
+const shownValue = (value: number | null, field?: Field) =>
+  value === null ? "no number" : `${numberWord(value)}${field?.unit ? ` ${field.unit}` : ""}`;
+
+/** Why the memory gives no groups, where the reader can change that. */
+const WHY: Partial<Record<Refused["refused"], string>> = {
+  too_many: "These are too many groups to draw. Choose longer steps, fewer days or another group.",
+  too_long: "Your memory needs too long to count this. Choose fewer days or another group.",
+  no_field: "These filters name something that is not here. Take them away to see a chart.",
+};
+
+/** What the memory is asked for, or null where it has no such question. */
+function question(
+  id: string,
+  view: CollectionView,
+  fields: readonly Field[],
+  by: Field,
+  measure: Measure,
+  bucket: "day" | "week" | "month" | null,
+  plain: boolean
+) {
+  if (plain && (bucket || measure.op !== "count")) return null;
+  return {
+    id,
+    ...chosen(view, fields),
+    by: { field: by.name, ...(bucket && { bucket }) },
+    measure,
+    ...(plain && { plain }),
+  };
+}
+
+export function Chart({
+  id,
+  about,
+  view,
+  show,
+}: {
+  id: string;
+  about: CollectionFields;
+  view: CollectionView;
+  show: Show;
+}) {
+  const { fields } = about;
+  const named = view.by === undefined ? firstGroup(about) : view.by;
+  const by = fields.find((field) => field.name === named && groupable(field)) ?? null;
+  const measured =
+    view.measure.op === "count"
+      ? undefined
+      : fields.find(
+          (field) => isNumber(field) && "field" in view.measure && field.name === view.measure.field
+        );
+  const currency = needsCurrency(fields, view.filters);
+  const measure: Measure = measured && !currency ? view.measure : { op: "count" };
+  const steps = stepsOf(measure);
+  const step: Step = view.step && steps.includes(view.step) ? view.step : "month";
+  const bucket = by && isDate(by) ? (step === "year" ? "month" : step) : null;
+
+  // The typed question takes the days of a field with times only where it groups by them.
+  const timed = isTimed(fields.find(({ name }) => name === view.days?.field));
+  const plainOnly = Boolean(by && view.days && timed && view.days.field !== by.name);
+  const typed = useCollectionRead<CollectionGroups>(
+    "collections/groups",
+    by && !plainOnly ? question(id, view, fields, by, measure, bucket, false) : null
+  );
+  const byName = plainOnly || (typed.state === "refused" && typed.why === "plain_only");
+  const simple = by && byName ? question(id, view, fields, by, measure, bucket, true) : null;
+  const plain = useCollectionRead<CollectionGroups>("collections/groups", simple);
+  const number = useCollectionRead<CollectionNumber>(
+    "collections/number",
+    by ? null : { id, ...chosen(view, fields), measure }
+  );
+  const read = byName ? plain : typed;
+
+  const points =
+    by && isDate(by) && read.state === "live" ? timeline(read.value.groups, step, measure) : null;
+  const marks: Mark[] =
+    !by || read.state !== "live"
+      ? []
+      : points
+        ? points.map(({ key, measured: value }) => ({
+            key,
+            label: stepWord(key, step),
+            value,
+            next: {
+              days: {
+                field: by.name,
+                ...within(spanAt(key, step), view.days?.field === by.name ? view.days : null),
+              },
+            },
+          }))
+        : read.value.groups.map((group) => categoryMark(group, by, view.filters));
+  const kind =
+    view.chart && unfit(view.chart, by, marks) === null ? view.chart : firstChart(by, marks);
+  /** The kind that a person asked for and that did not fit. Once it fits, there is nothing to say. */
+  const [refused, setRefused] = useState<ChartKind | null>(null);
+  const why = refused && unfit(refused, by, marks);
+
+  return (
+    <section className={styles.chart} aria-label="Chart">
+      <div className={styles.sentence}>
+        <label>
+          <span className="sr-only">What to count</span>
+          <select
+            value={measure.op === "count" ? "count" : `${measure.op}:${measure.field}`}
+            onChange={({ target }) => {
+              const [op, ...rest] = target.value.split(":");
+              show({
+                chart: null,
+                measure: op === "count" ? { op } : ({ op, field: rest.join(":") } as Measure),
+              });
+            }}
+          >
+            <option value="count">Number of items</option>
+            {!(by && byName) &&
+              !currency &&
+              fields.filter(isNumber).flatMap((field) =>
+                (["sum", "avg", "min", "max"] as const).map((op) => (
+                  <option key={`${op}:${field.name}`} value={`${op}:${field.name}`}>
+                    {measureWord({ op, field: field.name })}
+                  </option>
+                ))
+              )}
+          </select>
+        </label>
+        <label>
+          <span className="sr-only">How to group it</span>
+          <select
+            value={by?.name ?? ""}
+            onChange={({ target }) => show({ by: target.value || null, chart: null })}
+          >
+            <option value="">in all</option>
+            {fields.filter(groupable).map((field) => (
+              <option key={field.name} value={field.name}>
+                by {fieldWord(field.name).toLowerCase()}
+              </option>
+            ))}
+          </select>
+        </label>
+        {by && isDate(by) && (
+          <label>
+            <span className="sr-only">How long each step is</span>
+            <select
+              value={step}
+              onChange={({ target }) =>
+                show({ step: steps.find((each) => each === target.value), chart: null })
+              }
+            >
+              {steps.map((each) => (
+                <option key={each} value={each}>
+                  each {each}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+      <div className={styles.kinds}>
+        <p role="status">
+          {why && `${KINDS.find(([each]) => each === refused)![1]}: ${why.toLowerCase()}.`}
+        </p>
+        <div role="group" aria-label="Show as">
+          {KINDS.map(([each, word, path]) => {
+            const reason = unfit(each, by, marks);
+            return (
+              <button
+                key={each}
+                type="button"
+                aria-pressed={kind === each}
+                aria-disabled={reason ? true : undefined}
+                aria-label={reason ? `${word}. ${reason}` : word}
+                title={reason ? `${word}: ${reason.toLowerCase()}` : word}
+                onClick={() => {
+                  setRefused(reason ? each : null);
+                  if (!reason) show({ chart: each });
+                }}
+              >
+                {path ? (
+                  <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+                    <path d={path} data-thick={each === "line" ? undefined : ""} />
+                  </svg>
+                ) : (
+                  "42"
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      {currency && fields.some(isNumber) && (
+        <p className={styles.aside}>
+          Amounts wait for one {fieldWord(currency.name).toLowerCase()}. Choose it in Filter.
+        </p>
+      )}
+      {!by ? (
+        <OneNumber read={number} measure={measure} field={measured} />
+      ) : byName && !simple ? (
+        <p className={library.empty}>
+          Your memory can count these items by a name, and not by time or as a sum. Choose another
+          group{view.filters.length > 0 || view.days ? ", or take a filter away" : ""}.
+        </p>
+      ) : read.state === "loading" ? (
+        <>
+          <StillLoading />
+          <Grey className={styles.greyChart}>
+            {[44, 70, 58, 92, 64, 38, 50].map((height, bar) => (
+              <i key={bar} style={{ height: `${height}%` }} />
+            ))}
+          </Grey>
+        </>
+      ) : read.state === "refused" && WHY[read.why] ? (
+        <p className={library.empty}>{WHY[read.why]}</p>
+      ) : read.state !== "live" ? (
+        <OutOfReach what="This chart" again={read.again} />
+      ) : read.value.cut ? (
+        <p className={library.empty}>
+          Your memory gives only a part of these groups, so a chart would be wrong. Group by
+          something with fewer values, or filter first.
+        </p>
+      ) : marks.length === 0 ? (
+        <p className={library.empty}>There is nothing to draw here.</p>
+      ) : kind === "ranked" ? (
+        <Ranked
+          key={JSON.stringify([by.name, measure])}
+          marks={marks}
+          field={measured}
+          show={show}
+        />
+      ) : kind === "line" ? (
+        <Lines marks={marks} field={measured} what={measureWord(measure)} show={show} />
+      ) : (
+        <Bars marks={marks} field={measured} show={show} days={points !== null} />
+      )}
+      {points && read.state === "live" && read.value.undated > 0 && (
+        <p className={styles.aside}>
+          {view.filters.length > 0 || view.days ? "In the whole collection, " : ""}
+          {itemsWord(read.value.undated)} {read.value.undated === 1 ? "has" : "have"} no day in “
+          {fieldWord(by!.name)}”, so {read.value.undated === 1 ? "it is" : "they are"} not drawn.
+          {isTimed(by!) && " A time needs its time zone for that."}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function categoryMark({ value, measured }: Group, by: Field, filters: Filter[]): Mark {
+  const filter: Filter =
+    value === null || value === ""
+      ? { field: by.name, op: "missing" }
+      : { field: by.name, op: "eq", value };
+  return {
+    key: JSON.stringify(value),
+    label: valueWord(value, by) || "Empty",
+    value: measured,
+    next: { filters: [...filters, filter].slice(-16) },
+  };
+}
+
+function OneNumber({
+  read,
+  measure,
+  field,
+}: {
+  read: ReturnType<typeof useCollectionRead<CollectionNumber>>;
+  measure: Measure;
+  field?: Field;
+}) {
+  if (read.state === "loading")
+    return (
+      <>
+        <StillLoading />
+        <Grey className={styles.greyNumber}>
+          <i />
+        </Grey>
+      </>
+    );
+  if (read.state === "refused" && WHY[read.why])
+    return <p className={library.empty}>{WHY[read.why]}</p>;
+  if (read.state !== "live") return <OutOfReach what="This number" again={read.again} />;
+  const { value, held, total } = read.value;
+  return (
+    <div className={styles.one}>
+      <b>{shownValue(value, field)}</b>
+      <span>
+        {measure.op === "count"
+          ? total === 1
+            ? "item"
+            : "items"
+          : `${measureWord(measure)}, from ${itemsWord(held)}${held < total ? ` of ${count(total)} that hold a number` : ""}`}
+      </span>
+    </div>
+  );
+}
+
+const largest = (marks: Mark[]) => Math.max(...marks.map(({ value }) => Math.abs(value ?? 0)), 0);
+/** What is below zero has no bar; its number says so. */
+const share = (value: number | null, most: number) =>
+  value && value > 0 && most > 0 ? Math.max((value / most) * 100, 0.6) : 0;
+
+type DrawnProps = { marks: Mark[]; field?: Field; show: Show };
+
+/** Which of the days under the bars have room: on a wide page, and on a phone. */
+function roomFor(place: number, all: number) {
+  const wide = Math.ceil(all / 9);
+  const narrow = wide * Math.ceil(all / wide / 4);
+  const left = (all - place) / all;
+  return {
+    wide: place % wide === 0 && left > 0.07,
+    narrow: place % narrow === 0 && left > 0.17,
+  };
+}
+
+function Bars({ marks, field, show, days }: DrawnProps & { days: boolean }) {
+  const most = largest(marks);
+  const few = marks.length <= 14;
+  return (
+    <ol className={styles.bars} data-many={few ? undefined : ""} data-names={days ? undefined : ""}>
+      {marks.map(({ key, label, value, next }, place) => {
+        const room = days ? roomFor(place, marks.length) : { wide: true, narrow: true };
+        return (
+          <li key={key}>
+            <button
+              type="button"
+              aria-label={`${label}: ${shownValue(value, field)}. Show these items`}
+              title={few ? undefined : `${label}: ${shownValue(value, field)}`}
+              onClick={() => show({ as: "table", ...next })}
+            >
+              <span>
+                {few && <em>{value === null ? "" : shownValue(value, field)}</em>}
+                <i style={{ height: `${share(value, most)}%` }} />
+              </span>
+              <small data-wide={room.narrow ? undefined : ""}>{room.wide ? label : ""}</small>
+            </button>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function Ranked({ marks, field, show }: DrawnProps) {
+  const [from, setFrom] = useState(0);
+  const most = largest(marks);
+  const part = marks.slice(from, from + RANKED);
+  return (
+    <>
+      <ol className={styles.ranked} start={from + 1}>
+        {part.map(({ key, label, value, next }) => (
+          <li key={key}>
+            <button
+              type="button"
+              aria-label={`${label}: ${shownValue(value, field)}. Show these items`}
+              onClick={() => show({ as: "table", ...next })}
+            >
+              <span>{label}</span>
+              <span>
+                <i style={{ width: `${share(value, most)}%` }} />
+              </span>
+              <em>{shownValue(value, field)}</em>
+            </button>
+          </li>
+        ))}
+      </ol>
+      {marks.length > RANKED && (
+        <nav className={library.pager} aria-label="Pages of this chart">
+          <button
+            type="button"
+            aria-label="Previous bars"
+            disabled={from === 0}
+            onClick={() => setFrom(from - RANKED)}
+          >
+            <Way back />
+          </button>
+          <span aria-current="page">{count(from / RANKED + 1)}</span>
+          <button
+            type="button"
+            aria-label="Next bars"
+            disabled={from + RANKED >= marks.length}
+            onClick={() => setFrom(from + RANKED)}
+          >
+            <Way />
+          </button>
+          <span className={library.small}>
+            {count(from + 1)} to {count(from + part.length)} of {count(marks.length)}
+          </span>
+        </nav>
+      )}
+    </>
+  );
+}
+
+const WIDE = 1000;
+const HIGH = 240;
+
+/** The parts of the line between the steps that have no number. */
+function strokes(marks: Mark[], x: (place: number) => number, y: (value: number) => number) {
+  const parts: string[] = [];
+  let open = false;
+  marks.forEach(({ value }, place) => {
+    if (value !== null)
+      parts.push(`${open ? "L" : "M"}${x(place).toFixed(1)} ${y(value).toFixed(1)}`);
+    open = value !== null;
+  });
+  return parts.join("");
+}
+
+function Lines({ marks, field, what, show }: DrawnProps & { what: string }) {
+  const [at, setAt] = useState<number | null>(null);
+  const values = marks.flatMap(({ value }) => (value === null ? [] : [value]));
+  const low = Math.min(0, ...values);
+  const high = Math.max(0, ...values);
+  const x = (place: number) =>
+    marks.length === 1 ? WIDE / 2 : (place / (marks.length - 1)) * WIDE;
+  const y = (value: number) => HIGH - ((value - low) / (high - low || 1)) * (HIGH - 8) - 4;
+  const near = at === null ? null : marks[at];
+  const place = (clientX: number, box: DOMRect) =>
+    Math.min(
+      marks.length - 1,
+      Math.max(0, Math.round(((clientX - box.left) / box.width) * (marks.length - 1)))
+    );
+  const ends = [marks[0], marks[Math.floor(marks.length / 2)], marks[marks.length - 1]];
+  return (
+    <div className={styles.line}>
+      <p role="status">
+        {near
+          ? `${near.label}: ${shownValue(near.value, field)}`
+          : values.length > 0 && `Highest: ${shownValue(Math.max(...values), field)}`}
+      </p>
+      {/* The arrows go along the line, as a pointer does; Enter opens the step. */}
+      <button
+        type="button"
+        aria-label={`${what}, ${marks[0].label} to ${marks[marks.length - 1].label}. Left and right go along the line, Enter shows the items of a step`}
+        onPointerMove={({ clientX, currentTarget }) =>
+          setAt(place(clientX, currentTarget.getBoundingClientRect()))
+        }
+        onPointerLeave={() => setAt(null)}
+        onBlur={() => setAt(null)}
+        onKeyDown={(event) => {
+          const move = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+          if (!move) return;
+          event.preventDefault();
+          setAt(
+            Math.min(marks.length - 1, Math.max(0, (at ?? (move > 0 ? -1 : marks.length)) + move))
+          );
+        }}
+        onClick={() => near && show({ as: "table", ...near.next })}
+      >
+        <svg viewBox={`0 0 ${WIDE} ${HIGH}`} preserveAspectRatio="none" aria-hidden="true">
+          <path data-base="" d={`M0 ${y(0)}H${WIDE}`} />
+          <path d={strokes(marks, x, y)} />
+        </svg>
+        {near && near.value !== null && (
+          <i
+            style={{ left: `${(x(at!) / WIDE) * 100}%`, top: `${(y(near.value) / HIGH) * 100}%` }}
+          />
+        )}
+      </button>
+      <div className={styles.ends} aria-hidden="true">
+        {(marks.length > 2 ? ends : marks).map(({ key, label }) => (
+          <span key={key}>{label}</span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** A card's own small chart: the first one that the collection would open with. */
+export function SmallChart({ id, about }: { id: string; about: CollectionFields }) {
+  const name = firstGroup(about);
+  const by = about.fields.find((field) => field.name === name);
+  const date = isDate(by);
+  const typed = useCollectionRead<CollectionGroups>(
+    "collections/groups",
+    by
+      ? {
+          id,
+          by: { field: by.name, ...(date && { bucket: "month" }) },
+          measure: { op: "count" },
+        }
+      : null,
+    { refresh: false }
+  );
+  const byName = typed.state === "refused" && typed.why === "plain_only";
+  const plain = useCollectionRead<CollectionGroups>(
+    "collections/groups",
+    by && byName && !date
+      ? { id, by: { field: by.name }, measure: { op: "count" }, plain: true }
+      : null,
+    { refresh: false }
+  );
+  const read = byName ? plain : typed;
+  if (!by || read.state !== "live" || read.value.cut) return null;
+  let values = read.value.groups.map(({ rows }) => rows);
+  if (date) {
+    const months = timeline(read.value.groups, "month", { op: "count" });
+    const all = months.length > 24 ? timeline(read.value.groups, "year", { op: "count" }) : months;
+    values = all.slice(-24).map(({ rows }) => rows);
+  } else values = values.sort((a, b) => b - a).slice(0, 5);
+  const most = Math.max(...values, 1);
+  return (
+    <span className={date ? styles.smallBars : styles.smallRanked}>
+      {values.map((value, place) => (
+        <i key={place} style={{ [date ? "height" : "width"]: `${(value / most) * 100}%` }} />
+      ))}
+    </span>
+  );
+}

@@ -232,8 +232,8 @@ export function PagePlaceholder({
   page,
   levels,
 }: {
-  /** Library has its own (library-loading.tsx), because its pages differ in shape. */
-  page: Exclude<HomePage, "library">;
+  /** The pages of a memory have their own (library-loading.tsx), because they differ in shape. */
+  page: Exclude<HomePage, "library" | "collections" | "plans">;
   levels: boolean;
 }) {
   if (page === "apps") return <AppsPlaceholder levels={levels} first />;

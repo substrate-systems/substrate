@@ -16,7 +16,7 @@ import {
   shownTitle,
   type Kind,
 } from "./library-kinds";
-import { useLibraryRead } from "./library-reads";
+import { useLibraryRead, useLost } from "./library-reads";
 import { useLibraryPlace } from "./library-place";
 import { FIRST_STEP, type Step, type Turned, turned } from "./library-steps";
 import styles from "./home-library.module.css";
@@ -62,12 +62,14 @@ export function Find({
   /** For a list that is here already, which typing filters without a read. */
   onType?: (typed: string) => void;
 }) {
+  const lost = useLost();
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     onFind(event.currentTarget.querySelector("input")!.value.trim());
   };
   return (
-    <form className={styles.find} role="search" onSubmit={submit}>
+    // What was typed goes with the session: a new form has an empty field.
+    <form key={lost ? "over" : "open"} className={styles.find} role="search" onSubmit={submit}>
       <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
         <circle cx="8.8" cy="8.8" r="5.3" />
         <path d="M12.8 12.8l4 4" />
@@ -77,7 +79,7 @@ export function Find({
         type="search"
         placeholder={label}
         aria-label={label}
-        defaultValue={asked}
+        defaultValue={lost ? "" : asked}
         autoComplete="off"
         maxLength={2048}
         enterKeyHint="search"

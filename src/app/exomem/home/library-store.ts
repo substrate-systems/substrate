@@ -1,3 +1,4 @@
+import { type Ask, everyGroup, everyRow, readPage } from "./collection-reads";
 import { HostedBrowserError, postPrivateJson } from "@/lib/exomem-hosted/hosted-browser";
 
 export type Read<T> =
@@ -5,8 +6,29 @@ export type Read<T> =
   | { state: "failed" }
   | { state: "live"; value: T; at: number };
 
-export type Operation = "counts" | "topics" | "pages" | "page";
+export type Operation =
+  | "counts"
+  | "topics"
+  | "pages"
+  | "page"
+  | `collections/${"list" | "fields" | "number" | keyof typeof GATHERED}`;
 export type Body = Record<string, unknown>;
+
+export type Trail = {
+  of: "collections" | "plans";
+  id: string;
+  /** The question of the table, and where its page on hand stands in the whole. */
+  body: Body;
+  first: number;
+  total: number;
+  ids: (string | null)[];
+  next: string | null;
+  /** The view behind the "#" of the table, for the way back. */
+  from: string;
+};
+
+/** What takes the memory several answers, which the page waits for as one. */
+const GATHERED = { groups: everyGroup, all: everyRow, page: readPage } as const;
 
 export const LOADING = { state: "loading" } as const;
 /** The memory answers a person's apps through the same few places, so Library takes few. */
@@ -64,6 +86,12 @@ export class LibraryStore {
     this.places.set(`${place} ${part}`, value);
   }
 
+  /** The table that a row was opened from, so that its page can lead on to the next one. */
+  trail: Trail | null = null;
+  follow(trail: Trail | null) {
+    this.trail = trail;
+  }
+
   /** The next part that shows this reads it again. */
   forget(operation: Operation, body: Body) {
     this.reads.delete(keyOf(operation, body));
@@ -95,6 +123,7 @@ export class LibraryStore {
   /** The session has ended, or belongs to someone else: what was read goes at once. */
   close() {
     this.lost = true;
+    this.trail = null;
     this.reads.clear();
     this.places.clear();
     this.waiting.length = 0;
@@ -103,24 +132,42 @@ export class LibraryStore {
 
   private async send(key: string, operation: Operation, body: Body) {
     try {
+      const gather = operation.replace("collections/", "");
+      const value =
+        operation !== gather && Object.hasOwn(GATHERED, gather)
+          ? await GATHERED[gather as keyof typeof GATHERED](this.ask, body)
+          : await this.ask(operation, body);
+      if (!this.lost) this.set(key, { state: "live", value, at: Date.now() });
+    } catch {
+      if (!this.lost && this.reads.get(key)?.state !== "live") this.set(key, { state: "failed" });
+    }
+  }
+
+  /** One question to the memory. An ended session, or someone else's, closes the store. */
+  readonly ask: Ask = async (operation, body) => {
+    const place = operation.startsWith("collections/") ? operation : `library/${operation}`;
+    try {
       const answer = await postPrivateJson(
-        `/api/evermatter/cloud/library/${operation}`,
+        `/api/evermatter/cloud/${place}`,
         { ...body, ...(this.tenantId ? { tenantId: this.tenantId } : {}) },
         "POST",
         // Three reads that never end would hold every place. The server itself stops at five seconds.
         { signal: AbortSignal.timeout(DEADLINE_MS) }
       );
-      if (this.lost) return;
       if (answer.state !== "live" || typeof answer.tenantId !== "string") throw new Error();
       // The first reads leave together and name no account yet, so their answers are compared.
-      if (this.tenantId && answer.tenantId !== this.tenantId) return this.close();
+      if (this.tenantId && answer.tenantId !== this.tenantId) this.close();
+      if (this.lost) throw new Error();
       this.tenantId = answer.tenantId;
-      this.set(key, { state: "live", value: answer.value, at: Date.now() });
+      return answer.value;
     } catch (error) {
-      if (this.lost) return;
-      if (error instanceof HostedBrowserError && (error.status === 401 || error.status === 403))
+      if (
+        !this.lost &&
+        error instanceof HostedBrowserError &&
+        (error.status === 401 || error.status === 403)
+      )
         this.close();
-      else if (this.reads.get(key)?.state !== "live") this.set(key, { state: "failed" });
+      throw error;
     }
-  }
+  };
 }

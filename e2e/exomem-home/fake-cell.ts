@@ -5,6 +5,7 @@
 // the token's own tenant. Behind that, each tenant gets a small in-memory cell with
 // the levels and activity the tests set through /__control.
 
+import { describeCollection, type FakeCollection, queryCollections } from "./fake-collections";
 import {
   createServer as createHttpServer,
   type IncomingMessage,
@@ -56,6 +57,8 @@ export type FakeCellState = {
     map: unknown;
     pages: LibraryPage[];
   };
+  /** What Collections and Plans read: each with its fields and its rows. */
+  collections?: FakeCollection[];
   /** Calls of Library whose text this names are held back until it is cleared. */
   libraryHeld?: string | null;
   viewerMap?: unknown;
@@ -213,6 +216,12 @@ export function startFakeCell(options: {
     if (state.library && name === "inspect_memory" && args.operation === "schema.inspect") {
       const { subject } = args.arguments as { subject: "note-types" | "entity-types" };
       return { answer: state.library[subject] };
+    }
+    if (state.collections && /^query_(records|plan_items)$/.test(name))
+      return { answer: queryCollections(state.collections, name === "query_plan_items", args) };
+    if (state.collections && name === "inspect_memory" && args.operation === "records.describe") {
+      const { collection } = args.arguments as { collection: string };
+      return { answer: describeCollection(state.collections, collection) };
     }
     if (state.library && name === "read_page" && args.page === "evermatter://map")
       return { answer: state.library.map };

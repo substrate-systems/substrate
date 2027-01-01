@@ -42,7 +42,9 @@ A page or a list may take two seconds and a search five. The time on a large mem
 So Library shows its shape at once, sends at most three reads at the same time, and says after one second that it is still loading.
 Each part appears when its own read arrives. One failed part does not empty the others.
 Nothing of Library loads before the person opens it. There is no timer; a return to the tab after a minute or more reads once again the counts and the first page of a list. A later page of a list, and the full list of topics or projects, are not read again, because their place belongs to the first answer.
-What was read stays in the open tab until Home is left, so the way back is immediate. A read that nobody waits for any more is not sent.
+What was read stays in the open tab until Home is left, so the way back is immediate. When it is older than a minute, it shows at once and is read again behind that, with the same exceptions.
+A read that nobody waits for any more is not sent. A read without an answer after 15 seconds counts as failed and offers another try.
+The place in a list and the last phrase belong to an entry of the browser's history, so Back finds them. The entry holds only a number for them, and they go when the session ends.
 Each read logs its name, its outcome and its duration. It logs no query, title, reference or account.
 
 ## What a number means

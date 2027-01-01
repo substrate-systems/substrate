@@ -12,7 +12,7 @@ import styles from "./home-library.module.css";
 function GroupsPlaceholder() {
   return (
     <Grey first className={styles.groups}>
-      {[1, 2, 2, 2].map((rows, group) => (
+      {[1, 2, 2, 2, 2].map((rows, group) => (
         <div key={group} className={styles.group}>
           <h2>
             <Line width={90} />

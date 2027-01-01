@@ -17,6 +17,7 @@ import { AppsPlaceholder } from "./home-placeholders";
 import { useHome } from "./home-provider";
 import { Row, RowButton } from "./home-rows";
 import { appClaim, appGlyph, appMeta, appsByContext, appSilence, appState } from "./home-view";
+import { behindHash } from "./library-name";
 import pages from "./home-pages.module.css";
 import styles from "./home.module.css";
 
@@ -338,7 +339,7 @@ function AppsBody({ facts }: { facts: HomeFacts }) {
   useEffect(() => {
     if (jumped.current || !apps) return;
     jumped.current = true;
-    if (window.location.hash === `#${HOME_INSTRUCTIONS_ANCHOR}`)
+    if (behindHash() === HOME_INSTRUCTIONS_ANCHOR)
       document.getElementById(HOME_INSTRUCTIONS_ANCHOR)?.scrollIntoView();
   }, [apps]);
 

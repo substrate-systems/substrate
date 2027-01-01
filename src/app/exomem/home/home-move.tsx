@@ -3,10 +3,18 @@
 import { Component, createRef, type ReactNode } from "react";
 import { continueFrom } from "../landing/continue-from";
 import type { HomePage } from "./home-frame";
+import { behindHash } from "./library-name";
 import styles from "./home-frame.module.css";
 
 /** Left to right, as in the bar and the menu: a move sideways goes the way that they stand. */
-const ORDER: readonly HomePage[] = ["overview", "library", "apps", "settings"];
+const ORDER: readonly HomePage[] = [
+  "overview",
+  "library",
+  "collections",
+  "plans",
+  "apps",
+  "settings",
+];
 
 const GROW = { duration: 540, easing: "cubic-bezier(.22, .9, .24, 1)" };
 const RISES = {
@@ -150,8 +158,9 @@ export class HomeMove extends Component<Props> {
 
   componentDidUpdate(before: Props, _state: unknown, left: Left | null) {
     const { page, path } = this.props;
+    if (before.page === page && before.path === path) return;
+    this.entry = window.history.state ?? this.entry;
     if (before.page === page) {
-      if (before.path === path) return;
       // One part of Library to another: the title is read out, and the keyboard goes on there.
       if (!this.travelled) {
         // The router looks for what the "#" names, finds nothing and leaves the page where it was.
@@ -179,7 +188,7 @@ export class HomeMove extends Component<Props> {
    */
   private moveFocus(from: HomePage | null) {
     const place = this.place.current!;
-    const named = document.getElementById(window.location.hash.slice(1));
+    const named = document.getElementById(behindHash());
     if (named?.closest("dialog")) return;
     if (named && !named.hidden)
       return continueFrom(named.querySelector<HTMLElement>("h2") ?? named);
