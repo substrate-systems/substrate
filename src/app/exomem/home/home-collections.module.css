@@ -751,6 +751,7 @@
 
 .line svg {
   display: block;
+  overflow: visible;
   width: 100%;
   height: 100%;
 }
