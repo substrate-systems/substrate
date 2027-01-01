@@ -12,16 +12,19 @@ export function parseExomemMarkdown(body: string): Root {
 
 /** Deeper and wider than anybody writes: a few signs can ask for a page that ends the tab. */
 const DEEPEST = 100;
-const MOST_CELLS = 20_000;
+const MOST_EMPTY_CELLS = 20_000;
 
 /** Null for a text that is better shown as it is written than drawn: too much, or an error. */
 export function drawable(body: string, parse: (body: string) => Root): Root | null {
   let cells = 0;
   const fits = (node: Root | RootContent, depth = 0): boolean => {
-    if (node.type === "table") cells += node.children.length * widthOf(node);
+    if (node.type === "table") {
+      const width = widthOf(node);
+      for (const { children } of node.children) cells += width - children.length;
+    }
     return (
       depth <= DEEPEST &&
-      cells <= MOST_CELLS &&
+      cells <= MOST_EMPTY_CELLS &&
       (!("children" in node) || node.children.every((child) => fits(child, depth + 1)))
     );
   };
@@ -46,43 +49,56 @@ export function leadsTo(href: string): "page" | "address" | null {
 }
 
 type Extension = NonNullable<Data["micromarkExtensions"]>[number];
+type State = (code: number | null) => State | undefined;
 const inWord = (code: number | null) =>
   code !== null && code > 0 && /[\p{L}\p{N}]/u.test(String.fromCodePoint(code));
-/** The sign in 12*3*4, which Markdown reads as the beginning of italics. */
-const times: Extension = {
-  text: {
-    42: {
-      name: "times",
-      tokenize(effects, ok, nok) {
-        const between = inWord(this.previous);
-        return (code) => {
-          if (!between) return nok(code);
-          effects.enter("data");
+const isDigit = (code: number | null) => code !== null && code >= 48 && code <= 57;
+/** The signs in 12*3*4, 2**10 and 5~~8, which Markdown reads as the marks of italics and the like. */
+const between: Extension["text"] & object = {};
+for (const sign of [42, 126])
+  between[sign] = {
+    name: "between",
+    tokenize(effects, ok, nok) {
+      const before = this.previous;
+      let length = 0;
+      const signs: State = (code) => {
+        if (code === sign) {
+          length += 1;
           effects.consume(code);
-          effects.exit("data");
-          return (next) => (inWord(next) ? ok(next) : nok(next));
-        };
-      },
+          return signs;
+        }
+        effects.exit("data");
+        // Two signs without a number beside them are bold, also where the next word touches them.
+        const kept = inWord(code) && (length === 1 || isDigit(before) || isDigit(code));
+        return kept ? ok(code) : nok(code);
+      };
+      return (code) => {
+        if (!inWord(before)) return nok(code);
+        effects.enter("data");
+        return signs(code);
+      };
     },
-  },
-};
+  };
 
 /** What Markdown takes out of a text instead of showing it: these signs stay words. */
 function keepSigns(this: Processor) {
-  (this.data().micromarkExtensions ??= []).push(times, {
-    disable: {
-      null: [
-        "htmlFlow",
-        "htmlText",
-        "definition",
-        "gfmFootnoteDefinition",
-        "gfmFootnoteCall",
-        "gfmPotentialFootnoteCall",
-      ],
-    },
-  });
+  (this.data().micromarkExtensions ??= []).push(
+    { text: between },
+    {
+      disable: {
+        null: [
+          "htmlFlow",
+          "htmlText",
+          "definition",
+          "gfmFootnoteDefinition",
+          "gfmFootnoteCall",
+          "gfmPotentialFootnoteCall",
+        ],
+      },
+    }
+  );
 }
-const everyWord = unified().use(remarkParse).use(remarkGfm).use(keepSigns);
+const everyWord = unified().use(remarkParse).use(remarkGfm, { singleTilde: false }).use(keepSigns);
 
 /** The name of a programming language after a fence, which needs no place on the page. */
 const LANGUAGE = /^[a-z0-9+#.-]{0,20}$/;
