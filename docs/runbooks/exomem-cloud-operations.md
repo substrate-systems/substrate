@@ -1904,14 +1904,18 @@ RATE_LIMITED` with `Retry-After: 1` and a `message`, which says that the call di
 not run and can be sent again. A `429` without a `message` is a rate limit.
 Import recipient requests have three seconds for their whole answer.
 
+Eight calls of a customer can wait. When 32 calls of the process wait, only a
+customer with no waiting call can join them, with one call. At most 64 calls wait.
 A freed slot goes to the waiting customer with the fewest running calls. Two
 customers with eight long calls each can still fill the default of 16. Others are
 then refused after the wait.
 
 The server has 64 places for requests whose customer it does not know yet. A
 request gives its place back when it has a slot or starts to wait for one. When
-its caller leaves, it keeps the place until its login lookup has ended. The server
-answers `503` with `Retry-After: 1` when no place is free, and during a drain. A
+its caller leaves, it keeps the place until its login lookup has ended. The gateway
+ends each query of its shared database pool after ten seconds, so a lookup that
+never ends keeps no place. Its caller gets `503`. The server answers `503` with
+`Retry-After: 1` when no place is free, and during a drain. A
 `503` with no body and no `Retry-After` is for a request that waited behind an
 earlier reply on its connection, or for an error in the gateway.
 
@@ -1934,7 +1938,8 @@ starts them again.
   slots stayed taken.
 - `refused.pool`: the slots of the whole process stayed taken.
 - `refused.tenant_waiting`: eight calls of the customer already waited.
-- `refused.process_waiting`: 32 calls of the process already waited.
+- `refused.process_waiting`: 32 calls of the process already waited, and one of
+  them was this customer's. Or 64 calls already waited.
 - `refused.places`: the server had no free place.
 - `waited`: how many calls waited for a slot, answered or not.
 - `started_after_wait`: how many of them then got a slot.

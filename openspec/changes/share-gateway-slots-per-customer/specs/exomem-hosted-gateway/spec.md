@@ -4,7 +4,8 @@
 
 The shared Cloud pool SHALL allow eight calls per tenant and four per app within a tenant. It SHALL allow 16 calls per process, unless `EXOMEM_GATEWAY_MAX_INFLIGHT` names another number from 16 to 64. Each gateway process SHALL keep these limits for itself.
 A slot limit SHALL leave the rate limits as they are.
-The gateway SHALL release slots when replies end, fail or are cancelled. The slot of a caller who leaves during a lookup SHALL return when that lookup has ended.
+The gateway SHALL release slots when replies end, fail or are cancelled. The slot of a caller who leaves during a lookup SHALL return when that lookup has ended. A slot SHALL also return when the gateway cannot send the reply.
+The gateway SHALL end each query of its shared database pool after ten seconds at the latest. This limit SHALL leave the web application's queries as they are.
 
 #### Scenario: Routes share a pool
 
@@ -40,11 +41,18 @@ The gateway SHALL release slots when replies end, fail or are cancelled. The slo
 
 - **WHEN** a caller leaves while a lookup runs in its slot
 - **THEN** the request keeps its slot until that lookup ends
-- **AND** the gateway starts no request to the cell after it
+- **AND** the gateway starts no request to the cell after it, unless it cannot see yet that the caller left
+
+#### Scenario: A login lookup never ends
+
+- **WHEN** the database does not answer a login lookup within ten seconds
+- **THEN** the gateway closes that connection and answers HTTP 503
+- **AND** the request gives back its slot and its place
 
 ### Requirement: A call waits for a shared slot for a short time
 
 A call that meets a limit of the shared pool SHALL wait for a slot. The wait SHALL end at most ten seconds after the request arrived, and a held call's waits SHALL last ten seconds together at most. A waiting call SHALL hold no shared slot.
+The gateway reads no body while a call waits. So it can see that a caller left only while the unread part of the body fits into the buffers of the connection. Before it sends a call to the cell whose body of at most 1 MiB arrives within five seconds, it SHALL read the body and check again that the caller is there.
 A call that gets no slot SHALL receive HTTP 429 with `RATE_LIMITED` and `Retry-After: 1`.
 
 #### Scenario: An app sends more calls than it has slots
@@ -66,9 +74,22 @@ A call that gets no slot SHALL receive HTTP 429 with `RATE_LIMITED` and `Retry-A
 
 #### Scenario: A caller leaves while its call waits
 
-- **WHEN** the caller of a waiting call disconnects
+- **WHEN** the caller of a waiting call with a small body disconnects
 - **THEN** the call stops waiting at once and makes room for another
 - **AND** the cell never receives it
+
+#### Scenario: A caller with a large body leaves while its call waits
+
+- **WHEN** the caller of a waiting call has sent a body of several hundred kilobytes, and at most 1 MiB, and disconnects
+- **THEN** the call can stay in the line until it has a slot or its wait ends
+- **AND** when it gets a slot, the gateway reads the body, sees that the caller left and gives the slot back
+- **AND** the cell never receives the call
+
+#### Scenario: The body goes to the cell unread
+
+- **WHEN** the caller of a waiting upload, or of a call above 1 MiB, disconnects
+- **THEN** the gateway may see this only while it sends the body to the cell, and ends its request to the cell then
+- **AND** a cell that has the complete body by then may have carried it out
 
 #### Scenario: A held call waits again
 
@@ -96,13 +117,19 @@ A call that gets no slot SHALL receive HTTP 429 with `RATE_LIMITED` and `Retry-A
 ### Requirement: Waiting calls start in a fair order
 
 The waiting calls of one app SHALL start in order of arrival. A freed slot SHALL go to the waiting tenant with the fewest running calls that is below its own limits, and among equals to the one whose turn is next.
-At most eight calls per tenant and 32 per process SHALL wait.
+At most eight calls per tenant SHALL wait. When 32 calls of the process wait, only a tenant with no waiting call SHALL join them, with one call. At most 64 calls of the process SHALL wait, as many as the server has places.
 
 #### Scenario: One tenant has too many calls
 
 - **WHEN** eight calls of a tenant wait and the tenant sends another
 - **THEN** the gateway refuses the new call at once with HTTP 429 and `Retry-After: 1`
 - **AND** a call from a tenant below its limits still starts while the process has a free slot
+
+#### Scenario: A few tenants fill the line
+
+- **WHEN** four tenants have eight waiting calls each and a fifth tenant with no waiting call sends one
+- **THEN** the call of the fifth tenant waits for a slot
+- **AND** a second call of the fifth tenant that finds no free slot is refused at once
 
 #### Scenario: A tenant with no running call waits
 

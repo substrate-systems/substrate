@@ -9,14 +9,23 @@ import { GATEWAY_WAIT_MS } from "../lib/exomem/gateway-wait";
  */
 
 const DEFAULT_CALL_LIMIT = 16;
-// Below 16, one customer's eight slots would be more than half of them. At 64, the gateway keeps at
-// most 96 request bodies of 1 MiB each: those of 64 running calls and of 32 that wait after a hold.
+// Below 16, one customer's eight slots would be more than half of them. At 64, the gateway keeps the
+// request bodies of 64 running calls, and those of the held calls and of the calls that wait after a
+// hold, which `EXOMEM_CLOUD_HOLD_MAX` bounds together. Each is at most 1 MiB.
 const MIN_CALL_LIMIT = 16;
 const MAX_CALL_LIMIT = 64;
 const MAX_CALLS_PER_APP = 4;
 const MAX_CALLS_PER_TENANT = 8;
 const MAX_WAITING_PER_TENANT = 8;
+// A customer with no waiting call may still join a line of this length, so that a few customers with
+// many calls cannot shut another one out. The line then grows by one call per such customer.
 const MAX_WAITING = 32;
+/**
+ * The server's places for requests whose customer it does not know yet, for all customers together.
+ * They also bound the login lookups: a caller who leaves keeps its place until its lookup has ended.
+ * The line of waiting calls never gets longer than this.
+ */
+export const SERVER_PLACES = 64;
 /** What a refusal by these limits tells the client to wait, in seconds. */
 export const CALL_SLOT_RETRY_AFTER = "1";
 
@@ -163,8 +172,9 @@ export function cloudCallSlot(call: {
   const wait = async (): Promise<CallSlotOutcome> => {
     const calls = waiting.get(tenantId) ?? [];
     const allWaiting = [...waiting.values()].reduce((sum, { length }) => sum + length, 0);
-    if (calls.length >= MAX_WAITING_PER_TENANT || allWaiting >= MAX_WAITING) {
-      countCallRefusal(allWaiting >= MAX_WAITING ? "process_waiting" : "tenant_waiting");
+    const lineIsFull = allWaiting >= (calls.length ? MAX_WAITING : SERVER_PLACES);
+    if (lineIsFull || calls.length >= MAX_WAITING_PER_TENANT) {
+      countCallRefusal(lineIsFull ? "process_waiting" : "tenant_waiting");
       return "busy";
     }
     server?.release();

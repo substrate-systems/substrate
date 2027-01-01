@@ -18,6 +18,7 @@ import {
   cloudCallCounts,
   cloudCallLimit,
   countCallRefusal,
+  SERVER_PLACES,
   type GatewayServerSlot,
 } from "./cloud-call-slots";
 import {
@@ -152,8 +153,14 @@ async function writeResponse(
     await response.body?.cancel().catch(() => undefined);
     return;
   }
-  target.writeHead(response.status, responseHeaders(response));
-  onHeadersWritten?.();
+  try {
+    target.writeHead(response.status, responseHeaders(response));
+    onHeadersWritten?.();
+  } catch (error) {
+    // Nobody will read this body, and its slot returns only when it ends.
+    await response.body?.cancel().catch(() => undefined);
+    throw error;
+  }
   if (!response.body) {
     target.end();
     return;
@@ -197,11 +204,6 @@ const REQUEST_BODY_TIMEOUT_MS = 900_000;
 // Ordinary MCP calls are well below the 1 MiB inspection limit. The gateway streams
 // larger bodies, and files use the upload route. At about 70 kbit/s, 1 MiB takes 120 seconds.
 const MCP_BODY_TIMEOUT_MS = 120_000;
-/**
- * Places for requests whose customer the gateway does not know yet, for all customers together. They
- * also bound the login lookups: a caller who leaves keeps its place until its lookup has ended.
- */
-const SERVER_PLACES = 64;
 
 /**
  * Answers 408 and closes the connection when the client has not finished sending its

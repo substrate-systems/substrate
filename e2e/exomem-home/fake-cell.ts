@@ -324,6 +324,8 @@ export function startFakeCell(options: {
         const { tenantId } = access;
         while ((serving.get(tenantId) ?? 0) >= CALLS_AT_ONCE)
           await new Promise((resolve) => setTimeout(resolve, 20));
+        // A caller who left has closed already, and its `close` event would never lower the count.
+        if (response.destroyed) return;
         serving.set(tenantId, (serving.get(tenantId) ?? 0) + 1);
         response.once("close", () => serving.set(tenantId, serving.get(tenantId)! - 1));
         // Like the real cell's Streamable HTTP transport, a POST must accept both answer

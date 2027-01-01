@@ -54,6 +54,26 @@ describe("standalone Exomem gateway adapter", () => {
     );
   });
 
+  it("cancels a reply whose headers it cannot send, so that the reply gives its slot back", async () => {
+    let cancelled = 0;
+    const server = createGatewayServer({
+      handleCloudMcp: async () =>
+        new Response(new ReadableStream({ cancel: () => void (cancelled += 1) }), {
+          // `Headers` takes this value and Node refuses to write it.
+          headers: { "content-type": "text/\u0001" },
+        }),
+    });
+    const baseUrl = await listen(server);
+    try {
+      const response = await fetch(`${baseUrl}/mcp`, { method: "POST", body: "{}" });
+      assert.equal(response.status, 503);
+      assert.equal(cancelled, 1);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
   it("serves probes and the Cloud MCP resource with private no-store responses", async () => {
     const server = createGatewayServer({
       handleCloudMcp: async () =>

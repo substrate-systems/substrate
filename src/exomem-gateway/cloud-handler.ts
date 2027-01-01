@@ -2125,6 +2125,9 @@ export async function handleCloudImportRecipientRequest(
     return errorResponse(502, "CELL_ANSWER_INVALID");
   } finally {
     stop.abort();
+    // The server's place and the slot of a caller who left return when this ends. Without the wait,
+    // callers who connect and leave could start any number of lookups.
+    if (request.signal.aborted) await budget.idle();
     release?.();
   }
 }
