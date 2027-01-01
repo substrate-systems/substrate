@@ -95,15 +95,16 @@ const WAITS = [500, 1_000, 2_000];
 
 /**
  * Every group of one question. The memory first counts with its short time limit. Only where that
- * is not enough is it asked for the longer one, which it gives to one question at a time.
+ * is not enough is it asked for the longer one, which it gives to one question at a time: a card's
+ * `small` chart, which nobody asked for, goes without.
  */
 export async function everyGroup(
   ask: Ask,
-  body: Body,
+  { small, ...body }: Body,
   waits = WAITS
 ): Promise<CollectionGroups | Refused> {
   const first = await groupsOf(ask, body);
-  if (body.plain || !refused(first) || first.refused !== "too_long") return first;
+  if (small || body.plain || !refused(first) || first.refused !== "too_long") return first;
   const long = () => groupsOf(ask, { ...body, long: true });
   let answer = await long();
   for (const wait of waits) {

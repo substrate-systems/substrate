@@ -526,6 +526,7 @@ export function SmallChart({ id, about }: { id: string; about: CollectionFields 
           id,
           by: { field: by.name, ...(date && { bucket: "month" }) },
           measure: { op: "count" },
+          small: true,
         }
       : null,
     { refresh: false }

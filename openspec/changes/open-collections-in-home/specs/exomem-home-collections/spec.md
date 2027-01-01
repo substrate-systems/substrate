@@ -111,3 +111,8 @@ Library SHALL show the first collections and plans by name with the memory's own
 
 - **WHEN** the memory holds more collections or plans than fit
 - **THEN** Library leads to the list of all
+
+#### Scenario: Collections and Plans are not on for the account
+
+- **WHEN** only Library is on for the account
+- **THEN** nothing in Home leads to Collections and Plans, and Home does not ask the memory for them

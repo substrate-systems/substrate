@@ -171,4 +171,8 @@ it("asks for the longer time only after the short one was not enough", async () 
   const plain = memory(tooLong);
   assert.deepEqual(await everyGroup(plain.ask, { plain: true }, [0]), tooLong);
   assert.equal(plain.asked.length, 1);
+  // The small chart of a card does not ask for it, and the memory hears nothing of its size.
+  const small = memory(tooLong);
+  assert.deepEqual(await everyGroup(small.ask, { id: "a", small: true }, [0]), tooLong);
+  assert.deepEqual(small.asked, [{ id: "a" }]);
 });

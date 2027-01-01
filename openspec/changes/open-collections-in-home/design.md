@@ -28,7 +28,7 @@ Without named columns the server leaves long texts out of a plain question. Home
 | --- | --- |
 | Typed groups are not available, or not for this field or value | Asks the plain question. Where that has no answer: "Your memory can count these items by a name, and not by time or as a sum." |
 | Too many groups, or an answer that is too large | "These are too many groups to draw", with longer steps, fewer days or another group as the way on |
-| Too much work or time | "Your memory needs too long to count this", with fewer days or another group as the way on |
+| Too much work or time | In a chart, after the longer limit too: "Your memory needs too long to count this", with fewer days or another group as the way on. In a table with an order, a filter or days: says so and offers all items |
 | An unknown field in a filter or a sorting | Says so and offers all items |
 | An older state of the collection or plan | Begins again at the first page. When the reader stood on a later page, it says so |
 | No such collection | "This collection could not be found in your memory." |
@@ -39,6 +39,7 @@ Without named columns the server leaves long texts out of a plain question. Home
 A memory keeps a collection in its fast store or in files. Filters, sorting, days, counts, sums and pages work for both with the plain query.
 Only the store answers a typed grouped query. It ranks the groups by size, pages through them, and groups a date by day, week or month.
 With a filter, the store gives every group in one answer, and its cursor leads through the filtered rows. Home then takes the one answer and does not follow the cursor.
+When the grouped count of an open chart takes too long, Home asks once more with the memory's longer limit. The memory makes one long count at a time, so Home waits and tries again a few times, and an assistant's long count can be refused meanwhile. A small chart on a card never asks for it: the card then has no chart.
 The plain grouping gives at most 20 groups, by name, and only their counts. When it says that there are more, the page offers no chart of that field and says why.
 Home asks the typed query first, and the plain one when the typed one is refused. That is so for a collection in files, and for a filter on a link or on a field with times. The page shows no difference except in what a chart can show.
 The typed query takes the days of a field with times only where it groups by that field. For any other group Home asks the plain query, which takes the whole last day.
