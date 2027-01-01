@@ -43,7 +43,7 @@ const Drawing = memo(function Drawing({
   );
 });
 
-/** While nothing else moves, a mouse beside the page's content draws the closest notes to it. */
+/** A mouse beside the page's content draws the closest notes to it. */
 function Lean({ layout }: { layout: HomeWebLayout }) {
   const host = useRef<SVGSVGElement>(null);
   useEffect(() => {
@@ -136,7 +136,7 @@ export function HomeWeb({
       aria-hidden="true"
     >
       {layout && <Drawing layout={layout} width={width} live={live} />}
-      {layout && !live && !lost && <Lean layout={layout} />}
+      {layout && !lost && <Lean layout={layout} />}
     </div>
   );
 }
