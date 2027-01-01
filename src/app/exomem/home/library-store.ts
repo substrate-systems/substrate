@@ -31,6 +31,9 @@ export type Trail = {
 /** What takes the memory several answers, which the page waits for as one. */
 const GATHERED = { groups: everyGroup, all: everyRow, page: readPage } as const;
 
+/** `all` also takes how far it reads, which every caller of it names. */
+type Gathered = Body & Parameters<typeof everyRow>[1];
+
 export const LOADING = { state: "loading" } as const;
 /** The memory answers a person's apps through the same few places, so Library takes few. */
 const AT_ONCE = 3;
@@ -135,7 +138,7 @@ export class LibraryStore {
       const gather = operation.replace("collections/", "");
       const value =
         operation !== gather && Object.hasOwn(GATHERED, gather)
-          ? await GATHERED[gather as keyof typeof GATHERED](this.ask, body)
+          ? await GATHERED[gather as keyof typeof GATHERED](this.ask, body as Gathered)
           : await this.ask(operation, body);
       if (!this.lost) this.set(key, { state: "live", value, at: Date.now() });
     } catch {

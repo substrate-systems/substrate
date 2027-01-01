@@ -55,7 +55,7 @@ it("an area is nobody's next step, and the sum names what the line leaves out", 
   );
   assert.equal(nextItem(plan), null);
   assert.equal(planWords(plan), "1 done, 1 area, 1 dropped");
-  const names = (...rows: ReturnType<typeof item>[]) => planFields(rows).map(({ name }) => name);
+  const names = (...rows: Parameters<typeof planFields>[0]) => planFields(rows).map(({ name }) => name);
   assert.ok(names(...plan.done.map(({ row }) => ({ ...row, id: "x" }))).includes("lifecycle"));
   assert.ok(!names(item("New", { lifecycle: "active" })).includes("lifecycle"));
   assert.equal(
