@@ -52,7 +52,17 @@ The groups of a plan SHALL be counted by Home from the items that it read, and H
 #### Scenario: A person chooses a bar
 
 - **WHEN** a person chooses a bar
-- **THEN** the table lists the rows that the bar stands for, and the total of a bar that counts items is the number of the bar
+- **THEN** the table lists the rows that the bar stands for, with the filters and days in force, and the total of a bar that counts items is the number of the bar
+
+#### Scenario: A bar by time meets a time without its zone
+
+- **WHEN** the table of such a bar also holds a time without its zone, which no step can count
+- **THEN** the page says that the table has such times and that the charts leave them out
+
+#### Scenario: Two words begin with the same number
+
+- **WHEN** a person filters by "5 mg", or chooses its bar, and the field also holds "5 ml"
+- **THEN** the table lists only the rows with "5 mg"
 
 #### Scenario: The memory cannot give every group
 
@@ -71,12 +81,12 @@ A chart by time SHALL say how many items of the collection have no day that it c
 
 #### Scenario: A sum would mix currencies
 
-- **WHEN** a collection has a currency field and no currency is chosen
-- **THEN** Home offers no sum, average, lowest or highest, and asks for a currency
+- **WHEN** a collection has a currency field with more than one currency and none is chosen
+- **THEN** Home offers no sum, average, lowest or highest, asks for a currency, and its filter offers the whole currencies
 
 ### Requirement: A plan reads as a line through time
 
-A plan SHALL open with its items as done, late, under way, waiting, next, without a date and ideas, with today between them. It SHALL also open as a timeline, a board and a table.
+A plan SHALL open with its items as done, late, under way, waiting, next, without a date, ideas and areas, with today between them. Items that were put away SHALL count with the others. It SHALL also open as a timeline, a board and a table.
 The list of plans SHALL show each plan's own next step and SHALL NOT mix the items of several plans.
 
 #### Scenario: An item has no date
@@ -84,9 +94,14 @@ The list of plans SHALL show each plan's own next step and SHALL NOT mix the ite
 - **WHEN** an item has no date
 - **THEN** it stands under "No date yet", and the timeline says how many have none
 
+#### Scenario: A plan was finished and put away
+
+- **WHEN** every item of a plan is completed and archived
+- **THEN** the plan shows them as done, and not as an empty plan
+
 ### Requirement: Private words stay out of addresses and logs
 
-A filter, a searched word and a value of a row SHALL NOT appear in the part of an address that a browser sends, nor in a log.
+A filter, a searched word and a value of a row SHALL NOT appear in the part of an address that a browser sends, nor in a log. When the session ends, Home SHALL take them out of the address that the browser shows.
 
 #### Scenario: A person filters and reloads
 
@@ -96,7 +111,7 @@ A filter, a searched word and a value of a row SHALL NOT appear in the part of a
 ### Requirement: A download holds exactly the rows that it names
 
 The button SHALL say how many rows the filter finds. Home SHALL give the file only when it holds every one of them, with every declared field.
-A text that a spreadsheet would run as a formula SHALL be written as text.
+A text that a spreadsheet would run as a formula SHALL be written as text, whether the spreadsheet cuts the file at a comma, a semicolon or a tab.
 
 #### Scenario: A read fails during the download
 
@@ -112,6 +127,15 @@ The name of the collection and the way back SHALL show at once. Home SHALL show 
 - **WHEN** the server gives no rows and no filter is in force
 - **THEN** the page says that nothing is saved here yet
 
+### Requirement: A value stands as it was saved
+
+Home SHALL show a number with its own digits and SHALL round only an average. A fixed word SHALL change only its first letter and its underscores, so that two words never read as one.
+
+#### Scenario: A small dose and a blood group
+
+- **WHEN** a row holds the number 0.125 and the fixed word "O-"
+- **THEN** the table, the page of the row and a filter show 0.125 and "O-"
+
 ### Requirement: Library names what is tracked
 
 Library SHALL show the first collections and plans by name with the memory's own numbers, and SHALL lead to them and to both lists.
@@ -120,6 +144,11 @@ Library SHALL show the first collections and plans by name with the memory's own
 
 - **WHEN** the memory holds more collections or plans than fit
 - **THEN** Library leads to the list of all
+
+#### Scenario: The memory does not give the list
+
+- **WHEN** the server refuses the list, or could not read some collections and names none
+- **THEN** Library says that they could not be read, and not that there are none
 
 #### Scenario: Collections and Plans are not on for the account
 
