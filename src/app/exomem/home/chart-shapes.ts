@@ -9,11 +9,11 @@ export function barsOf(values: readonly (number | null)[]) {
   const most = values.reduce<number>((top, value) => Math.max(top, value ?? 0), 0);
   const part = (value: number) => (value / (most - least || 1)) * 100;
   return {
-    zero: part(-least),
+    zero: part(0 - least),
     bars: values.map((value) => {
       // The smallest number still shows.
       const long = value ? Math.max(part(Math.abs(value)), 0.6) : 0;
-      return { from: Math.max(0, part(-least) - (value && value < 0 ? long : 0)), long };
+      return { from: Math.max(0, part(0 - least) - (value && value < 0 ? long : 0)), long };
     }),
   };
 }

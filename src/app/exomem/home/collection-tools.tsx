@@ -46,12 +46,14 @@ export function Drop({
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const leave = useCallback(() => {
-    setOpen(false);
-    // What had the keyboard goes with the surface, so the button takes it back.
-    if (box.current?.contains(document.activeElement))
-      box.current.querySelector("button")?.focus({ preventScroll: true });
-  }, []);
+  const leave = useCallback(() => setOpen(false), []);
+  const opened = useRef(false);
+  useEffect(() => {
+    // What had the keyboard went with the surface, so the button takes it back.
+    if (opened.current && !open && document.activeElement === document.body)
+      box.current?.querySelector("button")?.focus({ preventScroll: true });
+    opened.current = open;
+  }, [open]);
   useLeave(open, box, leave);
   return (
     <div className={styles.drop} ref={box}>
