@@ -8,8 +8,8 @@ const draw = (body: string, everyWord = true) =>
     <NoteMarkdown body={body} title="Kites" everyWord={everyWord} onRead={() => {}} />
   );
 /** What a person reads: the page without its tags. */
-const read = (body: string) =>
-  draw(body)
+const read = (body: string, everyWord = true) =>
+  draw(body, everyWord)
     .replace(/<[^>]+>/g, " ")
     .replaceAll("&lt;", "<")
     .replaceAll("&gt;", ">")
@@ -89,6 +89,9 @@ it("shows a text as it is written where drawing it would end the page", () => {
     assert.ok(draw(text).length < text.length * 5);
   }
   assert.ok(draw(quotes, false).includes("fly"));
+  const table = (rows: number) => `|a|b|\n|-|-|\n${"|1|2|\n".repeat(rows)}`;
+  assert.match(draw(table(200), false), /<table/);
+  assert.ok(read(table(6_000), false).includes("|1|2|\n|1|2|"));
 });
 
 it("still leaves the marks of a program out of a note", () => {
