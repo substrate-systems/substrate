@@ -6,7 +6,7 @@ import type { HomePage } from "./home-frame";
 import styles from "./home-frame.module.css";
 
 /** Left to right, as in the bar and the menu: a move sideways goes the way that they stand. */
-const ORDER: readonly HomePage[] = ["overview", "apps", "settings"];
+const ORDER: readonly HomePage[] = ["overview", "library", "apps", "settings"];
 
 const GROW = { duration: 540, easing: "cubic-bezier(.22, .9, .24, 1)" };
 const RISES = {

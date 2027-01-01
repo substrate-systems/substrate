@@ -1,0 +1,267 @@
+// Library in a real browser: its groups and counts, one kind, one page, Find, and what it says
+// while it loads or when a read fails. Every page here is invented.
+
+import { expect, type Page } from "@playwright/test";
+import { setCell, createOwner, signIn, test } from "./seed";
+
+const SHOTS = process.env.LIBRARY_SHOTS;
+const shot = async (page: Page, name: string) => {
+  if (!SHOTS) return;
+  const where = test.info().project.name.includes("phone") ? "phone" : "pc";
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: `${SHOTS}/${name}-${where}-${colorScheme}.png`, fullPage: true });
+  }
+};
+const title = (page: Page, name: string) => page.getByRole("heading", { level: 1, name });
+
+const day = (number: number) =>
+  new Date(Date.UTC(2026, 9, 28 - Math.floor(number / 3))).toISOString().slice(0, 10);
+const id = (number: number) => `lantern.${String(1000 + number)}`;
+const insights = Array.from({ length: 31 }, (_, number) => ({
+  id: id(number),
+  type: "insight",
+  title: number === 0 ? "Lanterns last longer on a slow fuse" : `Lantern note ${number}`,
+  updated: day(number),
+  excerpt: `# Lantern note ${number} ## Claim A paper lantern keeps its light while the wick stays dry.`,
+  projects: number < 2 ? ["river-walk"] : [],
+}));
+const entity = (number: number, name: string, folder: string, kind: string) => ({
+  id: id(100 + number),
+  type: "entity",
+  title: name,
+  updated: day(4 + number),
+  path: `Notes/Entities/${folder}/${name}.md`,
+  entity_type: kind,
+});
+const LIBRARY = {
+  "note-types": {
+    counts: "available",
+    entries: [
+      { key: "insight", label: "Insight", count: 31, attributes: { role: "compiled" } },
+      { key: "recipe", label: "Recipe", count: 2, attributes: { role: "compiled" } },
+      { key: "experiment", label: "Experiment", count: 0, attributes: { role: "compiled" } },
+      { key: "kite-log", label: "Kite log", count: 3, attributes: { role: "compiled" } },
+      { key: "profile", label: "Profile", count: 1, attributes: { role: "compiled" } },
+      { key: "entity", label: "Entity", count: 3, attributes: { role: "entity" } },
+      { key: "source", label: "Source", count: 3, attributes: { role: "source" } },
+      { key: "skill", label: "Skill", count: 0 },
+    ],
+  },
+  "entity-types": {
+    counts: "available",
+    entries: [
+      { key: "person", label: "Person", count: 2, attributes: { folder: "People" } },
+      { key: "place", label: "Place", count: 1, attributes: { folder: "Places" } },
+      { key: "library", label: "Library", count: 0, attributes: { folder: "Libraries" } },
+    ],
+  },
+  map: {
+    state: "ready",
+    items: [
+      { kind: "anchor", anchor_kind: "project", title: "River walk", ref: "project:river-walk" },
+      { kind: "topic", title: "Paper craft", ref: "evermatter://map/topic/paper-craft" },
+    ],
+  },
+  pages: [
+    ...insights,
+    entity(0, "Ada Example", "People", "person"),
+    entity(1, "Bo Sample", "People", "person"),
+    entity(2, "Old Mill", "Places", "place"),
+    ...["Kite plan", "Wind table", "Evidence: receipt.pdf"].map((name, number) => ({
+      id: id(200 + number),
+      type: "source",
+      title: name,
+      updated: day(number),
+      excerpt: "Cut the sail from one sheet and leave a hand's width at the seam.",
+      media_type: number === 1 ? "xlsx" : "pdf",
+      tags: number === 2 ? ["evidence"] : [],
+    })),
+    {
+      id: id(300),
+      type: "profile",
+      title: "Workshop profile",
+      updated: day(9),
+      excerpt: "Short answers, with the measure first.",
+    },
+  ].sort((a, b) => b.updated.localeCompare(a.updated)),
+};
+const NOTE = {
+  id: id(0),
+  title: "Lanterns last longer on a slow fuse",
+  body: "# Lanterns last longer on a slow fuse\n\n## Claim\n\nA slow fuse keeps the paper cool. See [the old mill](evermatter://memory/00000000-0000-4000-8000-000000000001).\n\n- Wax the paper\n- Trim the wick",
+  frontmatter: { type: "insight", updated: "2026-10-28" },
+};
+
+async function open(page: Page, state: Record<string, unknown> = {}) {
+  const owner = await createOwner();
+  await setCell(owner, { library: LIBRARY, viewerNotes: { [id(0)]: NOTE }, ...state });
+  await signIn(page.context(), owner);
+  return owner;
+}
+
+test("shows the parts of a memory with its own counts, and every entry leads somewhere", async ({
+  page,
+}) => {
+  await open(page);
+  await page.goto("/exomem/home");
+  await page
+    .getByRole("navigation", { name: /^(Menu|Pages)$/ })
+    .getByRole("link", { name: "Library" })
+    .filter({ visible: true })
+    .click();
+  await expect(title(page, "Library")).toBeFocused();
+  for (const group of ["Comes in", "Adds up to", "Guides your apps", "Ties it together"])
+    await expect(page.getByRole("heading", { level: 2, name: group })).toBeVisible();
+  // 31 insights, 2 recipes and 3 of a kind that this memory added; a profile is no note.
+  await expect(page.getByRole("link", { name: /^Notes/ })).toContainText("36");
+  await expect(page.getByRole("link", { name: "Insights 31" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Kite logs 3" })).toBeAttached();
+  await expect(page.getByRole("link", { name: /^Experiments/ })).toHaveCount(0);
+  // The memory counts sources and evidence as one, so neither shows a number.
+  await expect(page.getByRole("link", { name: /^Sources/ })).not.toContainText(/\d/);
+  await expect(page.getByRole("link", { name: "River walk" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Workshop", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 3, name: "28 October" })).toBeVisible();
+  await shot(page, "library");
+
+  const links = await page
+    .locator("main a")
+    .evaluateAll((all) => [
+      ...new Set(all.map((link) => link.getAttribute("href")!.replace(/#.*/, "")).filter(Boolean)),
+    ]);
+  expect(links.length).toBeGreaterThan(20);
+  const answers = await Promise.all(links.map((href) => page.request.get(href)));
+  expect(answers.filter((answer) => !answer.ok()).map((answer) => answer.url())).toEqual([]);
+
+  await page.getByRole("button", { name: "How it fits together" }).click();
+  await expect(page.getByRole("heading", { level: 3, name: "Tracked" })).toBeVisible();
+  await shot(page, "picture");
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+  ).toBeLessThanOrEqual(0);
+});
+
+test("one kind is read to its end, and a page opens and leads back", async ({ page }) => {
+  await open(page);
+  await page.goto("/exomem/home/library/insight");
+  await expect(title(page, "Insights")).toBeVisible();
+  await expect(page.getByText("1 to 25 of 31")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Previous page" })).toBeDisabled();
+  await shot(page, "insights");
+  await page.getByRole("button", { name: "Next page" }).click();
+  await expect(page.getByText("26 to 31 of 31")).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Lantern note 30/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Next page" })).toBeDisabled();
+  await page.getByRole("button", { name: "Previous page" }).click();
+
+  await page.getByRole("link", { name: /^Lanterns last longer/ }).click();
+  await expect(page).toHaveURL(/\/exomem\/home\/page\/lantern\.1000$/);
+  await expect(title(page, "Lanterns last longer on a slow fuse")).toHaveCount(1);
+  await expect(page.getByText("A slow fuse keeps the paper cool.")).toBeVisible();
+  await shot(page, "note");
+  await page.getByRole("button", { name: "the old mill" }).click();
+  await expect(page).toHaveURL(/\/page\/00000000-0000-4000-8000-000000000001$/);
+  await expect(page.getByText("This page can’t be read right now.")).toBeVisible();
+  await page.goBack();
+  await page.goBack();
+  await expect(title(page, "Insights")).toBeVisible();
+});
+
+test("entities and files have a page for each kind", async ({ page }) => {
+  await open(page);
+  await page.goto("/exomem/home/library/entities");
+  await expect(page.getByRole("link", { name: /Old Mill\s*Place/ })).toBeVisible();
+  await shot(page, "entities");
+  await page.getByRole("link", { name: "People 2" }).click();
+  await expect(title(page, "People")).toBeVisible();
+  await expect(page.getByRole("link", { name: /Ada Example/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Old Mill/ })).toHaveCount(0);
+
+  await page.goto("/exomem/home/library/sources");
+  await expect(page.getByRole("link", { name: /Kite plan/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /receipt/ })).toHaveCount(0);
+  await shot(page, "sources");
+  await page.goto("/exomem/home/library/evidence");
+  await expect(page.getByRole("link", { name: /receipt\.pdf/ })).toBeVisible();
+  expect((await page.goto("/exomem/home/library/files/exe"))!.status()).toBe(404);
+});
+
+test("Find asks on Enter, and the phrase stays out of the address", async ({ page }) => {
+  await open(page);
+  const calls: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/library/pages")) calls.push(request.postData() ?? "");
+  });
+  await page.goto("/exomem/home/library");
+  await expect(page.getByRole("heading", { level: 2, name: "Newest" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Lanterns last longer/ })).toBeVisible();
+  const before = calls.length;
+  const field = page.getByRole("searchbox", { name: "Find anything saved" });
+  await field.fill("old mill");
+  await page.waitForTimeout(400);
+  expect(calls.length).toBe(before);
+  await field.press("Enter");
+  await expect(page.getByRole("link", { name: /Old Mill/ })).toBeVisible();
+  expect(calls.length).toBe(before + 1);
+  expect(page.url()).not.toContain("mill");
+  await shot(page, "found");
+  await field.fill("no such phrase");
+  await field.press("Enter");
+  await expect(page.getByText("Nothing found.")).toBeVisible();
+  await field.fill("");
+  await expect(page.getByRole("heading", { level: 2, name: "Comes in" })).toBeVisible();
+});
+
+test("a slow part keeps its place, and says after a second that it is loading", async ({
+  page,
+}) => {
+  const owner = await open(page, { libraryHeld: "entity-types" });
+  await page.goto("/exomem/home/library");
+  await expect(page.getByRole("link", { name: "Insights 31" })).toBeVisible();
+  await expect(page.getByText("Still loading…").first()).toBeVisible();
+  const entities = page.getByRole("link", { name: /^Entities/ });
+  const stood = await entities.boundingBox();
+  await shot(page, "loading");
+  await page.emulateMedia({ colorScheme: null });
+  await setCell(owner, { libraryHeld: null });
+  await expect(page.getByRole("link", { name: "People 2" })).toBeVisible();
+  expect(await entities.boundingBox()).toEqual(stood);
+});
+
+test("an empty memory and a failed read are not the same", async ({ page }) => {
+  const none = (entries: { count?: number }[]) => entries.map((entry) => ({ ...entry, count: 0 }));
+  const owner = await open(page, {
+    library: {
+      "note-types": { counts: "available", entries: none(LIBRARY["note-types"].entries) },
+      "entity-types": { counts: "available", entries: [] },
+      map: { state: "ready", items: [] },
+      pages: [],
+    },
+  });
+  await page.goto("/exomem/home/library");
+  await expect(page.getByRole("heading", { name: "Nothing saved yet" })).toBeVisible();
+  await shot(page, "empty");
+  await setCell(owner, { library: { ...LIBRARY, "note-types": { error: { code: "BUSY" } } } });
+  await page.reload();
+  await expect(page.getByText("Your notes can’t be read right now.")).toBeVisible();
+  await expect(page.getByText("Nothing saved yet")).toHaveCount(0);
+  await setCell(owner, { library: LIBRARY });
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("link", { name: "Insights 31" })).toBeVisible();
+});
+
+test("Home asks nothing of Library before it is opened", async ({ page }) => {
+  await open(page);
+  const calls: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/cloud/library/")) calls.push(request.url());
+  });
+  await page.goto("/exomem/home");
+  await expect(title(page, "Your memory is on")).toBeVisible();
+  await page.goto("/exomem/home/settings");
+  await expect(title(page, "Settings")).toBeVisible();
+  await page.waitForTimeout(1000);
+  expect(calls).toEqual([]);
+});

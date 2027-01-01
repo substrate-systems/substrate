@@ -1,0 +1,189 @@
+import { productHref } from "@/lib/exomem/product-href";
+import type { LibraryView } from "@/lib/exomem-hosted/cloud-library";
+import { type Clock, dayMonth, dayMonthYear, dayWord } from "./home-format";
+
+/** What the approved Home calls a kind: one page of it, and many. */
+const WORDS: Record<string, readonly [string, string]> = {
+  person: ["Person", "People"],
+  organization: ["Organisation", "Organisations"],
+  equipment: ["Equipment", "Equipment"],
+  library: ["Library", "Libraries"],
+  media: ["Media", "Media"],
+  "media-brand": ["Media brand", "Media brands"],
+  entity: ["Entity", "Entities"],
+  source: ["Source", "Sources"],
+  evidence: ["Evidence", "Evidence"],
+  image: ["Picture", "Pictures"],
+  pdf: ["PDF", "PDFs"],
+  docx: ["Document", "Documents"],
+  xlsx: ["Spreadsheet", "Spreadsheets"],
+  email: ["Email", "Emails"],
+  audio: ["Recording", "Recordings"],
+  video: ["Video", "Videos"],
+  html: ["Web page", "Web pages"],
+  text: ["Text", "Text"],
+};
+
+export const FILE_KINDS = [
+  "image",
+  "pdf",
+  "docx",
+  "xlsx",
+  "email",
+  "audio",
+  "video",
+  "html",
+  "text",
+] as const;
+type FileKind = (typeof FILE_KINDS)[number];
+const isFileKind = (kind: string): kind is FileKind =>
+  (FILE_KINDS as readonly string[]).includes(kind);
+
+/** Notes in the approved Home's order; a kind that a memory added comes after them. */
+export const NOTE_KINDS = [
+  "insight",
+  "research-note",
+  "failure",
+  "pattern",
+  "experiment",
+  "production-log",
+  "recipe",
+  "procedure",
+];
+
+/** "vault.garden-log" is "Garden log". */
+function readable(key: string): string {
+  const words = key
+    .replace(/^vault\./, "")
+    .replace(/[-_]+/g, " ")
+    .trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** `label` is the memory's own name of a kind, for one that this page does not know. */
+export function kindWord(kind: string, many = false, label?: string | null): string {
+  if (Object.hasOwn(WORDS, kind)) return WORDS[kind][many ? 1 : 0];
+  const one = label || readable(kind);
+  return many && !/s$/i.test(one) ? `${one}s` : one;
+}
+
+export type Kind = {
+  view: LibraryView;
+  title: string;
+  icon: string;
+  look: "rows" | "cards" | "tiles" | "panels";
+  /** The kind that this one is a part of, by its address. */
+  within?: { address: string; title: string };
+};
+
+const LIST = { topics: "Topics", projects: "Projects" } as const;
+export type NameList = keyof typeof LIST;
+export const nameListTitle = (list: NameList) => LIST[list];
+
+export const libraryHref = (address = ""): string =>
+  productHref(`/exomem/home/library${address && `/${address}`}`);
+
+/**
+ * What an address under Library shows: a list of names, or a list of pages. The address is the
+ * reader's own input, so an unknown one is null, and a kind that a memory lacks lists nothing.
+ */
+export function kindAt(address: readonly string[]): NameList | Kind | null {
+  const [group, part, ...rest] = address;
+  if (!group || rest.length > 0 || address.some((step) => !/^[a-z0-9][\w.-]{0,127}$/i.test(step)))
+    return null;
+  if (group === "topics" || group === "projects") {
+    if (part === undefined) return group;
+    return {
+      view: { of: group === "topics" ? "topic" : "project", key: part },
+      title: readable(part),
+      icon: group === "topics" ? "topic" : "project",
+      look: "rows",
+      within: { address: group, title: LIST[group] },
+    };
+  }
+  if (group === "entities")
+    return part === undefined
+      ? { view: { of: "entities" }, title: "Entities", icon: "entity", look: "cards" }
+      : {
+          view: { of: "entities", kind: part },
+          title: kindWord(part, true),
+          icon: part,
+          look: "cards",
+          within: { address: group, title: "Entities" },
+        };
+  if (group === "sources" || group === "evidence" || group === "files") {
+    if (part !== undefined && !isFileKind(part)) return null;
+    const title = { sources: "Sources", evidence: "Evidence", files: "Files" }[group];
+    return {
+      view: { of: group, ...(part && { file: part }) },
+      title: part ? kindWord(part, true) : title,
+      icon: part ?? (group === "evidence" ? "evidence" : "source"),
+      look: "tiles",
+      ...(part && { within: { address: group, title } }),
+    };
+  }
+  if (part !== undefined) return null;
+  if (group === "profiles" || group === "skills") {
+    const type = group.slice(0, -1);
+    return { view: { of: "type", type }, title: readable(group), icon: type, look: "panels" };
+  }
+  return {
+    view: { of: "type", type: group },
+    title: kindWord(group, true),
+    icon: group,
+    look: "rows",
+  };
+}
+
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const SHORT_ID = /^[a-z0-9]{4,16}\.[a-z0-9]{2,8}$/;
+
+/** A page's own address, or null for a page that the memory names only by its path. */
+export function pageHref(ref: string): string | null {
+  const id = ref.replace(/^(?:evermatter|exomem):\/\/memory\//, "").replace(/[?#].*$/, "");
+  return UUID.test(id) || (id === ref && SHORT_ID.test(id))
+    ? productHref(`/exomem/home/page/${id}`)
+    : null;
+}
+
+/** The page that an address names, in the memory's own words. */
+export function pageRef(id: string): string | null {
+  if (UUID.test(id)) return `evermatter://memory/${id}`;
+  return SHORT_ID.test(id) ? id : null;
+}
+
+/** A title without the word that the memory puts before a file's name. */
+export const shownTitle = (title: string | null) =>
+  title?.replace(/^(?:Evidence|Source): /, "") || "Untitled";
+
+/** An excerpt as one plain line, without the title that stands above it. */
+export function plainExcerpt(excerpt: string | null, title: string | null): string | null {
+  let text = (excerpt ?? "")
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
+    .replace(/^\s*#+\s*/, "")
+    .trim();
+  for (const known of [title, shownTitle(title)])
+    if (known && text.toLowerCase().startsWith(known.toLowerCase()))
+      text = text.slice(known.length).trim();
+  text = text
+    // The name of the first section says less than its words.
+    .replace(/^#+\s+[\p{Lu}][\w ]{2,22}?\s+(?=[\p{Lu}"“])/u, "")
+    .replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]?\]?/g, "$1")
+    .replace(/[*`>#]+/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/^- /, "")
+    .trim();
+  return text || null;
+}
+
+/** "today", "yesterday", "14 June" or "14 June 2025". A bare date is that day in every zone. */
+export function changedOn(updated: string | null, clock: Clock): string | null {
+  if (!updated) return null;
+  const moment = /^\d{4}-\d{2}-\d{2}$/.test(updated) ? `${updated}T12:00:00` : updated;
+  if (Number.isNaN(Date.parse(moment))) return null;
+  const word = dayWord(moment, clock);
+  return word === dayMonth(moment, clock.timeZone) &&
+    new Date(moment).getFullYear() !== new Date(clock.now).getFullYear()
+    ? dayMonthYear(moment, clock.timeZone)
+    : word;
+}

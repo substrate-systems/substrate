@@ -120,6 +120,7 @@ const TopicsAnswer = z
     };
   });
 export type LibraryTopics = z.infer<typeof TopicsAnswer>;
+export type { LibraryPage } from "./cloud-viewer";
 export type LibraryPages = z.infer<typeof SearchAnswer>;
 
 /** The server's words for a view. The browser never sends one of these arguments. */

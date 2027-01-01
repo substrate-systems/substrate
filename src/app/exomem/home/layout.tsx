@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { cloudExportsEnabled } from "@/lib/exomem-hosted/cloud-exports";
 import { cloudHomeChannelEnabled } from "@/lib/exomem-hosted/cloud-home-mcp";
+import { cloudLibraryEnabled } from "@/lib/exomem-hosted/cloud-library";
 import { cloudViewerEnabled } from "@/lib/exomem-hosted/cloud-viewer";
 import { exomemCheckoutPriceId } from "@/lib/exomem-hosted/paddle-config";
 import { statusPageUrl } from "@/lib/exomem-hosted/status-page-url";
@@ -24,6 +25,7 @@ export default async function HomeLayout({ children }: { children: ReactNode }) 
           storageOffered={process.env.EXOMEM_CLOUD_STORAGE_ENABLED === "true"}
           statusPageUrl={statusPageUrl()}
           viewerOffered={cloudViewerEnabled()}
+          libraryOffered={cloudLibraryEnabled()}
         >
           {children}
         </HomeProvider>

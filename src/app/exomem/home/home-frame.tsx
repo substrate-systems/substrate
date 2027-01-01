@@ -12,6 +12,7 @@ import web from "./home-web.module.css";
 
 const PAGES = {
   overview: { path: "/exomem/home", title: "Home" },
+  library: { path: "/exomem/home/library", title: "Library" },
   apps: { path: "/exomem/home/apps", title: "Apps" },
   settings: { path: "/exomem/home/settings", title: "Settings" },
 } as const;
@@ -20,7 +21,9 @@ export type HomePage = keyof typeof PAGES;
 
 /** The page of a folder's name. The address does not say it: it has a second form at the root. */
 export function homePageOf(folder: string | null): HomePage {
-  return folder === "apps" || folder === "settings" ? folder : "overview";
+  // One page of the memory is a part of Library.
+  if (folder === "page") return "library";
+  return folder === "library" || folder === "apps" || folder === "settings" ? folder : "overview";
 }
 
 export const homePageTitle = (page: HomePage): string => PAGES[page].title;
@@ -42,6 +45,7 @@ export function PageIcon({ page }: { page: HomePage }) {
   return (
     <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
       {page === "overview" && <path d="M3 11l9-8 9 8v10H3z" />}
+      {page === "library" && <path d="M5 3.5h14v17H5zM8.5 8.5h7M8.5 12h7M8.5 15.5h4" />}
       {page === "apps" && (
         <path d="M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z" />
       )}
@@ -64,6 +68,7 @@ type News = { unread: boolean; onOpen: () => void };
  */
 export function HomeFrame({
   page,
+  libraryOffered = false,
   live,
   activityKey,
   news = null,
@@ -73,6 +78,8 @@ export function HomeFrame({
   children,
 }: {
   page: HomePage | null;
+  /** Library's release switch. Off, its pages answer 404 and nothing leads to them. */
+  libraryOffered?: boolean;
   live: boolean;
   activityKey?: string;
   news?: News | null;
@@ -81,7 +88,8 @@ export function HomeFrame({
   signingOut: boolean;
   children: ReactNode;
 }) {
-  const inside = page === "apps" || page === "settings";
+  const inside = page !== null && page !== "overview";
+  const offered = (to: HomePage) => to !== "library" || libraryOffered;
   useEffect(() => {
     if (!inside) return;
     // Esc goes one step back, as in a pane. What is open over the page takes it first.
@@ -122,7 +130,7 @@ export function HomeFrame({
             )}
             {page && (
               <nav className={styles.pages} aria-label="Menu">
-                {(["apps", "settings"] as const).map((to) => (
+                {(["library", "apps", "settings"] as const).filter(offered).map((to) => (
                   <HomeLink key={to} to={to} className={styles.menuItem} aria-current={current(to)}>
                     {PAGES[to].title}
                   </HomeLink>
@@ -150,9 +158,9 @@ export function HomeFrame({
         </footer>
       </div>
       {page && (
-        // Equal columns, so that Library, Collections, Plans and Graph find room when they come.
+        // Equal columns, so that Collections, Plans and Graph find room when they come.
         <nav className={styles.bar} aria-label="Pages" data-home-bar>
-          {(["overview", "apps", "settings"] as const).map((to) => (
+          {(["overview", "library", "apps", "settings"] as const).filter(offered).map((to) => (
             <HomeLink key={to} to={to} aria-current={current(to)}>
               <PageIcon page={to} />
               {PAGES[to].title}
@@ -164,23 +172,63 @@ export function HomeFrame({
   );
 }
 
-/** The way back and the title, at the same place on every page behind the first one. */
-export function PageHead({ page }: { page: Exclude<HomePage, "overview"> }) {
+type Step = { href: string; title: string };
+
+/**
+ * The way back and the title, at the same place on every page behind the first one. A page inside
+ * another one names it in `through`; a phone shows only the nearest step.
+ */
+export function PageHead({
+  page,
+  through = [],
+  title = PAGES[page].title,
+  children,
+}: {
+  page: Exclude<HomePage, "overview">;
+  through?: readonly Step[];
+  title?: string;
+  /** Beside the title. */
+  children?: ReactNode;
+}) {
+  const steps = [{ href: homePageHref("overview"), title: PAGES.overview.title }, ...through];
+  const nearest = steps[steps.length - 1];
   return (
     <>
       <nav className={styles.way} aria-label="The way here">
-        <HomeLink to="overview" className={phone.hitArea} data-way-back>
+        <Link
+          href={nearest.href}
+          prefetch
+          className={phone.hitArea}
+          data-way-back
+          aria-label={steps.length > 1 ? `Back to ${nearest.title}` : undefined}
+        >
           <span className={styles.back} aria-hidden="true">
             <svg width="9" height="14" viewBox="0 0 8 12">
               <path d="M6.5 1l-5 5 5 5" fill="none" stroke="currentColor" strokeWidth="1.5" />
             </svg>
           </span>
-          <b>{PAGES.overview.title}</b>
-        </HomeLink>
-        <span aria-hidden="true">›</span>
-        <span aria-current="page">{PAGES[page].title}</span>
+          <b className={steps.length > 1 ? styles.nearest : undefined}>{nearest.title}</b>
+        </Link>
+        {steps.length > 1 &&
+          steps.map((step) => (
+            <span key={step.href} className={styles.step}>
+              <Link href={step.href} prefetch>
+                <b>{step.title}</b>
+              </Link>
+              <span aria-hidden="true">›</span>
+            </span>
+          ))}
+        {steps.length === 1 && <span aria-hidden="true">›</span>}
+        <span aria-current="page">{title}</span>
       </nav>
-      <h1 className={styles.title}>{PAGES[page].title}</h1>
+      {children ? (
+        <div className={styles.titleRow}>
+          <h1 className={styles.title}>{title}</h1>
+          {children}
+        </div>
+      ) : (
+        <h1 className={styles.title}>{title}</h1>
+      )}
     </>
   );
 }

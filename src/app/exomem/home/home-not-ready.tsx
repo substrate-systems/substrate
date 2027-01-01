@@ -7,6 +7,7 @@ import { Hero } from "./home-chrome";
 import { type HomePage, PageHead } from "./home-frame";
 import { KeptDraft } from "./home-import";
 import { BILLING_FAILED, PageMessage } from "./home-notices";
+import { LibraryLoading } from "./library-loading";
 import { AddPlaceholder, PagePlaceholder } from "./home-placeholders";
 import { useHome } from "./home-provider";
 import { type HomeMode, subscribeView } from "./home-view";
@@ -53,6 +54,14 @@ export function HomeNotReady({ kind, page }: { kind: NotHome; page: HomePage }) 
     signingOut,
   } = useHome();
   if (kind === "loading") {
+    if (page === "library")
+      return (
+        <>
+          <LibraryLoading />
+          <p className="sr-only">{CHECKING}</p>
+          <PageMessage />
+        </>
+      );
     // The title and the room of the page are there from the first moment, so nothing jumps when it
     // arrives.
     return (

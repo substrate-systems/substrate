@@ -49,6 +49,15 @@ export type FakeCellState = {
   // null clears an override: JSON drops undefined, and /__control merges.
   pasteAnswer?: unknown;
   pasteRefusal?: string | null;
+  /** What Library reads: the memory's own counts, its map, and its pages, the newest first. */
+  library?: {
+    "note-types": unknown;
+    "entity-types": unknown;
+    map: unknown;
+    pages: LibraryPage[];
+  };
+  /** Calls of Library whose text this names are held back until it is cleared. */
+  libraryHeld?: string | null;
   viewerMap?: unknown;
   viewerSearch?: unknown;
   viewerNotes?: Record<string, unknown>;
@@ -58,6 +67,50 @@ export type FakeCellState = {
    */
   filing?: Record<string, unknown>;
 };
+
+type LibraryPage = {
+  id: string;
+  type: string;
+  title: string;
+  updated: string;
+  excerpt?: string;
+  path?: string;
+  media_type?: string;
+  entity_type?: string;
+  tags?: string[];
+  projects?: string[];
+};
+
+/** The memory server's search, as far as Library asks it: its filters, and pages of a list. */
+function searchLibrary(pages: LibraryPage[], args: Record<string, unknown>) {
+  const filters = JSON.stringify(args.filters ?? {});
+  const kind = /entity_type":\{"\$eq":"([^"]+)"/.exec(filters)?.[1];
+  const has = (list: unknown, value?: string) =>
+    !Array.isArray(list) || (value !== undefined && list.includes(value));
+  const found = pages.filter(
+    (page) =>
+      has(args.types, page.type) &&
+      has(args.file_types, page.media_type) &&
+      (!args.tags || page.tags?.includes("evidence")) &&
+      (!filters.includes("$not") || !page.tags?.includes("evidence")) &&
+      (!kind || page.entity_type === kind) &&
+      (!args.projects || page.projects?.some((key) => has(args.projects, key))) &&
+      `${page.title} ${page.excerpt ?? ""}`.toLowerCase().includes(String(args.query).toLowerCase())
+  );
+  const from = Number(args.more ?? 0);
+  const to = from + Number(args.limit);
+  return {
+    hits: found.slice(from, to).map(({ id, type, title, updated, excerpt, path, media_type }) => ({
+      id,
+      type,
+      title,
+      updated,
+      excerpt,
+      ...(args.detail === "full" && { path, media_type }),
+    })),
+    ...(to < found.length && { continuation: String(to), more_may_match: true }),
+  };
+}
 
 function initialState(): FakeCellState {
   return {
@@ -147,6 +200,14 @@ export function startFakeCell(options: {
     // A memory server puts the map and a search under `result`, and a page at the top.
     if (name === "inspect_memory" && args.operation === "graph.map")
       return { answer: { result: state.viewerMap ?? { available: false } } };
+    if (state.library && name === "search_memory" && args.limit === 25)
+      return { answer: { result: searchLibrary(state.library.pages, args) } };
+    if (state.library && name === "inspect_memory" && args.operation === "schema.inspect") {
+      const { subject } = args.arguments as { subject: "note-types" | "entity-types" };
+      return { answer: state.library[subject] };
+    }
+    if (state.library && name === "read_page" && args.page === "evermatter://map")
+      return { answer: state.library.map };
     if (name === "search_memory") return { answer: { result: state.viewerSearch ?? { hits: [] } } };
     if (name === "read_page")
       return {
@@ -238,6 +299,9 @@ export function startFakeCell(options: {
         }
         const rpc = JSON.parse(await body(request));
         const state = cell(access.tenantId);
+        const asked = JSON.stringify(rpc.params);
+        while (state.libraryHeld && asked.includes(state.libraryHeld))
+          await new Promise((resolve) => setTimeout(resolve, 50));
         const result = call(state, rpc.params.name, rpc.params.arguments ?? {});
         // Store the paste, then leave its HTTP response open until Home's deadline expires.
         if (rpc.params.name === "save_source" && state.dropPasteReceipt) return;

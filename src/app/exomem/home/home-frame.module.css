@@ -209,6 +209,40 @@
   opacity: 0.6;
 }
 
+/* Each step of a longer way is a link of its own; the arrow goes to the nearest. */
+.step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.nearest {
+  display: none;
+}
+
+.way > span.step {
+  opacity: 1;
+}
+
+.way [aria-current] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.titleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.titleRow > .title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .back {
   display: grid;
   width: 36px;
@@ -276,8 +310,13 @@ h1.title:focus {
     display: none;
   }
 
-  .way > span {
+  .way > span,
+  .way > span.step {
     display: none;
+  }
+
+  .way .nearest {
+    display: inline;
   }
 
   .way a {
