@@ -90,6 +90,19 @@ it("says that a read failed, and drops everything when the session ends", async 
   assert.equal(sent.length, 4);
 });
 
+it("what it is told to forget is read again when it is shown again", async () => {
+  const store = new LibraryStore();
+  const leave = store.watch(keyOf("a"));
+  store.load("page", { ref: "a" });
+  sent[0].answer(live("old"));
+  await settled();
+  leave();
+  store.forget("page", { ref: "a" });
+  store.watch(keyOf("a"));
+  store.load("page", { ref: "a" });
+  assert.equal(sent.length, 2);
+});
+
 it("closing it, as a sign-out does, forgets what was read and sends nothing more", async () => {
   const store = new LibraryStore();
   store.watch(keyOf("a"));

@@ -223,7 +223,11 @@ test("a page of a list that fails leaves the way back", async ({ page }) => {
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByText("Insights can’t be read right now.")).toBeVisible();
   await setCell(owner, { library: LIBRARY });
+  const read = page.waitForRequest(
+    (request) => request.url().endsWith("/library/pages") && !request.postDataJSON().continuation
+  );
   await page.getByRole("button", { name: "Try again" }).click();
+  await read;
   await expect(page.getByText("1 to 25 of 31")).toBeVisible();
 });
 

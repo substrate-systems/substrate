@@ -351,7 +351,7 @@ export function PageList({
   /** The memory's mark goes out of date, so after a second failure the list begins again. */
   const again = () => {
     if (steps.length > 0 && tried === step) {
-      library.load("pages", first, true);
+      library.forget("pages", first);
       return turn([]);
     }
     setTried(step);

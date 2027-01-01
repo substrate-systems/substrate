@@ -53,6 +53,11 @@ export class LibraryStore {
     this.next();
   }
 
+  /** The next part that shows this reads it again. */
+  forget(operation: Operation, body: Body) {
+    this.reads.delete(keyOf(operation, body));
+  }
+
   private set(key: string, read: Read<unknown>) {
     this.reads.set(key, read);
     for (const listener of this.listeners) listener();
