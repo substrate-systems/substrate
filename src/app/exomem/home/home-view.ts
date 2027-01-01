@@ -686,10 +686,13 @@ export function appState(app: HomeApp, clock: Clock): string | null {
 /** An app of a platform that we checked is that platform's, also when its name is its own. */
 const namesItself = (app: HomeApp) => !app.platform && appClaim(app) !== null;
 
+/** When an app was last let in. One that signs in again by its old registration keeps its first day. */
+const letIn = (app: HomeApp) => Date.parse(app.lastAuthorizedAt ?? app.connectedAt);
+
 /** Whether `other` came after `app`: one that can still reach the memory always did. */
 function after(other: HomeApp, app: HomeApp): boolean {
   if (other.session.state !== "signed_out") return true;
-  const [one, two] = [Date.parse(other.connectedAt), Date.parse(app.connectedAt)];
+  const [one, two] = [letIn(other), letIn(app)];
   return one === two ? other.id > app.id : one > two;
 }
 

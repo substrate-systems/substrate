@@ -190,7 +190,7 @@ function JoinsInAs({ app }: { app: HomeApp }) {
 function AppLevel({ app, facts }: { app: HomeApp; facts: HomeFacts }) {
   const { apps, disconnected, levelMessage, levelPending, onLevel } = useHome();
   const others = appsByContext(
-    (apps ?? []).filter((other) => other.id !== app.id),
+    withoutLeftovers(apps ?? []).filter((other) => other.id !== app.id),
     disconnected
   )[app.context];
   return (

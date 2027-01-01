@@ -131,10 +131,17 @@ it("the focus waits for a title that a part of Library draws some frames later",
     await drawn("/exomem/home/library/entities");
     assert.equal(window.document.activeElement?.textContent, "Entities");
 
+    const press = (key: string, held = {}) =>
+      window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key, ...held }));
+    await go("/exomem/home/library/sources");
+    press("Control", { ctrlKey: true });
+    await drawn("/exomem/home/library/sources");
+    assert.equal(window.document.activeElement?.textContent, "Entities", "a modifier alone");
+
     // A press or a key in between is where the person goes on; the title does not take the focus back.
     for (const [part, goOn] of [
       ["files", () => window.document.querySelector("button")!.click()],
-      ["topics", () => window.document.dispatchEvent(new window.KeyboardEvent("keydown"))],
+      ["topics", () => press("Tab")],
       ["people", () => window.dispatchEvent(new window.PopStateEvent("popstate"))],
     ] as const) {
       await go(`/exomem/home/library/${part}`);

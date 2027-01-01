@@ -102,11 +102,13 @@ export function WhatsNewPane({
   return (
     <Modal open onClose={onClose} title="What’s new" meta={view.days} placement="side">
       <Changes items={view.items} />
-      <div className={styles.whatsNewFolds}>
-        {view.folds.map((fold) => (
-          <Fold key={fold.key} fold={fold} />
-        ))}
-      </div>
+      {view.folds.length > 0 && (
+        <div className={styles.whatsNewFolds}>
+          {view.folds.map((fold) => (
+            <Fold key={fold.key} fold={fold} />
+          ))}
+        </div>
+      )}
       {failed && (
         <p className={styles.dialogText} role="alert">
           Couldn’t save. Try again.

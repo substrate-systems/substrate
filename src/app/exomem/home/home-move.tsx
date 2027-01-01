@@ -104,7 +104,7 @@ export class HomeMove extends Component<Props> {
 
   componentDidMount() {
     document.addEventListener("click", this.pressed, { capture: true });
-    document.addEventListener("keydown", this.goesOn, { capture: true });
+    document.addEventListener("keydown", this.typed, { capture: true });
     // Before the router's own listener, after which the new page is there.
     window.addEventListener("popstate", this.travel, { capture: true });
     window.addEventListener("hashchange", this.jumped);
@@ -113,7 +113,7 @@ export class HomeMove extends Component<Props> {
 
   componentWillUnmount() {
     document.removeEventListener("click", this.pressed, { capture: true });
-    document.removeEventListener("keydown", this.goesOn, { capture: true });
+    document.removeEventListener("keydown", this.typed, { capture: true });
     window.removeEventListener("popstate", this.travel, { capture: true });
     window.removeEventListener("hashchange", this.jumped);
     this.goesOn();
@@ -122,6 +122,11 @@ export class HomeMove extends Component<Props> {
 
   /** Whoever goes on before the title is there keeps the focus where they put it. */
   private readonly goesOn = () => cancelAnimationFrame(this.looks);
+
+  /** Shift, Control or Alt alone moves nobody on: it also silences a screen reader. */
+  private readonly typed = (event: KeyboardEvent) => {
+    if (!event.getModifierState(event.key)) this.goesOn();
+  };
 
   private readonly pressed = (event: MouseEvent) => {
     this.goesOn();

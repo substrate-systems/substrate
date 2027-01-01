@@ -515,12 +515,22 @@ describe("an app under its sign", () => {
   });
 
   it("lists one entry for an app that is signed out more than once, and every one in use", () => {
-    const out = (id: string, connectedAt: string, more: Partial<HomeApp> = {}) =>
-      app({ id, connectedAt, session: { state: "signed_out", since: null }, ...more });
+    const out = (id: string, lastAuthorizedAt: string, more: Partial<HomeApp> = {}) =>
+      app({ id, lastAuthorizedAt, session: { state: "signed_out", since: null }, ...more });
     const old = out("a", "2026-09-01T10:00:00Z");
     const newer = out("b", "2026-09-05T10:00:00Z");
     const other = out("c", "2026-09-01T10:00:00Z", { displayName: "ChatGPT" });
     assert.deepEqual(withoutLeftovers([old, newer, other]), [newer, other]);
+    // An app that signed in again by its first registration keeps the day of that one.
+    const again = {
+      ...old,
+      lastAuthorizedAt: "2026-11-20T10:00:00Z",
+      connectedAt: "2026-08-01T10:00:00Z",
+    };
+    assert.deepEqual(withoutLeftovers([again, newer]), [again]);
+    // A day that cannot be read hides nothing.
+    const unread = { ...newer, lastAuthorizedAt: "" };
+    assert.deepEqual(withoutLeftovers([old, unread]), [old, unread]);
     // Two entries of the same moment leave one, not none.
     assert.deepEqual(withoutLeftovers([old, { ...old, id: "z" }]), [{ ...old, id: "z" }]);
     const [here, there] = [app({ id: "here" }), app({ id: "there" })];
