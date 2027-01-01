@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { renderToString } from "react-dom/server";
-import { NoteMarkdown } from "../note-markdown";
+import { describeNote, NoteMarkdown } from "../note-markdown";
 
 const draw = (body: string, everyWord = true) =>
   renderToString(
@@ -107,7 +107,7 @@ it("shows an assistant's notation as a person reads it", () => {
         "- [constraint, rule] Never near [[People/Ada Example|Ada]] #kites (said in June) ^ada\n" +
         "- [open_question] Which tail does [[Kites/Red kite.md]] need?"
     ),
-    "Constraint Keep the line short Constraint Never near Ada (said in June) " +
+    "Constraint Keep the line short Constraint, rule Never near Ada (said in June) " +
       "Open question Which tail does Red kite need?"
   );
   const page = draw("- [fact] One\n- [fact] Two\n- [risk] Three", false);
@@ -136,5 +136,17 @@ it("reads a page of nothing but such signs quickly", () => {
   const start = performance.now();
   for (const sign of ["[[a", " #a", " ^a", "[", " (", " "])
     draw(`- [fact] ${sign.repeat(100_000)} x`, false);
+  draw(`[[a${"#".repeat(160_000)}\u2028b]]`, false);
   assert.ok(performance.now() - start < 20_000);
+});
+
+// Catches a page whose one line ended the viewer, which has to name the page before it draws it.
+it("names a page that is too deep to draw without an error", () => {
+  const deep = `${">".repeat(20_000)} fly`;
+  assert.deepEqual(describeNote(deep), { heading: null, summary: null });
+  assert.match(read(deep, false), /fly/);
+  assert.deepEqual(describeNote("# Kites\n\nNear [[Places/Pier]]."), {
+    heading: "Kites",
+    summary: "Near Pier.",
+  });
 });

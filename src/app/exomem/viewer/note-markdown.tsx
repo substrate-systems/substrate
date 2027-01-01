@@ -10,7 +10,8 @@ import { drawable, leadsTo, parseEveryWord, parseKeptPage } from "@/lib/exomem/m
 
 /** The note's own heading and first prose paragraph supply its reader and preview. */
 export function describeNote(body: string) {
-  const tree = parseKeptPage(body);
+  const tree = drawable(body, parseKeptPage);
+  if (!tree) return { heading: null, summary: null };
   const heading = tree.children.find((node) => node.type === "heading" && node.depth === 1);
   const paragraph = tree.children.find((node) => node.type === "paragraph");
   return {

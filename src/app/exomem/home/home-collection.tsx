@@ -69,6 +69,7 @@ export function NameFind({
     <Find
       label={`Find by ${fieldWord(field.name).toLowerCase()}`}
       asked={asked}
+      paused
       onFind={(phrase) =>
         show(
           {

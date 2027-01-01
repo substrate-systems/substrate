@@ -20,7 +20,7 @@ The cookie `evermatter_recorded_browser` holds 32 random bytes. It is HttpOnly, 
 
 The stored digest is SHA-256 over a fixed label, the account ID and the token. So the rows of two accounts that share a browser cannot be linked.
 
-A malformed cookie counts as absent. A caller who chooses their own token gains nothing in their own browser: that sign-in sends the email. A token that somebody copies from the owner's browser, or plants in it, is different. The account records it at the owner's sign-in, so the other browser that holds it signs in without an email. "Sign out everywhere" ends that, because it gives the asking browser a new token (section 7).
+A malformed cookie counts as absent. A caller who chooses their own token gains nothing in their own browser: that sign-in sends the email. A token that somebody copies from the owner's browser, or plants in it, is different. The account records it at the owner's sign-in, so the other browser that holds it signs in without an email. "Sign out everywhere" ends that, because it gives the asking browser a new token (section 7). It does not end a cookie that somebody with the owner's browser in hand planted at a narrower path, which the browser sends first.
 
 `exomem_recorded_browsers` holds, per account and browser, the digest and the time of the latest sign-in.
 

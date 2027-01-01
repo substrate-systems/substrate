@@ -118,6 +118,11 @@ export class LibraryStore {
       void turn.send().finally(() => {
         this.running -= 1;
         this.pending.delete(turn.key);
+        // A read that stopped on its way is either shown again by now, or begins anew later.
+        if (this.reads.get(turn.key)?.state === "loading") {
+          this.pending.add(turn.key);
+          this.waiting.push(turn);
+        }
         this.next();
       });
     }
@@ -134,15 +139,20 @@ export class LibraryStore {
   }
 
   private async send(key: string, operation: Operation, body: Body) {
+    // Between two answers the reader can have gone on to another question.
+    const stopped = () => !this.watchers.get(key);
+    const ask: Ask = (...question) =>
+      stopped() ? Promise.reject(new Error("nobody waits")) : this.ask(...question);
     try {
       const gather = operation.replace("collections/", "");
       const value =
         operation !== gather && Object.hasOwn(GATHERED, gather)
-          ? await GATHERED[gather as keyof typeof GATHERED](this.ask, body as Gathered)
+          ? await GATHERED[gather as keyof typeof GATHERED](ask, body as Gathered)
           : await this.ask(operation, body);
       if (!this.lost) this.set(key, { state: "live", value, at: Date.now() });
     } catch {
-      if (!this.lost && this.reads.get(key)?.state !== "live") this.set(key, { state: "failed" });
+      if (!this.lost && !stopped() && this.reads.get(key)?.state !== "live")
+        this.set(key, { state: "failed" });
     }
   }
 

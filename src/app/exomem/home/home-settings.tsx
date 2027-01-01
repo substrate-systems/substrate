@@ -104,6 +104,7 @@ function Account() {
     lockRevision,
     monthlyUpdateSaved,
     onSignOutEverywhere,
+    refreshAccount,
     refreshStatus,
     shownEmail,
     signedOut,
@@ -151,7 +152,11 @@ function Account() {
       )}
       {/* A reviewer's sessions belong to the review, not to one person's browsers. */}
       {staying && account?.kind === "owner" && (
-        <SignOutEverywhere email={shownEmail} onSignOut={onSignOutEverywhere} />
+        <SignOutEverywhere
+          email={shownEmail}
+          onAsk={refreshAccount}
+          onSignOut={onSignOutEverywhere}
+        />
       )}
     </Section>
   );

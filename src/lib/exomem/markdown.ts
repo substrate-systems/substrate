@@ -165,7 +165,7 @@ const PAGE_NAME = /!?\[\[([^[\]|\n]+)(?:\|([^[\]\n]+))?\]\]/g;
 const pageName = (_all: string, page: string, name?: string) =>
   name?.trim() ||
   page
-    .replace(/(?!^)#.*$/, "")
+    .replace(/(?!^)#[^]*$/, "")
     .split("/")
     .at(-1)!
     .replace(/\.md$/, "")
@@ -213,7 +213,7 @@ export function parseKeptPage(body: string): Root {
     start.value = start.value.slice(label[0].length);
     const end = first.children.at(-1)!;
     if (end.type === "text") end.value = withoutMarks(end.value, true);
-    const word = sentence(label[1].split(",")[0].trim().replace(/[_-]/g, " "));
+    const word = sentence(label[1].trim().replace(/[_-]/g, " "));
     const part = (name: string, children: unknown[], mark: object = {}) =>
       ({
         type: "paragraph",

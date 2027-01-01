@@ -49,12 +49,16 @@ export function OutOfReach({ what, again }: { what: string; again: () => void })
   );
 }
 
-/** Asks only when the person submits: a new phrase takes the memory a second or more. */
+/**
+ * Asks only when the person submits: a new phrase takes the memory a second or more. The rows of one
+ * collection are found sooner, so there a pause in the typing asks too.
+ */
 export function Find({
   label,
   asked = "",
   onFind,
   onType,
+  paused = false,
 }: {
   label: string;
   /** What was asked before, on the way back. */
@@ -62,6 +66,8 @@ export function Find({
   onFind: (phrase: string) => void;
   /** For a list that is here already, which typing filters without a read. */
   onType?: (typed: string) => void;
+  /** A pause in the typing finds too. */
+  paused?: boolean;
 }) {
   const lost = useLost();
   const field = useRef<HTMLInputElement>(null);
@@ -112,8 +118,7 @@ export function Find({
           clearTimeout(pause.current);
           if (onType) onType(typed);
           else if (target.value === "") find("");
-          // A pause in the typing finds too: not everybody knows to press Enter.
-          else if (typed.length > 1) pause.current = setTimeout(find, 700, typed);
+          else if (paused && typed.length > 1) pause.current = setTimeout(find, 700, typed);
         }}
       />
     </form>

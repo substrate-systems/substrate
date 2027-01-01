@@ -242,10 +242,13 @@ export function YourData({
 /** Ends every sign-in of the account, this browser's too: the second press does it. */
 export function SignOutEverywhere({
   email,
+  onAsk,
   onSignOut,
 }: {
   /** Where the next sign-in code goes. An address that the person does not know stops them here. */
   email: string | null;
+  /** Reads the address again, which another browser can have changed since this page opened. */
+  onAsk: () => void;
   onSignOut: () => Promise<boolean>;
 }) {
   const [step, setStep] = useState<"rest" | "confirm" | "working" | "failed">("rest");
@@ -305,7 +308,10 @@ export function SignOutEverywhere({
           variant={asking ? "primary" : "secondary"}
           working={step === "working"}
           onClick={(event) => {
-            if (!asking) setStep("confirm");
+            if (!asking) {
+              setStep("confirm");
+              onAsk();
+            }
             // The second press of a double click answers no question.
             else if (event.detail < 2) void signOut();
           }}
