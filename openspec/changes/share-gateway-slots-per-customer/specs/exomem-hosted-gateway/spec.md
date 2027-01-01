@@ -38,9 +38,9 @@ The gateway SHALL release slots when replies end, fail or are cancelled. The slo
 
 #### Scenario: A caller leaves during a lookup
 
-- **WHEN** a caller leaves while the gateway runs a lookup for its call, upload or download
+- **WHEN** a caller leaves while a lookup runs in its slot
 - **THEN** the request keeps its slot until that lookup ends
-- **AND** the gateway asks no cell
+- **AND** the gateway starts no request to the cell after it
 
 ### Requirement: A call waits for a shared slot for a short time
 
@@ -89,7 +89,7 @@ A call that gets no slot SHALL receive HTTP 429 with `RATE_LIMITED` and `Retry-A
 
 #### Scenario: Home sends a call to a busy gateway
 
-- **WHEN** a change that a person makes in Home waits for nearly ten seconds and the cell then makes it
+- **WHEN** a change that a person makes in Home waits for nearly ten seconds and the cell then makes it within five seconds
 - **THEN** Home reports the change as made
 - **AND** Home sends a call that the gateway refused no second time
 

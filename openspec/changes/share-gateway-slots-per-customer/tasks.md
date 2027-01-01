@@ -20,7 +20,7 @@
 - [x] 4.3 Give a freed slot to the waiting customer with the fewest running calls, and test that one with no running call starts before one with seven.
 - [x] 4.4 Give the server 64 places for requests whose customer it does not know yet, and test 40 callers of five customers at once over HTTP with the default numbers.
 - [ ] 4.5 Render `EXOMEM_GATEWAY_MAX_INFLIGHT` from the platform chart, in the platform chart's next change.
-- [ ] 4.6 After the release, read the counts on the running gateway and decide the number of calls per process.
+- [ ] 4.6 One day after the release, the operator reads the counts on the running gateway. When `pool` is not zero, the number of calls per process goes up to eight times the number of customer servers, at most 64.
 
 ## 5. Let Home wait as long as the gateway does
 
