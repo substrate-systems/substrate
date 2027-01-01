@@ -167,7 +167,8 @@ export function kindAt(address: readonly string[], name: string): NameList | Kin
 }
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const SHORT_ID = /^[a-z0-9]{4,16}\.[a-z0-9]{2,8}$/;
+/** Seven letters and a check of four, as the memory makes them; "plan.md" is a file's name. */
+const SHORT_ID = /^[a-z0-9]{4,16}\.[a-z0-9]{4,8}$/;
 
 /** A page's own address, or null for a page that the memory names only by its path. */
 export function pageHref(ref: string): string | null {
@@ -194,7 +195,12 @@ export function plainExcerpt(excerpt: string | null, title: string | null): stri
     .replace(/^\s*#+\s*/, "")
     .trim();
   for (const known of [title, shownTitle(title)])
-    if (known && text.toLowerCase().startsWith(known.toLowerCase()))
+    if (
+      known &&
+      text.toLowerCase().startsWith(known.toLowerCase()) &&
+      // "Tea" is not the start of "Teapots".
+      !/^[\p{L}\p{N}]/u.test(text.slice(known.length))
+    )
       text = text.slice(known.length).trim();
   text = text
     // The name of the first section says less than its words.

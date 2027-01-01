@@ -17,6 +17,7 @@ import {
   type Kind,
 } from "./library-kinds";
 import { useLibraryRead } from "./library-reads";
+import { useLibraryPlace } from "./library-place";
 import { FIRST_STEP, type Step, type Turned, turned } from "./library-steps";
 import styles from "./home-library.module.css";
 
@@ -50,10 +51,13 @@ export function OutOfReach({ what, again }: { what: string; again: () => void })
 /** Asks only when the person submits: a new phrase takes the memory a second or more. */
 export function Find({
   label,
+  asked = "",
   onFind,
   onType,
 }: {
   label: string;
+  /** What was asked before, on the way back. */
+  asked?: string;
   onFind: (phrase: string) => void;
   /** For a list that is here already, which typing filters without a read. */
   onType?: (typed: string) => void;
@@ -73,6 +77,7 @@ export function Find({
         type="search"
         placeholder={label}
         aria-label={label}
+        defaultValue={asked}
         autoComplete="off"
         maxLength={2048}
         enterKeyHint="search"
@@ -328,9 +333,9 @@ export function PageList({
   empty?: string;
 }) {
   const { library } = useHome();
-  const [steps, setSteps] = useState<Step[]>([]);
-  const step = steps.at(-1) ?? FIRST_STEP;
   const first = { view, ...(query && { query }) };
+  const [steps, setSteps] = useLibraryPlace<Step[]>(`steps ${JSON.stringify(first)}`, []);
+  const step = steps.at(-1) ?? FIRST_STEP;
   const read = useLibraryRead<LibraryPages>(
     "pages",
     {

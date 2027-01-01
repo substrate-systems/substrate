@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useSyncExternalStore } from "react";
 
 function subscribe(listener: () => void) {
@@ -19,6 +20,15 @@ function named(): string {
   }
 }
 
-/** The name behind the address, which only the browser knows: null until it has the page. */
-export const useLibraryName = (): string | null =>
-  useSyncExternalStore<string | null>(subscribe, named, () => null);
+/**
+ * The name behind the address, which only the browser knows: null until it has the page. The router
+ * draws a new page before its address stands in the browser, and the last one's name is not its.
+ */
+export function useLibraryName(): string | null {
+  const path = usePathname();
+  return useSyncExternalStore<string | null>(
+    subscribe,
+    () => (window.location.pathname === path ? named() : null),
+    () => null
+  );
+}

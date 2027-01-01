@@ -48,7 +48,7 @@ it("a page's address holds an id and never a path", () => {
   assert.match(pageHref(`evermatter://memory/${uuid}`)!, new RegExp(`/home/page/${uuid}$`));
   assert.match(pageHref(`evermatter://memory/${uuid}#part`)!, new RegExp(`/home/page/${uuid}$`));
   assert.match(pageHref("lantern.1000")!, /\/home\/page\/lantern\.1000$/);
-  for (const other of ["Notes/Private plan.md", "evermatter://brief/x", "skill://x"])
+  for (const other of ["plan.md", "Notes/Private plan.md", "evermatter://brief/x", "skill://x"])
     assert.equal(pageHref(other), null);
   assert.equal(pageRef(uuid), `evermatter://memory/${uuid}`);
   assert.equal(pageRef("lantern.1000"), "lantern.1000");
@@ -69,6 +69,8 @@ it("an excerpt becomes one plain line without the title above it", () => {
     "A dry wick and wax last."
   );
   assert.equal(plainExcerpt("# Slow fuse", "Slow fuse"), null);
+  // A title that is only the start of a word stays.
+  assert.equal(plainExcerpt("Teapots keep warm", "Tea"), "Teapots keep warm");
   assert.equal(plainExcerpt(null, null), null);
 });
 

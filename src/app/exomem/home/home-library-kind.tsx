@@ -19,6 +19,7 @@ import {
 import { Find, ListPlaceholder, OutOfReach, PageList, StillLoading } from "./library-parts";
 import { useHome } from "./home-provider";
 import { useLibraryName } from "./library-name";
+import { useLibraryPlace } from "./library-place";
 import { useLibraryRead } from "./library-reads";
 import styles from "./home-library.module.css";
 
@@ -74,7 +75,7 @@ function OneKind({ address, kind }: { address: readonly string[]; kind: Kind }) 
         : "key" in view
           ? view.key
           : null;
-  const [asked, setAsked] = useState("");
+  const [asked, setAsked] = useLibraryPlace(`asked ${JSON.stringify(view)}`, "");
   const notes = useLibraryRead<LibraryCounts>("counts", { of: "note-types" });
   const entities = useLibraryRead<LibraryCounts>("counts", { of: "entity-types" });
   const map = useLibraryRead<LibraryTopics>(
@@ -117,7 +118,7 @@ function OneKind({ address, kind }: { address: readonly string[]; kind: Kind }) 
       >
         {total ? <span className={styles.total}>{count(total)}</span> : null}
       </PageHead>
-      <Find label={`Find in ${title}`} onFind={setAsked} />
+      <Find label={`Find in ${title}`} asked={asked} onFind={setAsked} />
       {view.of === "entities" && entities.state === "live" && (
         <Tabs
           all={libraryHref("entities")}

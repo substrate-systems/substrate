@@ -11,6 +11,7 @@ export type Body = Record<string, unknown>;
 export const LOADING = { state: "loading" } as const;
 /** The memory answers a person's apps through the same few places, so Library takes few. */
 const AT_ONCE = 3;
+const DEADLINE_MS = 15_000;
 
 export const keyOf = (operation: Operation, body: Body) => `${operation} ${JSON.stringify(body)}`;
 
@@ -26,6 +27,8 @@ export class LibraryStore {
   private readonly waiting: { key: string; send: () => Promise<void> }[] = [];
   private running = 0;
   private tenantId: string | null = null;
+  /** What the reader had turned to and searched for, by the place in the history. */
+  private readonly places = new Map<string, unknown>();
   /** Set once the session has ended or belongs to someone else: nothing is shown or sent. */
   lost = false;
 
@@ -51,6 +54,14 @@ export class LibraryStore {
     if (held?.state !== "live") this.set(key, LOADING);
     this.waiting.push({ key, send: () => this.send(key, operation, body) });
     this.next();
+  }
+
+  placeAt(place: string | null, part: string): unknown {
+    return place ? this.places.get(`${place} ${part}`) : undefined;
+  }
+
+  keepPlace(place: string, part: string, value: unknown) {
+    this.places.set(`${place} ${part}`, value);
   }
 
   /** The next part that shows this reads it again. */
@@ -85,16 +96,20 @@ export class LibraryStore {
   close() {
     this.lost = true;
     this.reads.clear();
+    this.places.clear();
     this.waiting.length = 0;
     for (const listener of this.listeners) listener();
   }
 
   private async send(key: string, operation: Operation, body: Body) {
     try {
-      const answer = await postPrivateJson(`/api/evermatter/cloud/library/${operation}`, {
-        ...body,
-        ...(this.tenantId ? { tenantId: this.tenantId } : {}),
-      });
+      const answer = await postPrivateJson(
+        `/api/evermatter/cloud/library/${operation}`,
+        { ...body, ...(this.tenantId ? { tenantId: this.tenantId } : {}) },
+        "POST",
+        // Three reads that never end would hold every place. The server itself stops at five seconds.
+        { signal: AbortSignal.timeout(DEADLINE_MS) }
+      );
       if (this.lost) return;
       if (answer.state !== "live" || typeof answer.tenantId !== "string") throw new Error();
       // The first reads leave together and name no account yet, so their answers are compared.

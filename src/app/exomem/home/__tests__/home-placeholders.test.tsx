@@ -8,6 +8,7 @@ let folder: string | null = null;
 before(() => {
   mock.module("next/navigation", {
     namedExports: {
+      usePathname: () => `/exomem/home${folder ? `/${folder}` : ""}`,
       useSelectedLayoutSegment: () => folder,
       useSelectedLayoutSegments: () => (folder ? [folder] : []),
     },

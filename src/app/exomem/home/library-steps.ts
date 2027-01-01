@@ -33,7 +33,7 @@ const dayBefore = (day: string): string =>
 /** What one answer shows, and where the list goes on. */
 export function turned(
   step: Step,
-  { hits: given, continuation, cutOff }: LibraryPages,
+  { hits: given, continuation, cutOff, partial }: LibraryPages,
   { query, total }: { query: string; total: number | null }
 ): Turned {
   const hits = given.filter(({ ref }) => !step.shown?.refs.includes(ref));
@@ -51,7 +51,8 @@ export function turned(
     hits,
     next: { ...next, before, shown: shown || null },
     lacks: null,
-    skip: hits.length === 0,
+    // An answer that kept pages back stays, so that the page can say so.
+    skip: hits.length === 0 && !partial,
   });
   const end = (lacks: Turned["lacks"]): Turned => ({ hits, next: null, lacks, skip: false });
   if (continuation) return on({ continuation, ...(step.until && { until: step.until }), from });

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { useHome } from "./home-provider";
 import { type Body, keyOf, LOADING, type Operation, type Read } from "./library-store";
 
-/** A return to the tab after this long reads what is shown once again. */
+/** What is shown is read once more when it is older than this and the reader comes back to it. */
 const STALE_MS = 60_000;
 
 /** One read of Library, sent while the part that shows it is on the page; null sends nothing. */
@@ -24,16 +24,14 @@ export function useLibraryRead<T>(
   useEffect(() => {
     if (!key) return;
     const leave = library.watch(key);
-    load(false);
-    const returned = () => {
+    const old = () => {
       const read = library.get(key);
-      if (
-        refresh &&
-        document.visibilityState === "visible" &&
-        read?.state === "live" &&
-        Date.now() - read.at > STALE_MS
-      )
-        load(true);
+      return refresh && read?.state === "live" && Date.now() - read.at > STALE_MS;
+    };
+    // What was read before shows at once; an old answer is read again behind it.
+    load(old());
+    const returned = () => {
+      if (document.visibilityState === "visible" && old()) load(true);
     };
     document.addEventListener("visibilitychange", returned);
     return () => {

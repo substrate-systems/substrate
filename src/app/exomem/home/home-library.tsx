@@ -17,6 +17,7 @@ import {
   shownTitle,
 } from "./library-kinds";
 import { type Folders, Find, PageList, StillLoading } from "./library-parts";
+import { useLibraryPlace } from "./library-place";
 import { useLibraryRead } from "./library-reads";
 import type { Read } from "./library-store";
 import styles from "./home-library.module.css";
@@ -170,9 +171,19 @@ function ChipsOf<T>({
   return chips(read.value) || <p className={styles.note}>None yet.</p>;
 }
 
+const PROFILES = { view: { of: "type", type: "profile" } };
+const SKILLS = { view: { of: "type", type: "skill" } };
+
 /** Profiles and Skills: the last changed ones by name, and the way to the others. */
-function NamedPages({ type, shown }: { type: "profile" | "skill"; shown: number }) {
-  const read = useLibraryRead<LibraryPages>("pages", { view: { of: "type", type } });
+function NamedPages({
+  type,
+  read,
+  shown,
+}: {
+  type: "profile" | "skill";
+  read: Read<LibraryPages> & { again: () => void };
+  shown: number;
+}) {
   return (
     <ChipsOf
       read={read}
@@ -367,6 +378,7 @@ function usePicture() {
   });
   const box = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState(open);
+  const closing = useRef<Animation | null>(null);
   const move = (from: number, to: number, duration: number) => {
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (calm || !box.current?.animate) return null;
@@ -386,25 +398,29 @@ function usePicture() {
     } catch {
       /* The picture opens also where the browser keeps nothing. */
     }
+    // Opened again while it closes: the end of that no longer takes it away.
+    closing.current?.cancel();
     if (next) {
       setShown(true);
       requestAnimationFrame(() => move(0, box.current?.offsetHeight ?? 0, 420));
       return;
     }
-    const closing = move(box.current?.offsetHeight ?? 0, 0, 260);
-    if (!closing) setShown(false);
-    else closing.onfinish = () => setShown(false);
+    closing.current = move(box.current?.offsetHeight ?? 0, 0, 260);
+    if (!closing.current) setShown(false);
+    else closing.current.onfinish = () => setShown(false);
   };
   return { open, shown, box, toggle };
 }
 
 /** Home's "Library": how the parts of a memory fit together, and the way into each. */
 export default function Library() {
-  const [asked, setAsked] = useState("");
+  const [asked, setAsked] = useLibraryPlace("asked", "");
   const { open, shown, box, toggle } = usePicture();
   const notes = useLibraryRead<LibraryCounts>("counts", { of: "note-types" });
   const entities = useLibraryRead<LibraryCounts>("counts", { of: "entity-types" });
   const map = useLibraryRead<LibraryTopics>("topics", {});
+  const profiles = useLibraryRead<LibraryPages>("pages", PROFILES);
+  const skills = useLibraryRead<LibraryPages>("pages", SKILLS);
   const folders = foldersOf(entities);
   const nothingSaved =
     notes.state === "live" &&
@@ -419,7 +435,7 @@ export default function Library() {
         </button>
       </PageHead>
       <div ref={box}>{shown && <Picture />}</div>
-      <Find label="Find anything saved" onFind={setAsked} />
+      <Find label="Find anything saved" asked={asked} onFind={setAsked} />
       {asked ? (
         <PageList
           key={asked}
@@ -437,7 +453,9 @@ export default function Library() {
         </div>
       ) : (
         <>
-          {(notes.state === "loading" || entities.state === "loading") && <StillLoading />}
+          {[notes, entities, map, profiles, skills].some(({ state }) => state === "loading") && (
+            <StillLoading />
+          )}
           <div className={styles.groups}>
             <Group title="Comes in">
               <div className={styles.part}>
@@ -510,7 +528,7 @@ export default function Library() {
                   href={libraryHref("profiles")}
                   number={countOf(notes, "profile")}
                 />
-                <NamedPages type="profile" shown={9} />
+                <NamedPages type="profile" read={profiles} shown={9} />
               </div>
               <div className={styles.part}>
                 <RowHead
@@ -520,7 +538,7 @@ export default function Library() {
                   href={libraryHref("skills")}
                   number={countOf(notes, "skill")}
                 />
-                <NamedPages type="skill" shown={4} />
+                <NamedPages type="skill" read={skills} shown={4} />
               </div>
             </Group>
             <Group title="Ties it together">

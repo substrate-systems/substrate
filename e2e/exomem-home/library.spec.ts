@@ -159,6 +159,11 @@ test("one kind is read to its end, and a page opens and leads back", async ({ pa
   const list = page.getByRole("region", { name: "Insights" });
   await expect(list).toBeFocused();
   await expect(list).toBeInViewport();
+  // Back from a page of the list leads to the same place in it.
+  await page.getByRole("link", { name: /^Lantern note 30/ }).click();
+  await expect(page).toHaveURL(/\/page\/lantern\.1030$/);
+  await page.goBack();
+  await expect(page.getByText("26 to 31 of 31")).toBeVisible();
   await page.getByRole("button", { name: "Previous page" }).click();
 
   await page.getByRole("link", { name: /^Lanterns last longer/ }).click();
@@ -259,8 +264,19 @@ test("entities and files have a page for each kind", async ({ page }) => {
   await expect(title(page, "Places")).toBeVisible();
   await page.goBack();
   await expect(title(page, "People")).toBeVisible();
+  await page.getByRole("link", { name: "Places 1" }).click();
+  await page.getByRole("link", { name: /Old Mill/ }).click();
+  await expect(page).toHaveURL(/\/page\//);
+  await expect(title(page, "Places")).toHaveCount(0);
+  // The way back leads over the tab itself, without a reload in between.
+  await page.goBack();
+  await expect(title(page, "Places")).toBeVisible();
+  await page.goBack();
+  await expect(title(page, "People")).toBeVisible();
   await page.getByRole("link", { name: "All", exact: true }).click();
   await expect(title(page, "Entities")).toBeVisible();
+  // The keyboard and a screen reader go on at the new page's title.
+  await expect(title(page, "Entities")).toBeFocused();
 
   await page.goto("/exomem/home/library/topics");
   await page.getByRole("link", { name: "Paper craft" }).click();
@@ -287,6 +303,8 @@ test("Find asks on Enter, and the phrase stays out of the address", async ({ pag
   await page.goto("/exomem/home/library");
   await expect(page.getByRole("heading", { level: 2, name: "Newest" })).toBeVisible();
   await expect(page.getByRole("link", { name: /^Lanterns last longer/ })).toBeVisible();
+  // The newest pages, the profiles and the skills.
+  await expect.poll(() => calls.length).toBe(3);
   const before = calls.length;
   const field = page.getByRole("searchbox", { name: "Find anything saved" });
   await field.fill("old mill");
@@ -297,6 +315,13 @@ test("Find asks on Enter, and the phrase stays out of the address", async ({ pag
   expect(calls.length).toBe(before + 1);
   expect(page.url()).not.toContain("mill");
   await shot(page, "found");
+  await page.getByRole("link", { name: /Old Mill/ }).click();
+  await expect(page).toHaveURL(/\/page\//);
+  await page.goBack();
+  await expect(field).toHaveValue("old mill");
+  await expect(page.getByRole("link", { name: /Old Mill/ })).toBeVisible();
+  // The history holds no word of it.
+  expect(JSON.stringify(await page.evaluate(() => window.history.state))).not.toContain("mill");
   await field.fill("no such phrase");
   await field.press("Enter");
   await expect(page.getByText("Nothing found.")).toBeVisible();

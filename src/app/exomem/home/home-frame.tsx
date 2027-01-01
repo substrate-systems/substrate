@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, type ComponentProps, type ReactNode } from "react";
 import { ThemeToggle } from "@/components/exomem/ThemeToggle";
 import { Wordmark } from "@/components/exomem/Wordmark";
@@ -88,6 +89,7 @@ export function HomeFrame({
   signingOut: boolean;
   children: ReactNode;
 }) {
+  const path = usePathname();
   const inside = page !== null && page !== "overview";
   const offered = (to: HomePage) => to !== "library" || libraryOffered;
   useEffect(() => {
@@ -142,7 +144,9 @@ export function HomeFrame({
             </span>
           </div>
         </header>
-        <HomeMove page={page}>{children}</HomeMove>
+        <HomeMove page={page} path={path}>
+          {children}
+        </HomeMove>
         <footer className={styles.foot}>
           {/* Plain links: a page change that leaves Home must warn first while files upload. */}
           <a href={productHref("/exomem/support")}>Support</a>

@@ -129,3 +129,13 @@ it("answers of two accounts never stand together", async () => {
   assert.equal(store.get(keyOf("a")), undefined);
   assert.equal(store.get(keyOf("b")), undefined);
 });
+
+it("keeps the reader's place in a list until the session ends", () => {
+  const store = new LibraryStore();
+  store.keepPlace("1", "asked", "old mill");
+  assert.equal(store.placeAt("1", "asked"), "old mill");
+  assert.equal(store.placeAt("2", "asked"), undefined);
+  assert.equal(store.placeAt(null, "asked"), undefined);
+  store.close();
+  assert.equal(store.placeAt("1", "asked"), undefined);
+});
