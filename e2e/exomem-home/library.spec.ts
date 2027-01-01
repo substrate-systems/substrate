@@ -213,6 +213,37 @@ test("a list goes on past the pages that one question gives", async ({ page }) =
   await expect(page.getByText(/to 170 of 170/)).toBeVisible();
 });
 
+test("an imported chat is read as text, with its file's details folded away", async ({ page }) => {
+  const chat = id(400);
+  await open(page, {
+    viewerNotes: {
+      [chat]: {
+        id: chat,
+        title: "Kite chat",
+        body: [
+          "# Kite chat\n",
+          "> Copied from `in/kite-chat.md` by Evermatter adoption. The original remains unchanged.\n",
+          "## Original Metadata\n",
+          "- Original path: `in/kite-chat.md`\n- Bytes: 64\n",
+          "## Capture\n",
+          "```\n# Kite chat\n\n**You**\n\nWhich tail suits a <small> kite?\n\n<!-- and\n\nA short one.\n```\n",
+        ].join("\n"),
+        frontmatter: { type: "source", captured: "2026-10-28" },
+      },
+    },
+  });
+  await page.goto(`/exomem/home/page/${chat}`);
+  await expect(page.getByText("Which tail suits a <small> kite?")).toBeVisible();
+  // A remark that never ends would hide everything after it.
+  await expect(page.getByText("A short one.")).toBeVisible();
+  await expect(page.getByText("copied from a file")).toBeVisible();
+  await expect(page.locator("article pre")).toHaveCount(0);
+  await expect(page.locator("article strong")).toHaveText("You");
+  await expect(page.getByText("in/kite-chat.md")).toBeHidden();
+  await page.getByText("About the original file").click();
+  await expect(page.getByText("in/kite-chat.md")).toBeVisible();
+});
+
 test("a page of a list that fails leaves the way back", async ({ page }) => {
   const owner = await open(page);
   await page.goto("/exomem/home/library/insight");

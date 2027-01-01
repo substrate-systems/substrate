@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { renderToString } from "react-dom/server";
+import { NoteMarkdown } from "../note-markdown";
+
+const draw = (body: string, everyWord = true) =>
+  renderToString(
+    <NoteMarkdown body={body} title="Kites" everyWord={everyWord} onRead={() => {}} />
+  );
+/** What a person reads: the page without its tags. */
+const read = (body: string) =>
+  draw(body)
+    .replace(/<[^>]+>/g, " ")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&amp;", "&");
+const words = (text: string): string[] => text.match(/[\p{L}\p{N}]+/gu) ?? [];
+
+// Catches a saved chat whose end, or whose single words, were missing without a sign of it.
+for (const [name, text] of Object.entries({
+  "an unclosed script": "**You**\n\n<script>\nWhy does it fall?\n\n**App**\n\nThe tail is short.",
+  "an unclosed comment": "First\n\n<!-- a remark\n\nThen the rest\n\nand the end",
+  "an unclosed server tag": "First\n\n<?php\n\nThen the rest",
+  "a name between brackets": "Dear <first name>, we fly <b>on</b> Friday.",
+  "a block": "First\n\n<details>\n<summary>Times</summary>\n10:31\n</details>\n\nLast",
+  "a line that reads as a link's address": "[High water]: 10:31\n\nAsk for [High water] again.",
+  "a footnote that nothing names": "The kite[^1] flies.\n\n[^2]: The red one.",
+  "a row with too many cells": "| Kite | Wind |\n| --- | :-: |\n| Red | Four | or five |",
+  "words on the line of a fence": "```sh title of it\nfly()\n```",
+  pictures: "![](https://example.com/kite.png) and ![Red kite](red.png 'in May')",
+  "links that Home cannot open":
+    "[Tides](tides.md 'of June'), [](notes/wind.md) and [![](map.png)](map.md)",
+}))
+  it(`shows every word of a text with ${name}`, () => {
+    const shown = words(read(text));
+    for (const word of words(text))
+      assert.ok(shown.includes(word), `${word} is missing in ${read(text)}`);
+  });
+
+it("draws nothing of such a text as more than words", () => {
+  const page = draw('<img src="x" onerror="fly()"> <script>fly()</script> [go](javascript:fly())');
+  assert.doesNotMatch(page, /<(?:img|script|a)\b/);
+  assert.match(draw("**You**\n\n- one\n- two"), /<strong>You<\/strong>[^]*<li>one<\/li>/);
+});
+
+// Catches a year or the number of an answer that the page had counted by itself.
+it("keeps the numbers, the sums and the lines of such a text", () => {
+  const numbers = (body: string) =>
+    [...draw(body).matchAll(/<li value="(\d+)"/g)].map(([, n]) => n);
+  assert.deepEqual(numbers("1999. We moved\n2004. It burned\n2011. We sold"), [
+    "1999",
+    "2004",
+    "2011",
+  ]);
+  assert.deepEqual(numbers("2004. June\n2004. July"), ["2004", "2004"]);
+  assert.deepEqual(numbers("> 2) yes\n>\n> 4) no"), ["2", "4"]);
+  assert.deepEqual(numbers("1. flour\n1. milk"), [], "the page counts these");
+  assert.match(read("Is 12*3 more than 5*7?"), /Is 12\*3 more than 5\*7\?/);
+  for (const text of ["so *very* light", "*very*", "**so** (*very*)"])
+    assert.match(draw(text), /<em>very<\/em>/);
+  assert.match(
+    draw("flour\nmilk\n- one\n  more"),
+    /flour<br\/>\s*(<!-- -->)?milk[^]*one<br\/>\s*(<!-- -->)?more/
+  );
+});
+
+it("says that a picture or an address is there when it cannot be shown", () => {
+  assert.match(read("a ![](data:image/png;base64,AAAA) b"), /a\s+\(picture\)\s+b/);
+  assert.match(
+    read("[read](https://a.example:99999999/more)"),
+    /read\s+\(https:\/\/a\.example:99999999\/more\)/
+  );
+});
+
+it("shows a text as it is written where drawing it would end the page", () => {
+  const quotes = `${">".repeat(3_000)} fly`;
+  const wide = `|a|\n|-|\n|${"|".repeat(2_000)}\n${"|b\n".repeat(2_000)}`;
+  for (const text of [quotes, wide]) {
+    assert.ok(read(text).includes(text));
+    assert.ok(draw(text).length < text.length * 5);
+  }
+  assert.ok(draw(quotes, false).includes("fly"));
+});
+
+it("still leaves the marks of a program out of a note", () => {
+  assert.doesNotMatch(draw("A kite.\n\n<!-- mark -->", false), /mark/);
+});

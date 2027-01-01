@@ -1,5 +1,6 @@
 import { type Ask, everyGroup, everyRow, readPage } from "./collection-reads";
 import { HostedBrowserError, postPrivateJson } from "@/lib/exomem-hosted/hosted-browser";
+import { inMemoryTurn } from "./memory-turn";
 
 export type Read<T> =
   | { state: "loading" }
@@ -33,7 +34,6 @@ const GATHERED = { groups: everyGroup, all: everyRow, page: readPage } as const;
 export const LOADING = { state: "loading" } as const;
 /** The memory answers a person's apps through the same few places, so Library takes few. */
 const AT_ONCE = 3;
-const DEADLINE_MS = 15_000;
 
 export const keyOf = (operation: Operation, body: Body) => `${operation} ${JSON.stringify(body)}`;
 
@@ -147,13 +147,17 @@ export class LibraryStore {
   readonly ask: Ask = async (operation, body) => {
     const place = operation.startsWith("collections/") ? operation : `library/${operation}`;
     try {
-      const answer = await postPrivateJson(
-        `/api/evermatter/cloud/${place}`,
-        { ...body, ...(this.tenantId ? { tenantId: this.tenantId } : {}) },
-        "POST",
-        // Three reads that never end would hold every place. The server itself stops at five seconds.
-        { signal: AbortSignal.timeout(DEADLINE_MS) }
-      );
+      // What takes several answers takes a place for each, so other parts of Home get their turn.
+      const answer = await inMemoryTurn((deadline) => {
+        // It can have waited for its turn since the session ended.
+        if (this.lost) throw new Error();
+        return postPrivateJson(
+          `/api/evermatter/cloud/${place}`,
+          { ...body, ...(this.tenantId ? { tenantId: this.tenantId } : {}) },
+          "POST",
+          { signal: deadline }
+        );
+      });
       if (answer.state !== "live" || typeof answer.tenantId !== "string") throw new Error();
       // The first reads leave together and name no account yet, so their answers are compared.
       if (this.tenantId && answer.tenantId !== this.tenantId) this.close();

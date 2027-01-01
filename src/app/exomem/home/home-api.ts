@@ -50,6 +50,7 @@ import {
 } from "@/lib/exomem-hosted/oauth-client-context";
 import { LOCK_REQUEST_MS } from "../_lock/lock-request";
 import { type Lifecycle, parseCloudConnectorUrl, parseLifecycleResponse } from "./home-state";
+import { inMemoryTurn } from "./memory-turn";
 import {
   CLOUD_ENCRYPTED_EXPORT_FORMAT,
   cloudProtectedExportLink,
@@ -533,10 +534,11 @@ function parseLevels(value: unknown): HomeLevels | null {
 
 async function readChannel<T>(
   path: string,
-  parse: (value: unknown) => T | null
+  parse: (value: unknown) => T | null,
+  deadline?: AbortSignal
 ): Promise<T | typeof UNREACHABLE | typeof NOT_RELEASED> {
   try {
-    return parse(await read(path)) ?? UNREACHABLE;
+    return parse(await read(path, deadline)) ?? UNREACHABLE;
   } catch (error) {
     if (error instanceof SignedOutError) throw error;
     if (error instanceof HostedBrowserError && error.status === 404) return NOT_RELEASED;
@@ -545,7 +547,9 @@ async function readChannel<T>(
 }
 
 export function readLevels(): Promise<HomeLevels | typeof NOT_RELEASED> {
-  return readChannel("/api/evermatter/cloud/home/levels", parseLevels);
+  return inMemoryTurn((deadline) =>
+    readChannel("/api/evermatter/cloud/home/levels", parseLevels, deadline)
+  );
 }
 
 export type LevelWrite =
@@ -596,7 +600,9 @@ function parseActivity(value: unknown): HomeActivity | null {
 }
 
 export function readActivity(): Promise<HomeActivity | typeof NOT_RELEASED> {
-  return readChannel("/api/evermatter/cloud/home/live", parseActivity);
+  return inMemoryTurn((deadline) =>
+    readChannel("/api/evermatter/cloud/home/live", parseActivity, deadline)
+  );
 }
 
 function parseWhatsNew(value: unknown): HomeWhatsNew | null {
@@ -633,7 +639,9 @@ function parseWhatsNew(value: unknown): HomeWhatsNew | null {
 
 /** Read once when Home loads: the releases do not change while the page is open. */
 export function readWhatsNew(): Promise<HomeWhatsNew | typeof NOT_RELEASED> {
-  return readChannel("/api/evermatter/cloud/home/whats-new", parseWhatsNew);
+  return inMemoryTurn((deadline) =>
+    readChannel("/api/evermatter/cloud/home/whats-new", parseWhatsNew, deadline)
+  );
 }
 
 /** Records "Got it" at the version Home showed; false when the server did not take it. */

@@ -16,7 +16,8 @@
  * Browser callers never choose a tool, tenant, gateway or cell.
  */
 
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { createParser } from "eventsource-parser";
 import { z } from "zod";
 import {
@@ -61,6 +62,8 @@ import {
 
 const CLOUD_HOME_TOKEN_TTL_SECONDS = 120;
 const CELL_CALL_TIMEOUT_MS = 5_000;
+// About three seconds in all, which outlasts the few reads that Home sends together.
+const TURN_WAITS_MS = [200, 300, 400, 500, 600, 700];
 // A Source save answers after its files commit, which takes longer than a read on a large vault.
 // Only the paste save waits this long; a slower answer is still "unknown" and is never retried.
 const CELL_SAVE_TIMEOUT_MS = 15_000;
@@ -621,6 +624,20 @@ async function readCellAnswer(
   return answer;
 }
 
+/**
+ * The gateway serves only a few calls of one app at a time and refuses the next with 429 before it
+ * reaches the cell, so the same call, a write too, goes out again until it gets its turn.
+ */
+async function inTurn(send: () => Promise<Response>): Promise<Response> {
+  for (const wait of TURN_WAITS_MS) {
+    const response = await send();
+    if (response.status !== 429) return response;
+    await response.body?.cancel();
+    await delay(wait + randomInt(100));
+  }
+  return send();
+}
+
 /** One stateless `tools/call` through the gateway, read through a schema. */
 async function callHomeTool(
   principal: CloudHomePrincipal,
@@ -638,35 +655,37 @@ async function callHomeTool(
   const requestId = randomUUID();
   let response: Response;
   try {
-    response = await (dependencies.fetchCell ?? fetch)(mcpUrl, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token.reveal()}`,
-        "content-type": "application/json",
-        // A Streamable HTTP server refuses a POST that does not accept both answer formats (406).
-        accept: "application/json, text/event-stream",
-        "mcp-protocol-version": MCP_PROTOCOL_VERSION,
-        "mcp-method": "tools/call",
-        "mcp-name": call.name,
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: requestId,
-        method: "tools/call",
-        params: {
-          name: call.name,
-          arguments: call.arguments,
-          _meta: {
-            "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
-            "io.modelcontextprotocol/clientCapabilities": {},
-            "io.modelcontextprotocol/clientInfo": HOME_CLIENT_INFO,
-          },
+    response = await inTurn(() =>
+      (dependencies.fetchCell ?? fetch)(mcpUrl, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token.reveal()}`,
+          "content-type": "application/json",
+          // A Streamable HTTP server refuses a POST that does not accept both answer formats (406).
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": MCP_PROTOCOL_VERSION,
+          "mcp-method": "tools/call",
+          "mcp-name": call.name,
         },
-      }),
-      signal: AbortSignal.timeout(timeoutMs),
-      // The bearer goes to the configured gateway and nowhere a redirect points.
-      redirect: "error",
-    });
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: requestId,
+          method: "tools/call",
+          params: {
+            name: call.name,
+            arguments: call.arguments,
+            _meta: {
+              "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
+              "io.modelcontextprotocol/clientCapabilities": {},
+              "io.modelcontextprotocol/clientInfo": HOME_CLIENT_INFO,
+            },
+          },
+        }),
+        signal: AbortSignal.timeout(timeoutMs),
+        // The bearer goes to the configured gateway and nowhere a redirect points.
+        redirect: "error",
+      })
+    );
   } catch {
     logUnavailable(call.name, "CELL_UNREACHABLE", "transport");
     return { kind: "unavailable", view: unavailable("CELL_UNREACHABLE") };

@@ -2527,6 +2527,65 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       return { status: response.status, body: await json(response), calls: cell.calls, response };
     };
     const noPages = { result: { hits: [] } };
+    /** The gateway before the cell: it refuses a call while it already serves `limit` of them. */
+    const gateway = (cell: ReturnType<typeof fakeCell>, limit: number) => {
+      let serving = 0;
+      let refused = 0;
+      const fetchCell = (async (...call: Parameters<typeof fetch>) => {
+        if (serving >= limit) {
+          refused += 1;
+          return Response.json({ error: "RATE_LIMITED" }, { status: 429 });
+        }
+        serving += 1;
+        try {
+          await new Promise((done) => setTimeout(done, 300));
+          return await cell.fetchCell(...call);
+        } finally {
+          serving -= 1;
+        }
+      }) as typeof fetch;
+      return { fetchCell, refused: () => refused };
+    };
+
+    it("answers every read that Home sends together, though the gateway serves four at a time", async () => {
+      const alice = await owner();
+      const cell = fakeCell(() => noPages);
+      const busy = gateway(cell, 4);
+      const answers = await Promise.all(
+        Array.from({ length: 9 }, () =>
+          handleCloudLibraryRequest(
+            browserRequest(alice, "POST", "/api/exomem/cloud/library/pages", {
+              view: { of: "newest" },
+            }),
+            "pages",
+            { fetchCell: busy.fetchCell, env: libraryEnv }
+          )
+        )
+      );
+      assert.deepEqual(
+        answers.map((answer) => answer.status),
+        Array.from({ length: 9 }, () => 200)
+      );
+      assert.ok(busy.refused() > 0);
+      assert.equal(cell.calls.length, 9);
+    });
+
+    it("gives up on a gateway that keeps refusing, and never reaches the cell", async () => {
+      const alice = await owner();
+      const cell = fakeCell(() => noPages);
+      const full = gateway(cell, 0);
+      const answer = await handleCloudLibraryRequest(
+        browserRequest(alice, "POST", "/api/exomem/cloud/library/pages", {
+          view: { of: "newest" },
+        }),
+        "pages",
+        { fetchCell: full.fetchCell, env: libraryEnv }
+      );
+      assert.equal(answer.status, 503);
+      assert.deepEqual(await json(answer), { tenantId: alice.tenantId, state: "unavailable" });
+      assert.equal(full.refused(), 7);
+      assert.equal(cell.calls.length, 0);
+    });
 
     it("reads the counts of the session's own memory, and no number the memory does not give", async () => {
       const alice = await owner();
