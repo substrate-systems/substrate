@@ -6,7 +6,7 @@ import { unified } from "unified";
 import remarkRehype from "remark-rehype";
 import rehypeReact from "rehype-react";
 import { toString } from "mdast-util-to-string";
-import { parseExomemMarkdown } from "@/lib/exomem/markdown";
+import { parseEveryWord, parseExomemMarkdown, shallow } from "@/lib/exomem/markdown";
 
 /** The note's own heading and first prose paragraph supply its reader and preview. */
 export function describeNote(body: string) {
@@ -23,10 +23,13 @@ export function describeNote(body: string) {
 export function NoteMarkdown({
   body,
   title,
+  everyWord = false,
   onRead,
 }: {
   body: string;
   title: string;
+  /** For a text from elsewhere: what reads as HTML is shown as words, not left out. */
+  everyWord?: boolean;
   onRead: (ref: string) => void;
 }) {
   return useMemo(() => {
@@ -56,7 +59,8 @@ export function NoteMarkdown({
     function Image({ alt }: { alt?: string }) {
       return alt ? <span>{alt}</span> : null;
     }
-    const tree = parseExomemMarkdown(body);
+    const tree = shallow(body, everyWord ? parseEveryWord : parseExomemMarkdown);
+    if (!tree) return <p style={{ whiteSpace: "pre-wrap" }}>{body}</p>;
     const first = tree.children[0];
     if (first?.type === "heading" && first.depth === 1 && toString(first).trim() === title.trim())
       tree.children.shift();
@@ -64,5 +68,5 @@ export function NoteMarkdown({
       .use(remarkRehype)
       .use(rehypeReact, { Fragment, jsx, jsxs, components: { a: Link, img: Image } });
     return renderer.stringify(renderer.runSync(tree)) as ReactNode;
-  }, [body, title, onRead]);
+  }, [body, title, everyWord, onRead]);
 }

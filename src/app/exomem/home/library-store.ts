@@ -102,6 +102,8 @@ export class LibraryStore {
   }
 
   private async send(key: string, operation: Operation, body: Body, deadline: AbortSignal) {
+    // It can have waited for its turn since the session ended.
+    if (this.lost) return;
     try {
       const answer = await postPrivateJson(
         `/api/evermatter/cloud/library/${operation}`,

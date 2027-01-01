@@ -226,14 +226,17 @@ test("an imported chat is read as text, with its file's details folded away", as
           "## Original Metadata\n",
           "- Original path: `in/kite-chat.md`\n- Bytes: 64\n",
           "## Capture\n",
-          "```\n# Kite chat\n\n**You**\n\nWhich tail suits a small kite?\n```\n",
+          "```\n# Kite chat\n\n**You**\n\nWhich tail suits a <small> kite?\n\n<!-- and\n\nA short one.\n```\n",
         ].join("\n"),
         frontmatter: { type: "source", captured: "2026-10-28" },
       },
     },
   });
   await page.goto(`/exomem/home/page/${chat}`);
-  await expect(page.getByText("Which tail suits a small kite?")).toBeVisible();
+  await expect(page.getByText("Which tail suits a <small> kite?")).toBeVisible();
+  // A remark that never ends would hide everything after it.
+  await expect(page.getByText("A short one.")).toBeVisible();
+  await expect(page.getByText("copied from a file")).toBeVisible();
   await expect(page.locator("article pre")).toHaveCount(0);
   await expect(page.locator("article strong")).toHaveText("You");
   await expect(page.getByText("in/kite-chat.md")).toBeHidden();

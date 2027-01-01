@@ -60,8 +60,8 @@ export default function OnePage({ id }: { id: string }) {
   const title = shownTitle(note.title);
   const day = changedOn(note.updated, clock);
   const imported = note.leftOut === "all_but_excerpt" ? null : importedText(note.body);
-  const markdown = (body: string) => (
-    <NoteMarkdown body={body} title={note.title ?? title} onRead={open} />
+  const markdown = (body: string, everyWord = false) => (
+    <NoteMarkdown body={body} title={note.title ?? title} everyWord={everyWord} onRead={open} />
   );
   return (
     <>
@@ -70,6 +70,7 @@ export default function OnePage({ id }: { id: string }) {
         {kind && <KindIcon kind={kind} />}
         {kind && <span>{kindWord(kind)}</span>}
         {day && <span>changed {day}</span>}
+        {imported && <span>copied from a file</span>}
       </p>
       <article className={styles.article}>
         {note.summary && <p className={styles.lead}>{note.summary}</p>}
@@ -79,7 +80,7 @@ export default function OnePage({ id }: { id: string }) {
         ) : !imported ? (
           markdown(note.body)
         ) : imported.markdown ? (
-          markdown(imported.text)
+          markdown(imported.text, true)
         ) : (
           <p className={styles.original}>{imported.text}</p>
         )}
