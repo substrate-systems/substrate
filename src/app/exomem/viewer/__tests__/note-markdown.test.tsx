@@ -44,10 +44,43 @@ it("draws nothing of such a text as more than words", () => {
   assert.match(draw("**You**\n\n- one\n- two"), /<strong>You<\/strong>[^]*<li>one<\/li>/);
 });
 
-it("shows a text of endless quotes as it is written", () => {
-  const text = `${">".repeat(20_000)} fly`;
-  assert.ok(read(text).includes(text));
-  assert.ok(draw(text, false).includes("fly"));
+// Catches a year or the number of an answer that the page had counted by itself.
+it("keeps the numbers, the sums and the lines of such a text", () => {
+  const numbers = (body: string) =>
+    [...draw(body).matchAll(/<li value="(\d+)"/g)].map(([, n]) => n);
+  assert.deepEqual(numbers("1999. We moved\n2004. It burned\n2011. We sold"), [
+    "1999",
+    "2004",
+    "2011",
+  ]);
+  assert.deepEqual(numbers("2004. June\n2004. July"), ["2004", "2004"]);
+  assert.deepEqual(numbers("> 2) yes\n>\n> 4) no"), ["2", "4"]);
+  assert.deepEqual(numbers("1. flour\n1. milk"), [], "the page counts these");
+  assert.match(read("Is 12*3 more than 5*7?"), /Is 12\*3 more than 5\*7\?/);
+  for (const text of ["so *very* light", "*very*", "**so** (*very*)"])
+    assert.match(draw(text), /<em>very<\/em>/);
+  assert.match(
+    draw("flour\nmilk\n- one\n  more"),
+    /flour<br\/>\s*(<!-- -->)?milk[^]*one<br\/>\s*(<!-- -->)?more/
+  );
+});
+
+it("says that a picture or an address is there when it cannot be shown", () => {
+  assert.match(read("a ![](data:image/png;base64,AAAA) b"), /a\s+\(picture\)\s+b/);
+  assert.match(
+    read("[read](https://a.example:99999999/more)"),
+    /read\s+\(https:\/\/a\.example:99999999\/more\)/
+  );
+});
+
+it("shows a text as it is written where drawing it would end the page", () => {
+  const quotes = `${">".repeat(3_000)} fly`;
+  const wide = `|a|\n|-|\n|${"|".repeat(2_000)}\n${"|b\n".repeat(2_000)}`;
+  for (const text of [quotes, wide]) {
+    assert.ok(read(text).includes(text));
+    assert.ok(draw(text).length < text.length * 5);
+  }
+  assert.ok(draw(quotes, false).includes("fly"));
 });
 
 it("still leaves the marks of a program out of a note", () => {

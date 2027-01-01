@@ -58,6 +58,20 @@ it("sends three reads at once, and none that nobody waits for any more", async (
   assert.equal(sent.at(-1)!.body.ref, "d");
 });
 
+it("sends nothing that waited behind other parts of Home when the session ends", async () => {
+  for (let index = 0; index < 3; index += 1) void readActivity();
+  const store = new LibraryStore();
+  store.watch(keyOf("a"));
+  store.load("page", { ref: "a" });
+  store.close();
+  sent[0].answer(new Response(null, { status: 503 }));
+  await settled();
+  assert.deepEqual(
+    sent.map(({ operation }) => operation),
+    ["live", "live", "live"]
+  );
+});
+
 // Catches each part of Home keeping its own count: together they asked for more than the memory has
 // places for, and the last ones were refused.
 it("shares the three places with the other parts of Home that read the memory", async () => {
