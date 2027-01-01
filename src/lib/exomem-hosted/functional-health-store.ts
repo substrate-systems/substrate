@@ -17,6 +17,9 @@ const HealthProof = z
   .refine((proof) => proof.startedAt <= proof.checkedAt);
 export type HealthProof = z.infer<typeof HealthProof>;
 
+/** Not a job or alert name: those hold no space. */
+export const UNSENT_ALARM_MAIL = "unsent alarm mail";
+
 let pool: Pool | null = null;
 
 function healthPool(): Pool {
@@ -87,6 +90,31 @@ export async function readHealthProof(component: HealthComponent): Promise<Healt
     if (!rows[0]) return null;
     const proof = HealthProof.safeParse(rows[0]);
     return proof.success ? proof.data : null;
+  });
+}
+
+/** The alarms whose last report says active, and `UNSENT_ALARM_MAIL` while an alarm mail did not go out.
+ *
+ * The newest row of each job and alert is its state, whether or not that row sent a mail. A mail counts as unsent
+ * after an hour of waiting, or for a day after its last attempt failed.
+ */
+export async function activeAlarms(): Promise<string[]> {
+  return withHealthClient(async (client) => {
+    const { rows } = await client.query<{ name: string }>(
+      `SELECT name FROM (
+         SELECT DISTINCT ON (job, alert) job || '/' || alert AS name, active
+         FROM exomem_hosted_alert_transitions
+         ORDER BY job, alert, received_at DESC, transition_id DESC
+       ) AS latest WHERE active
+       UNION ALL
+       SELECT $1::text WHERE EXISTS (
+         SELECT 1 FROM exomem_hosted_alert_transitions
+         WHERE (notification_state = 'pending' AND received_at < now() - interval '1 hour')
+            OR (notification_state = 'failed' AND received_at > now() - interval '1 day'))
+       ORDER BY name`,
+      [UNSENT_ALARM_MAIL]
+    );
+    return rows.map((row) => row.name);
   });
 }
 

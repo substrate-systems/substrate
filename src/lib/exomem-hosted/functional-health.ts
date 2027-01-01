@@ -1,5 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import {
+  activeAlarms,
   proveControlRoundTrip,
   readHealthProof,
   saveHealthProof,
@@ -38,13 +39,38 @@ export async function functionalHealthResponse(component: HealthComponent): Prom
   } catch {
     /* Missing configuration or unreadable evidence cannot certify an operation. */
   }
+  return healthResponse(ok);
+}
+
+function healthResponse(ok: boolean, state?: string): Response {
   return Response.json(
-    { ok },
+    { ok, ...(state === undefined ? {} : { state }) },
     {
       status: ok ? 200 : 503,
       headers: { "cache-control": "no-store, max-age=0" },
     }
   );
+}
+
+/** Whether an alarm is active, for a watcher outside the cluster.
+ *
+ * `state` is a keyed fingerprint of the active alarms. It lets the watcher tell a new alarm from one it knows,
+ * and it tells a reader without the key neither which alarms are active nor how many. An answer without `state`
+ * means that the alarms could not be read.
+ */
+export async function alarmHealthResponse(): Promise<Response> {
+  try {
+    const key = process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256;
+    if (!key) throw new Error("ALARM_FINGERPRINT_KEY_MISSING");
+    const alarms = await activeAlarms();
+    if (alarms.length === 0) return healthResponse(true);
+    const state = createHmac("sha256", key)
+      .update(JSON.stringify(["healthz-alarms", ...alarms]))
+      .digest("hex");
+    return healthResponse(false, state.slice(0, 24));
+  } catch {
+    return healthResponse(false);
+  }
 }
 
 export async function runFunctionalHealthCheck(

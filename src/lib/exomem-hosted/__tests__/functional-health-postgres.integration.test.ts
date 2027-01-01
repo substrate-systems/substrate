@@ -32,6 +32,7 @@ describe("functional health PostgreSQL boundary", { skip: !databaseUrl }, () => 
   let store: typeof import("../functional-health-store");
   let control: typeof import("../../../app/healthz/route");
   let email: typeof import("../../../app/healthz/email/route");
+  let alarms: typeof import("../../../app/healthz/alarms/route");
   let controlJob: typeof import("../../../app/api/cron/exomem-health-control/route");
   let emailJob: typeof import("../../../app/api/cron/exomem-health-email/route");
 
@@ -44,6 +45,7 @@ describe("functional health PostgreSQL boundary", { skip: !databaseUrl }, () => 
     url.searchParams.set("options", `-c search_path=${schema},public`);
     process.env.DATABASE_URL = url.toString();
     process.env.EXOMEM_HOSTED_SCHEDULER_SECRET = "synthetic-scheduler";
+    process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256 = "a".repeat(64);
     // The email proof starts a canary through the real start request, which needs these.
     process.env.EXOMEM_HEALTH_START_CANARY_EMAIL = "canary@example.invalid";
     process.env.EXOMEM_CONTROL_PLANE_KEY = randomBytes(32).toString("base64url");
@@ -55,11 +57,12 @@ describe("functional health PostgreSQL boundary", { skip: !databaseUrl }, () => 
     store = await import("../functional-health-store");
     control = await import("../../../app/healthz/route");
     email = await import("../../../app/healthz/email/route");
+    alarms = await import("../../../app/healthz/alarms/route");
     controlJob = await import("../../../app/api/cron/exomem-health-control/route");
     emailJob = await import("../../../app/api/cron/exomem-health-email/route");
   });
   beforeEach(async () => {
-    await scoped.query("TRUNCATE exomem_health_proofs");
+    await scoped.query("TRUNCATE exomem_health_proofs, exomem_hosted_alert_transitions");
     sends = 0;
     accepted = { success: true, messageId: "synthetic-id" };
   });
@@ -93,6 +96,71 @@ describe("functional health PostgreSQL boundary", { skip: !databaseUrl }, () => 
     assert.deepEqual(await response.json(), { ok });
     assert.match(response.headers.get("cache-control") ?? "", /no-store/);
   }
+
+  async function alarm(alert: string, active: boolean, minutesAgo: number, mail = "delivered") {
+    await scoped.query(
+      `INSERT INTO exomem_hosted_alert_transitions
+         (transition_id, job, alert, active, received_at, notification_state, notified_at, suppressed)
+       VALUES ($1, 'cells', $2, $3, now() - make_interval(mins => $4), $5,
+               CASE WHEN $5 = 'delivered' THEN now() END, $5 = 'delivered')`,
+      [randomUUID().replaceAll("-", "").repeat(2), alert, active, minutesAgo, mail]
+    );
+  }
+  async function alarmState(): Promise<string> {
+    const response = await alarms.GET();
+    assert.equal(response.status, 503);
+    assert.match(response.headers.get("cache-control") ?? "", /no-store/);
+    const body = await response.json();
+    assert.deepEqual(Object.keys(body), ["ok", "state"]);
+    assert.equal(body.ok, false);
+    assert.match(body.state, /^[0-9a-f]{24}$/);
+    return body.state;
+  }
+
+  it("says whether an alarm is active, with a fingerprint that follows the set of alarms", async () => {
+    await expectPublic(alarms.GET, true);
+    await alarm("server-down", true, 30);
+    const one = await alarmState();
+    await alarm("server-down", true, 5); // the same alarm reported again is no news
+    assert.equal(await alarmState(), one);
+    await alarm("backup-old", true, 4);
+    const two = await alarmState();
+    assert.notEqual(two, one);
+    await alarm("backup-old", false, 3);
+    assert.equal(await alarmState(), one);
+    await alarm("server-down", false, 2);
+    await expectPublic(alarms.GET, true);
+  });
+
+  it("counts an alarm mail that did not go out", async () => {
+    await alarm("server-down", false, 30, "pending");
+    await expectPublic(alarms.GET, true); // a mail that still has its hour
+    await alarm("backup-old", false, 90, "pending");
+    await alarmState();
+    await scoped.query("TRUNCATE exomem_hosted_alert_transitions");
+    await alarm("server-down", false, 90, "failed");
+    await alarmState();
+    await scoped.query("TRUNCATE exomem_hosted_alert_transitions");
+    await alarm("server-down", false, 2 * 24 * 60, "failed");
+    await expectPublic(alarms.GET, true);
+  });
+
+  it("gives no state when the alarms cannot be read or named", async () => {
+    await alarm("server-down", true, 5);
+    const key = process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256;
+    const withKey = await alarmState();
+    process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256 = "b".repeat(64);
+    assert.notEqual(await alarmState(), withKey); // the fingerprint cannot be computed without the key
+    delete process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256;
+    await expectPublic(alarms.GET, false);
+    process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256 = key;
+    await scoped.query("ALTER TABLE exomem_hosted_alert_transitions RENAME TO alarms_away");
+    try {
+      await expectPublic(alarms.GET, false);
+    } finally {
+      await scoped.query("ALTER TABLE alarms_away RENAME TO exomem_hosted_alert_transitions");
+    }
+  });
 
   it("reports missing, stale and newer failed proofs without reviving an older late success", async () => {
     await expectPublic(control.GET, false);
