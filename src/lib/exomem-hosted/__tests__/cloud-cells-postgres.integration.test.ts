@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
+import { cpSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { Pool, type PoolClient } from "pg";
 import { applyMigrations } from "../../../../scripts/migrate";
@@ -476,5 +479,74 @@ describe("Exomem Cloud cells schema PostgreSQL integration", { skip: !databaseUr
     );
     const settings = await pool!.query("SELECT value FROM exomem_cloud_settings WHERE key = 'cell_image'");
     assert.equal(settings.rows[0]!.value, "sha256:abc");
+  });
+});
+
+describe("migration 0129 on a database with running cells", { skip: !databaseUrl }, () => {
+  it("changes nothing of a running cell and wakes nobody", async () => {
+    const migrations = resolve(process.cwd(), "migrations");
+    const added = "0129_exomem_cloud_removal_cases.sql";
+    const dir = mkdtempSync(join(tmpdir(), "removal-migration-"));
+    const upgraded = `cloud_cells_upgrade_${randomUUID().replaceAll("-", "")}`;
+    const admin = new Pool({ connectionString: databaseUrl });
+    try {
+      // A database as it was before this migration.
+      for (const file of readdirSync(migrations)) {
+        if (file < added) cpSync(join(migrations, file), join(dir, file));
+      }
+      await ensureExomemPostgresTestExtensions(databaseUrl!);
+      await admin.query(`CREATE SCHEMA "${upgraded}"`);
+      const scoped = new URL(databaseUrl!);
+      scoped.searchParams.set("options", `-c search_path=${upgraded},public`);
+      await applyMigrations({ databaseUrl: scoped.toString(), migrationsDir: dir });
+      const cells = new Pool({ connectionString: scoped.toString() });
+      try {
+        const ids = [cellId("p"), cellId("q")];
+        for (const id of ids) {
+          const user = await cells.query<{ id: string }>(
+            "INSERT INTO exomem_users (email) VALUES ($1) RETURNING id",
+            [`cloud-cells-${randomUUID()}@example.test`]
+          );
+          const tenant = await cells.query<{ id: string }>(
+            "INSERT INTO exomem_tenants (owner_user_id) VALUES ($1) RETURNING id",
+            [user.rows[0]!.id]
+          );
+          await cells.query(
+            `INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state)
+             VALUES ($1, $2, 'running')`,
+            [id, tenant.rows[0]!.id]
+          );
+        }
+        const read = () => cells.query("SELECT * FROM exomem_cloud_cells ORDER BY cell_id");
+        const earlier = (await read()).rows;
+        const listener = await cells.connect();
+        const woken: string[] = [];
+        // Other suites use the same channel, so only these two cells count.
+        listener.on("notification", (message) => {
+          if (ids.includes(message.payload ?? "")) woken.push(message.payload!);
+        });
+        try {
+          await listener.query("LISTEN exomem_cloud_cells");
+          cpSync(join(migrations, added), join(dir, added));
+          await applyMigrations({ databaseUrl: scoped.toString(), migrationsDir: dir });
+          await listener.query("SELECT 1");
+        } finally {
+          listener.release();
+        }
+
+        assert.equal(earlier.length, 2);
+        assert.deepEqual(
+          (await read()).rows,
+          earlier.map((row) => ({ ...row, removal_active: false }))
+        );
+        assert.deepEqual(woken, []);
+      } finally {
+        await cells.end();
+      }
+    } finally {
+      await admin.query(`DROP SCHEMA IF EXISTS "${upgraded}" CASCADE`);
+      await admin.end();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
