@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Define the Exomem Cloud MCP resource as an OAuth-protected resource, the Exomem authorization server, invite-based first login, durable revocable token families, fail-closed revocation, and the owner's notice when Substrate signs an app out.
+Define the Exomem Cloud MCP resource as an OAuth-protected resource, the Evermatter authorization server, invite-based first login, durable revocable token families, fail-closed revocation, and the owner's notice when Substrate signs an app out.
 
 ## Requirements
 
@@ -720,7 +720,7 @@ Each issuer SHALL name the scopes in its own spelling: `evermatter.read` and `ev
 #### Scenario: A new client requests the Evermatter scopes
 
 - **WHEN** a client requests `evermatter.read evermatter.write offline_access` from the Evermatter issuer
-- **THEN** consent lists the read and the write permission under the Evermatter names, and the token response names `evermatter.read evermatter.write`
+- **THEN** consent says in plain sentences what reading and writing allow, and the token response names `evermatter.read evermatter.write`
 
 #### Scenario: An existing connection keeps the legacy spelling
 
