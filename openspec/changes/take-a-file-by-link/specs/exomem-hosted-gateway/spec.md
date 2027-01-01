@@ -5,8 +5,6 @@
 For each request of a person's app to a cell with uploads that `EVERMATTER_CLOUD_UPLOAD_PAGE_PASS` names, the gateway SHALL send a fresh pass in the header `Evermatter-Upload-Page`.
 The pass SHALL be encrypted and authenticated, have at most 320 lowercase letters and digits, and end at least 8,400 seconds after it was made.
 The gateway SHALL remove this header from every request that a client sends.
-It SHALL open every genuine pass that has not ended, whatever the setting says.
-It SHALL write neither a pass nor a page secret to a log.
 
 #### Scenario: A person's app calls its memory
 
@@ -22,6 +20,11 @@ It SHALL write neither a pass nor a page secret to a log.
 
 - **WHEN** a service credential calls a cell, or the cell has no uploads
 - **THEN** the cell receives no pass
+
+### Requirement: The gateway opens each pass that has not ended
+
+The gateway SHALL open every genuine pass that has not ended, whatever `EVERMATTER_CLOUD_UPLOAD_PAGE_PASS` says.
+It SHALL write neither a pass nor a page secret to a log.
 
 #### Scenario: The pass is switched off
 
