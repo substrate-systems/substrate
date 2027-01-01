@@ -477,9 +477,39 @@ describe("standalone Exomem gateway adapter", () => {
     });
   });
 
-  it("gives a slow 100 MiB upload the full 900 s instead of Node's 300 s default", () => {
+  it("lets Node end no request before the hour that a send of an upload link has", () => {
     const server = createGatewayServer({ handleCloudMcp: async () => new Response("unreachable") });
-    assert.equal(server.requestTimeout, 900_000);
+    assert.equal(server.requestTimeout, 3_660_000);
+  });
+
+  it("ends a slow body of every other route at the limit that they had from Node", async (t) => {
+    const received = Promise.withResolvers<void>();
+    const server = createGatewayServer({
+      requestBodyMs: 150,
+      handleCloudUpload: async (request) => {
+        received.resolve();
+        await request.arrayBuffer().catch(() => undefined);
+        return new Response("unreachable");
+      },
+    });
+    const { port } = new URL(await listen(server));
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    const unfinished = (path: string) =>
+      `POST ${path} HTTP/1.1\r\nHost: gateway\r\nContent-Length: 10\r\n\r\n{`;
+
+    const upload = await connectedSocket(Number(port));
+    upload.write(unfinished("/upload"));
+    await received.promise;
+    assert.match(await readHeaders(upload), /^HTTP\/1\.1 408 /);
+
+    // This one is answered at once, and its body still does not hold the connection for an hour.
+    const unknownPath = await connectedSocket(Number(port));
+    unknownPath.write(unfinished("/nowhere"));
+    assert.match(await readHeaders(unknownPath), /^HTTP\/1\.1 404 /);
+    if (!unknownPath.destroyed) await once(unknownPath, "close");
   });
 
   it("returns bounded bad-request output when a malformed Host reaches the adapter", async () => {

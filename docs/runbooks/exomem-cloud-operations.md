@@ -541,6 +541,7 @@ endpoint's `400` or `401`. Every value lives in
 | `oauthTokenFamily`              | live refresh tokens presented for one token family | 200 in 10 minutes                  |
 | `oauthRevokeIp`                 | every revocation request, before the body is read  | 6,000 a minute per network address |
 | `mcpIdentity` (gateway)         | every call of one tenant and client                | 300 a minute                       |
+| `uploadPageLogin` (gateway)     | sends and status reads of one login's upload links | 60 a minute                        |
 | `signInCodeFailureAccount`      | wrong codes for one owner's account                | 20 a day                           |
 | `signInCodeFailureEmail`        | wrong codes for one new person's email address     | 20 a day                           |
 | `signInCodeFailureNetwork`      | wrong sign-in codes from one network address       | 50 an hour                         |
@@ -1937,8 +1938,9 @@ starts them again.
 - `waited`: how many calls waited for a slot, answered or not.
 - `started_after_wait`: how many of them then got a slot.
 
-The counts leave out ticket downloads, upload sessions, the gateway hold and the
-`503` answers of a drain.
+The counts leave out ticket downloads, upload sessions, upload links, the gateway
+hold and the `503` answers of a drain. Only `refused.places` also counts a request
+of an upload link that found no free place in the server.
 
 `EXOMEM_GATEWAY_MAX_INFLIGHT` sets the number of slots per process, from 16 to 64.
 The default is 16. Any other value stops the gateway at start. Raise it when
@@ -1952,6 +1954,22 @@ variable.
 
 Known gap: an MCP reply that its client does not read keeps its slot, because the
 gateway cannot tell it from a stream on which nothing happens.
+
+### Upload links
+
+The page of an upload link uses none of these slots. One process runs 64 sends and
+32 status reads at once, and one customer has four of each. A send ends after 60
+seconds without a byte, or after an hour. Without a place, a send answers `busy`
+and a read `unknown`, both with `503`.
+
+- `exomem_cloud_gateway_upload_page_sends_full`: a send was refused because all 64
+  places were taken (logged on the 1st, 2nd, 4th, 8th... refusal). `cells` names the
+  cells that had four sends running. To stop new sends from one of them, end the
+  login that made the links. Its running sends end within the hour, or with a restart.
+- `exomem_cloud_gateway_upload_page_failed`: a request failed before the cell was
+  asked. `code` is the database's error code, when there is one.
+- `exomem_cloud_gateway_upload_page_pass_unsigned`: an app's call went to its cell
+  without a pass, so the assistant could make no link in that call.
 
 ## The gateway hold
 

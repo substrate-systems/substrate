@@ -263,7 +263,7 @@ describe("the bytes of the upload page", () => {
 
     assert.equal(UPLOAD_PAGE_PATH, CONTRACT.routes.page.path);
     assert.ok(!HTML.includes(CONTRACT.token.prefix));
-    assert.deepEqual(Object.fromEntries(policy.split("; ").map((part) => part.split(/ (.*)/s))), {
+    assert.deepEqual(Object.fromEntries(policy.split("; ").map((part) => part.split(/ (.*)/))), {
       "default-src": "'none'",
       "script-src": hash("script"),
       "style-src": hash("style"),

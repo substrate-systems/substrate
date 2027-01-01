@@ -18,6 +18,8 @@ type Row = {
 };
 type AnswerBody = { state: string; text: string; again: boolean; max_bytes?: number };
 
+export const UPLOAD_PAGE_STATUS_PATH = contract.routes.status.path;
+
 const PREFIX = contract.token.prefix;
 const PASS_SHAPE = /^[a-z0-9]{1,320}$/;
 const SECRET_SHAPE = /^[0-9a-f]{64}$/;

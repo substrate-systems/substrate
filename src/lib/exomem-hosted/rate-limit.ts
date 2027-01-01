@@ -257,6 +257,13 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 600,
     windowSeconds: 60,
   },
+  // Sends and status reads of upload links, per login (take-a-file-by-link D3). Whoever holds a link
+  // spends only this bucket, never the one of the person's apps.
+  uploadPageLogin: {
+    scope: "exomem:upload-page:login",
+    limit: 60,
+    windowSeconds: 60,
+  },
   // Wrong sign-in codes from a browser with a valid device cookie for the account (`sign-in-device.ts`),
   // per browser. Such a browser spends only this budget, never the account's or the network
   // address's, so a stranger's wrong codes cannot lock it out. Only someone at that browser can

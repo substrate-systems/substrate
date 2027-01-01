@@ -22,6 +22,8 @@ import { cloudOAuthOrigin } from "./cloud-origin";
 // The same key signs JWTs, whose signing input is base64url text, and download tickets, under a
 // label of their own. So nothing else that it signs begins with this label.
 const PASS_LABEL = Buffer.from("evermatter-upload-page-pass:v1\0");
+/** The cell reads this one spelling only. */
+export const UPLOAD_PAGE_PASS_HEADER = contract.pass_header;
 /** The contract's least life and five minutes, so a pass that waits in a slow call still lasts. */
 const PASS_SECONDS = contract.times_seconds.pass_at_least + 5 * 60;
 const CIPHER = "aes-256-gcm";
