@@ -160,6 +160,18 @@ test("the web leans to the mouse, with Live view off and on", async ({ page }) =
       await page.mouse.move(70, 230);
       expect(await lines.count()).toBeGreaterThan(0);
     }).toPass();
+    // Catches the lean painting over the gold of the note that Live view lights.
+    const [closest, gold] = await page.locator('svg[class*="lean"]').evaluate((lean) => {
+      const probe = document.body.appendChild(document.createElement("i"));
+      probe.style.color = "var(--exo-amber)";
+      const colours = [
+        getComputedStyle(lean.querySelector("circle")!).fill,
+        getComputedStyle(probe).color,
+      ];
+      probe.remove();
+      return colours;
+    });
+    expect(closest === gold).toBe(live);
   }
 });
 
