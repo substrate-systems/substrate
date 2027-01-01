@@ -186,7 +186,9 @@ test("entities and files have a page for each kind", async ({ page }) => {
   await shot(page, "sources");
   await page.goto("/exomem/home/library/evidence");
   await expect(page.getByRole("link", { name: /receipt\.pdf/ })).toBeVisible();
-  expect((await page.goto("/exomem/home/library/files/exe"))!.status()).toBe(404);
+  await page.goto("/exomem/home/library/files/exe");
+  await expect(title(page, "This page isn’t here")).toBeVisible();
+  await shot(page, "unknown");
 });
 
 test("Find asks on Enter, and the phrase stays out of the address", async ({ page }) => {

@@ -133,7 +133,7 @@ function Chips({ chips, icon, more }: { chips: Chip[]; icon?: string; more?: Rea
 function GreyChips() {
   return (
     <Grey className={styles.chips}>
-      {[72, 96, 64, 84, 110, 70, 88].map((width, chip) => (
+      {[72, 96, 64, 84, 110].map((width, chip) => (
         <span key={chip}>
           <Line width={width} />
         </span>
