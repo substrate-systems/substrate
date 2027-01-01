@@ -64,9 +64,31 @@ export function Find({
   onType?: (typed: string) => void;
 }) {
   const lost = useLost();
+  const field = useRef<HTMLInputElement>(null);
+  const found = useRef(asked);
+  const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // A pause can end after the page around the field has changed.
+  const latest = useRef(onFind);
+  useEffect(() => {
+    latest.current = onFind;
+  });
+  const find = (phrase: string) => {
+    clearTimeout(pause.current);
+    if (phrase === found.current) return;
+    found.current = phrase;
+    latest.current(phrase);
+  };
+  useEffect(() => {
+    // Back, or a filter taken away, changes what was asked without this field.
+    if (found.current === asked) return;
+    clearTimeout(pause.current);
+    found.current = asked;
+    if (field.current) field.current.value = asked;
+  }, [asked]);
+  useEffect(() => () => clearTimeout(pause.current), [lost]);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    onFind(event.currentTarget.querySelector("input")!.value.trim());
+    find(field.current!.value.trim());
   };
   return (
     // What was typed goes with the session: a new form has an empty field.
@@ -77,6 +99,7 @@ export function Find({
       </svg>
       {/* No name: the phrase never becomes part of an address. */}
       <input
+        ref={field}
         type="search"
         placeholder={label}
         aria-label={label}
@@ -85,8 +108,12 @@ export function Find({
         maxLength={2048}
         enterKeyHint="search"
         onChange={({ target }) => {
-          onType?.(target.value.trim());
-          if (target.value === "") onFind("");
+          const typed = target.value.trim();
+          clearTimeout(pause.current);
+          if (onType) onType(typed);
+          else if (target.value === "") find("");
+          // A pause in the typing finds too: not everybody knows to press Enter.
+          else if (typed.length > 1) pause.current = setTimeout(find, 700, typed);
         }}
       />
     </form>
