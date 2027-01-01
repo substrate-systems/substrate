@@ -20,7 +20,7 @@ import library from "./home-library.module.css";
 import styles from "./home-plans.module.css";
 
 /** The dropped ones are no part of the line; the table has them. */
-const LINE = PLAN_GROUPS.filter(([key]) => key !== "dropped");
+const LINE = PLAN_GROUPS.filter(([key]) => key !== "dropped" && key !== "area");
 const NAMES = Object.fromEntries(PLAN_GROUPS) as Record<Standing, string>;
 
 const Sign = ({ of }: { of: Standing | "today" }) => (

@@ -1,7 +1,6 @@
 import type { Field, Filter, Measure, Step } from "./collection-view";
 import { fieldWord } from "./collection-view";
 import { count } from "./home-format";
-import { readable } from "./library-kinds";
 
 const LOCALE = "en-GB";
 const dayFormat = (options: Intl.DateTimeFormatOptions, day: string) =>
@@ -23,8 +22,23 @@ export function stepWord(day: string, step: Step): string {
   );
 }
 
+/** A number as it is saved: a dose of 0.125 is not 0.13. */
 export const numberWord = (value: number): string =>
-  new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 2 }).format(value);
+  new Intl.NumberFormat(LOCALE, { maximumSignificantDigits: 15 }).format(value);
+/** An average, which has no exact digits of its own. */
+export const averageWord = (value: number): string =>
+  new Intl.NumberFormat(LOCALE, {
+    maximumFractionDigits: 2,
+    minimumSignificantDigits: 1,
+    maximumSignificantDigits: 3,
+    roundingPriority: "morePrecision",
+  }).format(value);
+
+/** "in_use" is "In use". Every other word stays as it is: "O-" and "3-5" mean what they say. */
+const fixedWord = (word: string): string =>
+  /^[a-z]+(?:_[a-z]+)*$/.test(word)
+    ? word.charAt(0).toUpperCase() + word.slice(1).replaceAll("_", " ")
+    : word;
 
 /** "[[People/Ada Example|Ada]]" is "Ada". */
 const linked = (text: string) =>
@@ -81,7 +95,7 @@ export function valueWord(
       .format(Date.parse(text))
       .replace(" at ", ", ");
   }
-  if (field?.type === "enum") return readable(text);
+  if (field?.type === "enum") return fixedWord(text);
   return linked(text);
 }
 

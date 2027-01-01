@@ -23,6 +23,7 @@ const SAYS: Record<Standing, string> = {
   wait: "Waiting",
   none: "To come",
   idea: "An idea",
+  area: "An area",
   done: "Done",
   dropped: "Dropped",
 };

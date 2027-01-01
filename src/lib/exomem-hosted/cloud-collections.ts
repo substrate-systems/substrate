@@ -18,7 +18,7 @@ const Value = z.union([z.string().max(512), z.number(), z.boolean()]);
 const Filter = z.union([
   z.strictObject({
     field: Field,
-    op: z.enum(["eq", "icontains", "gte", "lte"]),
+    op: z.enum(["eq", "icontains", "gte", "lte", "lt"]),
     value: Value,
   }),
   z.strictObject({ field: Field, op: z.literal("missing") }),
@@ -158,7 +158,8 @@ const FieldsAnswer = z
     plan: answer.contract.semantic_profile === "planning",
     key: answer.natural_key ?? [],
     fields: Object.entries(answer.fields ?? {}).map(([name, field]) => {
-      const seen = answer.observed_values?.[name];
+      const observed = answer.observed_values ?? {};
+      const seen = Object.hasOwn(observed, name) ? observed[name] : undefined;
       return {
         name,
         type: field.type,
@@ -251,7 +252,8 @@ const PlainGroupsAnswer = z
         : [];
     });
     return {
-      groups,
+      // The plain count gives them by name.
+      groups: groups.sort((one, other) => other.rows - one.rows),
       continuation: null as string | null,
       cut: aggregate.truncated || groups.length < aggregate.groups.length,
       undated: 0,
@@ -277,18 +279,28 @@ const NumberAnswer = z
   });
 export type CollectionNumber = z.infer<typeof NumberAnswer>;
 
-const plainFilters = (filters: Chosen["filters"]): CollectionFilter[] =>
-  (filters ?? []).map((filter) => ({
-    column: filter.field,
-    op: filter.op,
-    ...("value" in filter && { value: filter.value }),
-  }));
+const dayAfter = (day: string) =>
+  new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+/** A day ends where the next one begins: no last moment of it sorts after all others. */
+const endOf = ({ field, to, timed }: NonNullable<Chosen["days"]>) =>
+  to ? [{ field, op: timed ? "lt" : "lte", value: timed ? dayAfter(to) : to } as const] : [];
+
+/** The filters of a plain question, the end of its days among them. */
+const plainFilters = ({ filters, days }: Chosen): CollectionFilter[] =>
+  [...(filters ?? []), ...(days?.timed ? endOf(days) : [])].map((filter) =>
+    "value" in filter
+      ? filter.op === "eq" && typeof filter.value === "string"
+        ? // The plain "eq" takes "5 mg" and "5 ml" for one number; "in" compares the whole words.
+          { column: filter.field, op: "in", value: [filter.value] }
+        : { column: filter.field, op: filter.op, value: filter.value }
+      : { column: filter.field, op: filter.op }
+  );
 const plainDays = (days: Chosen["days"]) =>
   days
     ? {
         date_column: days.field,
         ...(days.from && { date_from: days.from }),
-        ...(days.to && { date_to: days.timed ? `${days.to}T23:59:59.999999` : days.to }),
+        ...(days.to && !days.timed && { date_to: days.to }),
       }
     : {};
 
@@ -349,7 +361,7 @@ export function handleCloudCollectionsRequest(
           arguments: {
             collection: body.id,
             limit: body.limit,
-            filters: plainFilters(body.filters),
+            filters: plainFilters(body),
             ...(body.sort
               ? { sort_by: body.sort.field, descending: body.sort.descending }
               : body.of === "plans" && !body.columns && { sort_by: "title" }),
@@ -357,6 +369,8 @@ export function handleCloudCollectionsRequest(
             ...(body.columns && { columns: body.columns }),
             options: {
               ...plainDays(body.days),
+              // What was finished and put away is still a part of its plan.
+              ...(body.of === "plans" && { lifecycle: "all" }),
               // A plain question leaves out long texts. This option asks for them, and a plan, which
               // does not take it, gives them where an order is asked for.
               ...(!body.columns && body.of === "collections" && { detail: "full" }),
@@ -377,7 +391,7 @@ export function handleCloudCollectionsRequest(
           name: "query_records",
           arguments: {
             collection: body.id,
-            filters: plainFilters(body.filters),
+            filters: plainFilters(body),
             options: { aggregate: specOf(body.measure), ...plainDays(body.days) },
           },
         }),
@@ -395,7 +409,7 @@ export function handleCloudCollectionsRequest(
         arguments: body.plain
           ? {
               collection: body.id,
-              filters: plainFilters(body.filters),
+              filters: plainFilters(body),
               options: { aggregate: `group:${body.by.field}`, ...plainDays(body.days) },
             }
           : { collection: body.id, options: { query: typedGroups(body) } },
@@ -413,7 +427,7 @@ function typedGroups(body: z.infer<typeof GroupsBody>) {
   const where = [
     ...(body.filters ?? []),
     ...(days?.from && !window ? [{ field: days.field, op: "gte", value: days.from }] : []),
-    ...(days?.to && !window ? [{ field: days.field, op: "lte", value: days.to }] : []),
+    ...(days && !window ? endOf(days) : []),
   ];
   return {
     version: 1,

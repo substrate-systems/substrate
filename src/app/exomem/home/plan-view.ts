@@ -10,6 +10,7 @@ export const PLAN_GROUPS = [
   ["next", "Next"],
   ["none", "No date yet"],
   ["idea", "Ideas"],
+  ["area", "Areas"],
   ["dropped", "Dropped"],
 ] as const;
 export type Standing = (typeof PLAN_GROUPS)[number][0];
@@ -53,7 +54,8 @@ export function planItem(row: Row, today: string): PlanItem {
   const status = text(values.status);
   const unsure = status !== "" && !STATUSES.includes(status);
   const from = dayOf(values.window_start);
-  const to = dayOf(values.window_end);
+  // A plan can have a field of its own for a deadline.
+  const to = dayOf(values.window_end) ?? dayOf(values.due);
   const as = (standing: Standing, when = ""): PlanItem => ({
     row,
     title: text(values.title) || "Without a name",
@@ -63,8 +65,11 @@ export function planItem(row: Row, today: string): PlanItem {
     to,
     unsure,
   });
+  // An area only gathers items. It has no state, and nobody finishes it.
+  if (values.kind === "area") return as("area");
   if (status === "completed") return as("done", to ? sayDay(to, today) : "");
   if (status === "cancelled") return as("dropped");
+  if (values.lifecycle === "archived") return as("dropped", "put away");
   // A memory can have statuses of its own, and Home does not know which of them are finished.
   if (unsure) return as("now", readable(status));
   if (to && to < today) {

@@ -46,6 +46,11 @@ export const FIRST_VIEW: CollectionView = {
 };
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const isRealDay = (day: string) =>
+  DAY.test(day) &&
+  day < "9999" &&
+  !Number.isNaN(Date.parse(day)) &&
+  new Date(day).toISOString().startsWith(day);
 const oneOf = <T extends string>(value: string | null, of: readonly T[]): T | null =>
   of.find((each) => each === value) ?? null;
 
@@ -110,8 +115,8 @@ export function readView(hash: string): CollectionView {
     days: on
       ? {
           field: on,
-          ...(from && DAY.test(from) && { from }),
-          ...(to && DAY.test(to) && { to }),
+          ...(from && isRealDay(from) && { from }),
+          ...(to && isRealDay(to) && { to }),
         }
       : null,
     ...(sort !== null && {
@@ -263,13 +268,13 @@ export const stepEnd = (day: string, step: Step): string =>
 
 export type Point = { key: string; rows: number; measured: number | null };
 /** A longer gap than this is not drawn step by step: one wrong year would make thousands. */
-const MOST_STEPS = 2000;
+const MOST_STEPS = 10_000;
 
 /**
  * The server's steps in time, with the empty ones between them. Years are its months added up, so
  * an average has none.
  */
-export function timeline(groups: readonly Group[], step: Step, measure: Measure): Point[] {
+export function timeline(groups: readonly Group[], step: Step, measure: Measure): Point[] | null {
   const points = new Map<string, Point>();
   for (const { value, rows, measured } of groups) {
     if (typeof value !== "string" || !DAY.test(value.slice(0, 10))) continue;
@@ -284,7 +289,7 @@ export function timeline(groups: readonly Group[], step: Step, measure: Measure)
   const days = [...points.keys()].sort();
   const all: Point[] = [];
   for (let day = days[0]; day && day <= days.at(-1)!; day = nextStep(day, step)) {
-    if (all.length >= MOST_STEPS) return days.map((each) => points.get(each)!);
+    if (all.length >= MOST_STEPS) return null;
     all.push(points.get(day) ?? { key: day, rows: 0, measured: empty(measure.op) });
   }
   return all;
@@ -337,6 +342,12 @@ export const within = (span: Span, days: Pick<Days, "from" | "to"> | null): Span
   to: days?.to && days.to < span.to ? days.to : span.to,
 });
 
+/** A range of days as filters, for a view whose days are those of another field. */
+export const asFilters = ({ field, from, to }: Days): Filter[] => [
+  ...(from ? [{ field, op: "gte", value: from } as const] : []),
+  ...(to ? [{ field, op: "lte", value: to } as const] : []),
+];
+
 /** What the memory is asked for, for the rows of a view. */
 export function chosen({ filters, days }: CollectionView, fields: readonly Field[]) {
   const timed = (name: string) => isTimed(fields.find((field) => field.name === name));
@@ -344,8 +355,8 @@ export function chosen({ filters, days }: CollectionView, fields: readonly Field
     ...(filters.length > 0 && {
       // "Up to" a day takes the whole of it, also where the field holds times.
       filters: filters.map((filter) =>
-        filter.op === "lte" && DAY.test(String(filter.value)) && timed(filter.field)
-          ? { ...filter, value: `${filter.value}T23:59:59.999999` }
+        filter.op === "lte" && isRealDay(String(filter.value)) && timed(filter.field)
+          ? { field: filter.field, op: "lt", value: dayText(at(String(filter.value)) + 86_400_000) }
           : filter
       ),
     }),

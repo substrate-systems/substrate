@@ -133,6 +133,9 @@ export function Chart({
             label: stepWord(key, step),
             value,
             next: {
+              // The days of another field go on as filters, or the table would show more than the bar.
+              ...(view.days &&
+                view.days.field !== by.name && { filters: [...view.filters, ...asFilters(view.days)] }),
               days: {
                 field: by.name,
                 ...within(spanAt(key, step), view.days?.field === by.name ? view.days : null),
@@ -267,6 +270,8 @@ export function Chart({
           Your memory gives only a part of these groups, so a chart would be wrong. Group by
           something with fewer values, or filter first.
         </p>
+      ) : isDate(by) && !points ? (
+        <p className={library.empty}>These are too many steps to draw. Choose a longer one.</p>
       ) : marks.length === 0 ? (
         <p className={library.empty}>There is nothing to draw here.</p>
       ) : kind === "ranked" ? (
@@ -286,7 +291,7 @@ export function Chart({
           {view.filters.length > 0 || view.days ? "In the whole collection, " : ""}
           {itemsWord(read.value.undated)} {read.value.undated === 1 ? "has" : "have"} no day in “
           {fieldWord(by!.name)}”, so {read.value.undated === 1 ? "it is" : "they are"} not drawn.
-          {isTimed(by!) && " A time needs its time zone for that."}
+          {isTimed(by!) && " A time without its time zone stands only in the table."}
         </p>
       )}
     </section>
