@@ -64,6 +64,8 @@ it("a table opens with the newest day first, else by name, until a person choose
     columnsOf(wide, of, chosen).map(({ name }) => name);
   assert.deepEqual(columns("collections"), ["title", "flown_at", "author", "maker"]);
   assert.deepEqual(columns("collections", ["author", "flown_at"]), ["title", "author", "flown_at"]);
+  const weights = { fields: [field("weighed_on", "date"), field("kilos", "number")], key: [] };
+  assert.deepEqual(columnsOf(weights, "collections", null), weights.fields);
   assert.deepEqual(columns("plans"), ["title", "author", "maker", "flown_at"]);
   // The days of a plan's items are not one day on which something happened.
   assert.deepEqual(orderOf(about, "plans", {}), byName);

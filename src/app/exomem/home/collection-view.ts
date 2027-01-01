@@ -174,7 +174,7 @@ export function columnsOf(
   const name = nameOf(about);
   const day = chosen ? undefined : dayOf(about, of);
   const rest = [
-    ...(day ? [day] : []),
+    ...(day && day !== name ? [day] : []),
     ...about.fields.filter((field) => field !== name && field !== day),
   ];
   const others = chosen
