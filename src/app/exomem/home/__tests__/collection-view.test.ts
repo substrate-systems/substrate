@@ -5,7 +5,6 @@ import {
   chosen,
   type CollectionView,
   columnsOf,
-  currenciesOf,
   type Field,
   FIRST_VIEW,
   firstChart,
@@ -174,7 +173,7 @@ it("no column beside the name is a choice, and an address keeps it", () => {
   assert.equal(readView("").columns, null);
 });
 
-it("knows a currency by its name or its codes, and an amount by its own currency", () => {
+it("knows a currency by its name", () => {
   for (const name of [
     "currency",
     "fare_currency",
@@ -183,20 +182,12 @@ it("knows a currency by its name or its codes, and an amount by its own currency
     "currencyCode",
   ])
     assert.equal(isCurrency(field(name, "string")), true, name);
-  assert.equal(isCurrency(field("paid_in", "string", ["EUR", "GBP"])), true);
-  for (const [name, type, values] of [
-    ["currency_rate", "number", null],
-    ["concurrency", "string", null],
-    ["maker", "string", ["EUR", "Ada"]],
-    ["kind", "string", ["pen", "cup"]],
-  ] as const)
-    assert.equal(isCurrency(field(name, type, values && [...values])), false, name);
-  const fields = ["fare_currency", "feeCurrency"].map((name) => field(name, "string"));
-  const names = (amount: string) =>
-    currenciesOf(field(amount, "number"), fields).map(({ name }) => name);
-  assert.deepEqual(names("fare"), ["fare_currency"]);
-  assert.deepEqual(names("fee"), ["feeCurrency"]);
-  assert.deepEqual(names("total"), ["fare_currency", "feeCurrency"]);
+  for (const [name, type] of [
+    ["currency_rate", "number"],
+    ["concurrency", "string"],
+    ["currency_note", "string"],
+  ])
+    assert.equal(isCurrency(field(name, type)), false, name);
 });
 
 it("a sum over several currencies waits for one of them", () => {

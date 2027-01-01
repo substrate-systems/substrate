@@ -224,42 +224,16 @@ export function firstGroup(about: Pick<CollectionFields, "fields" | "key">): str
   return (few ?? fields.find(({ type }) => type === "enum") ?? fields.find(isDate))?.name ?? null;
 }
 
-/** The words of a field's name: "priceCurrency" and "price_currency" are "price" and "currency". */
-const partsOf = (name: string): string[] =>
-  name
-    .replace(/(\p{Ll}|\d)(?=\p{Lu})/gu, "$1 ")
-    .toLowerCase()
-    .split(/[^\p{L}\d]+/u)
-    .filter(Boolean);
-/** What a currency's name can end with, as in "currency_code". */
-const ENDS = ["code", "iso", "id", "name", "symbol", "unit"];
-/** The name without its word for a currency, or null where it has none at its end. */
-function beforeCurrency(name: string): string | null {
-  const parts = partsOf(name);
-  if (parts.length > 1 && ENDS.includes(parts.at(-1)!)) parts.pop();
-  return ["currency", "ccy"].includes(parts.pop() ?? "") ? parts.join(" ") : null;
-}
-let codes: Set<string> | undefined;
-const isCode = (value: string) =>
-  (codes ??= new Set(Intl.supportedValuesOf("currency"))).has(value);
-
-/**
- * A text that names a currency, by its name or because it holds nothing but currency codes. Words in
- * small letters are no codes: "pen" and "cup" would hold back every sum.
- */
+/** A text that is named for a currency: "currency", "fare_currency", "currency_code", "priceCurrency". */
 export const isCurrency = (field?: Field): field is Field =>
-  field !== undefined &&
-  (isText(field) || field.type === "enum") &&
-  (beforeCurrency(field.name) !== null ||
-    Boolean(field.values?.length && field.values.every(isCode)));
-
-/** The currencies of an amount: its own ("fee_currency" of "fee"), or else every one there is. */
-export function currenciesOf(amount: Field, fields: readonly Field[]): Field[] {
-  const all = fields.filter((field) => isCurrency(field));
-  const name = partsOf(amount.name).join(" ");
-  const own = all.filter((field) => beforeCurrency(field.name) === name);
-  return own.length > 0 ? own : all;
-}
+  (isText(field) || field?.type === "enum") &&
+  /(?:^|[^\p{L}])(?:currency|ccy)(?: (?:code|iso|id|name|symbol|unit))?$/u.test(
+    field!.name
+      .replace(/(\p{Ll}|\d)(?=\p{Lu})/gu, "$1 ")
+      .toLowerCase()
+      .replace(/[^\p{L}\d]+/gu, " ")
+      .trim()
+  );
 
 /**
  * Amounts of several currencies cannot be added or compared, so one is chosen first. `kinds` is how

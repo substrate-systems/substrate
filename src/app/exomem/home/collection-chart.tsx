@@ -22,7 +22,6 @@ import {
   firstGroup,
   type Group,
   groupable,
-  currenciesOf,
   isCurrency,
   isDate,
   isNumber,
@@ -128,13 +127,12 @@ export function Chart({
   const currencies = amounts.length > 0 ? fields.filter((field) => isCurrency(field)) : [];
   // Two are asked for how many they hold. Any more wait for a choice, as where Home cannot know.
   const kinds = [useKinds(id, currencies[0]), useKinds(id, currencies[1])];
-  /** The currencies that have to be chosen before this amount can be added or compared. */
-  const open = (amount: Field) =>
-    currenciesOf(amount, fields).filter((currency) =>
-      needsCurrency(currency, kinds[currencies.indexOf(currency)] ?? null, view.filters)
-    );
-  const waiting = currencies.filter((each) => amounts.some((field) => open(field).includes(each)));
-  const measure: Measure = measured && open(measured).length === 0 ? view.measure : { op: "count" };
+  // Home cannot tell which currency belongs to which amount, so every one of them is chosen first.
+  const waiting = currencies.filter((currency, place) =>
+    needsCurrency(currency, kinds[place] ?? null, view.filters)
+  );
+  const waits = waiting.length > 0;
+  const measure: Measure = measured && !waits ? view.measure : { op: "count" };
   const say = sayFor(measure, measure.op === "count" ? undefined : measured);
   const steps = stepsOf(measure);
   const step: Step = view.step && steps.includes(view.step) ? view.step : "month";
@@ -162,7 +160,7 @@ export function Chart({
   // The days of another field go on as filters, or the table would show more than the bar.
   const filters = withFilters(view.filters, view.days && !ours ? asFilters(view.days) : []);
   const counted = measure.op === "count" ? "count" : `${measure.op}:${measure.field}`;
-  const offered = by && byName ? [] : amounts.filter((field) => open(field).length === 0);
+  const offered = (by && byName) || waits ? [] : amounts;
   const marks: Mark[] =
     !by || read.state !== "live"
       ? []
@@ -276,9 +274,9 @@ export function Chart({
           })}
         </div>
       </div>
-      {waiting.length > 0 && (
+      {waits && (
         <p className={styles.aside}>
-          {offered.length > 0 ? "Some amounts" : "Amounts"} wait for one{" "}
+          Amounts wait for one{" "}
           {waiting.map(({ name }) => fieldWord(name).toLowerCase()).join(" and one ")}. Choose it in
           Filter.
         </p>
