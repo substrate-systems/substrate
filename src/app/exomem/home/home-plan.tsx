@@ -6,7 +6,7 @@ import type { AllRows } from "./collection-reads";
 import { useCollectionRead, useCollectionView } from "./collection-state";
 import { RowsTable } from "./collection-table";
 import { Chosen, ExportTool, FilterTool } from "./collection-tools";
-import { chosen, FIRST_VIEW, nameOf, orderOf, plansHref } from "./collection-view";
+import { asFilters, chosen, FIRST_VIEW, nameOf, orderOf, plansHref } from "./collection-view";
 import { itemsWord } from "./collection-words";
 import { NameFind, useKnownTitle, useToday } from "./home-collection";
 import { count } from "./home-format";
@@ -61,6 +61,8 @@ export default function OnePlan({ id }: { id: string }) {
             <NameFind field={nameOf({ fields, key: [] })} view={view} show={show} />
             <FilterTool fields={fields} view={view} show={show} />
             <ExportTool
+              // A file holds the items of one question, and a new one ends it.
+              key={JSON.stringify(view.filters.concat(view.days ? asFilters(view.days) : []))}
               of="plans"
               id={id}
               title={title}
@@ -68,6 +70,7 @@ export default function OnePlan({ id }: { id: string }) {
               view={view}
               order={orderOf({ fields, key: [] }, "plans", view)}
               total={total}
+              failed={read.state === "failed" || read.state === "refused"}
             />
             <div className={collections.switch} data-four="">
               <SegmentedSwitch

@@ -9,6 +9,7 @@ import { type Show, useCollectionRead, useCollectionView } from "./collection-st
 import { RowsTable, rowsBody, TablePlaceholder } from "./collection-table";
 import { Chosen, DaysTool, ExportTool, FilterTool } from "./collection-tools";
 import {
+  asFilters,
   collectionsHref,
   type CollectionView,
   type Field,
@@ -136,6 +137,8 @@ export default function OneCollection({ id }: { id: string }) {
             <NameFind field={nameOf(about.value)} view={view} show={show} />
             <FilterTool id={id} fields={about.value.fields} view={view} show={show} />
             <ExportTool
+              // A file holds the items of one question, and a new one ends it.
+              key={JSON.stringify(view.filters.concat(view.days ? asFilters(view.days) : []))}
               of="collections"
               id={id}
               title={title}
@@ -143,6 +146,7 @@ export default function OneCollection({ id }: { id: string }) {
               view={view}
               order={orderOf(about.value, "collections", view)}
               total={total}
+              failed={rows.state === "failed" || rows.state === "refused"}
             />
             <div className={styles.switch}>
               <SegmentedSwitch

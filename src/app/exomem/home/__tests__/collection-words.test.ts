@@ -56,6 +56,7 @@ it("names filters, sums and steps in plain words", () => {
   assert.equal(filterWord({ field: "maker", op: "icontains", value: "ada" }), "Maker has “ada”");
   assert.equal(measureWord({ op: "avg", field: "wing_span" }), "Average wing span");
   assert.equal(stepWord("2026-07-01", "month"), "Jul 2026");
+  assert.equal(stepWord("2026-07-06", "week"), "6 Jul 2026");
 });
 
 it("a whole step is known again, moved, and cut to the chosen days", () => {

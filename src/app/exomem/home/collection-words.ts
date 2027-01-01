@@ -12,11 +12,11 @@ const dayFormat = (options: Intl.DateTimeFormatOptions, day: string) =>
 export const wholeDay = (day: string, month: "short" | "long" = "long"): string =>
   isDay(day) ? dayFormat({ day: "numeric", month, year: "numeric" }, day) : day;
 
-/** A step of time as an axis names it: "2026", "Jul 2026" or "5 Jul". */
+/** A step of time as an axis names it: "2026", "Jul 2026" or "5 Jul 2026". */
 export function stepWord(day: string, step: Step): string {
   if (step === "year") return day.slice(0, 4);
   return dayFormat(
-    step === "month" ? { month: "short", year: "numeric" } : { day: "numeric", month: "short" },
+    { ...(step !== "month" && { day: "numeric" }), month: "short", year: "numeric" },
     day
   );
 }

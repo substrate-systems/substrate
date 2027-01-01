@@ -46,7 +46,12 @@ export function Drop({
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const leave = useCallback(() => setOpen(false), []);
+  const leave = useCallback(() => {
+    setOpen(false);
+    // What had the keyboard goes with the surface, so the button takes it back.
+    if (box.current?.contains(document.activeElement))
+      box.current.querySelector("button")?.focus({ preventScroll: true });
+  }, []);
   useLeave(open, box, leave);
   return (
     <div className={styles.drop} ref={box}>
@@ -223,8 +228,22 @@ export function Chosen({
   view: CollectionView;
   show: Show;
 }) {
-  if (view.filters.length === 0) return null;
-  return (
+  const box = useRef<HTMLDivElement>(null);
+  const gone = useRef<number | null>(null);
+  useEffect(() => {
+    if (gone.current === null) return;
+    // The keyboard goes on at the chip that took the place, or here, over the table.
+    const chips = box.current!.querySelectorAll<HTMLElement>("li > button");
+    (chips[Math.min(gone.current, view.filters.length - 1)] ?? box.current!).focus({
+      preventScroll: true,
+    });
+    gone.current = null;
+  }, [view.filters.length]);
+  const without = (filters: Filter[], place: number) => {
+    gone.current = place;
+    show({ filters });
+  };
+  const chips = view.filters.length > 0 && (
     <ul className={styles.chosen} aria-label="Filters">
       {view.filters.map((filter, place) => {
         const word = filterWord(
@@ -236,7 +255,12 @@ export function Chosen({
             <button
               type="button"
               aria-label={`Remove the filter: ${word}`}
-              onClick={() => show({ filters: view.filters.filter((_each, at) => at !== place) })}
+              onClick={() =>
+                without(
+                  view.filters.filter((_each, at) => at !== place),
+                  place
+                )
+              }
             >
               {word}
               <svg width="9" height="9" viewBox="0 0 9 9" aria-hidden="true">
@@ -248,12 +272,17 @@ export function Chosen({
       })}
       {view.filters.length > 1 && (
         <li>
-          <button type="button" className={styles.link} onClick={() => show({ filters: [] })}>
+          <button type="button" className={styles.link} onClick={() => without([], 0)}>
             Clear all
           </button>
         </li>
       )}
     </ul>
+  );
+  return (
+    <div ref={box} tabIndex={-1} className={styles.chips}>
+      {chips}
+    </div>
   );
 }
 
@@ -274,6 +303,7 @@ export function ExportTool({
   view,
   order,
   total,
+  failed,
 }: {
   of: "collections" | "plans";
   id: string;
@@ -283,6 +313,8 @@ export function ExportTool({
   order: Sort | null;
   /** The memory's own number of these rows, null until it is known. */
   total: number | null;
+  /** The memory gave no number, so none is on its way. */
+  failed: boolean;
 }) {
   const { library } = useHome();
   const [saving, setSaving] = useState<Saving>({ state: "ready" });
@@ -344,7 +376,11 @@ export function ExportTool({
       {() => (
         <div className={styles.form}>
           {total === null ? (
-            <p>Counting the items…</p>
+            <p>
+              {failed
+                ? "These items can’t be counted right now, so there is no file of them."
+                : "Counting the items…"}
+            </p>
           ) : total > MOST_ROWS ? (
             <p>
               A file from here holds up to {count(MOST_ROWS)} items, and these are {count(total)}.

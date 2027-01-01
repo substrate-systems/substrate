@@ -236,6 +236,10 @@
 
 /* --- What is in force --- */
 
+.chips {
+  outline: none;
+}
+
 .chosen {
   display: flex;
   flex-wrap: wrap;
@@ -629,15 +633,28 @@
   cursor: pointer;
 }
 
+/* The numbers stand over the bars, in the 22px that the bars leave. */
 .bars button > span {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  height: 250px;
-  border-bottom: 1px solid var(--exo-border-strong);
+  position: relative;
+  display: block;
+  height: 228px;
+  margin-top: 22px;
+}
+
+.bars button > span::after {
+  position: absolute;
+  right: 0;
+  bottom: var(--zero);
+  left: 0;
+  height: 1px;
+  background: var(--exo-border-strong);
+  content: "";
 }
 
 .bars em {
+  position: absolute;
+  right: 0;
+  left: 0;
   overflow: hidden;
   color: var(--fg-primary);
   font: 400 13px/22px var(--font-mono-exo);
@@ -646,9 +663,9 @@
 }
 
 .bars i {
-  display: block;
-  flex: none;
-  max-height: calc(100% - 22px);
+  position: absolute;
+  right: 0;
+  left: 0;
   border-radius: 3px 3px 0 0;
   background: var(--exo-mark);
   transition: background-color 0.15s;
@@ -694,8 +711,14 @@
   white-space: nowrap;
 }
 
+.ranked button > span:nth-child(2) {
+  position: relative;
+  height: 18px;
+}
+
 .ranked i {
-  display: block;
+  position: absolute;
+  top: 0;
   height: 18px;
   border-radius: 3px;
   background: var(--exo-mark);
@@ -738,6 +761,11 @@
   stroke-width: 2;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
+}
+
+.line path[data-points] {
+  stroke-width: 6;
+  stroke-linecap: round;
 }
 
 .line path[data-base] {

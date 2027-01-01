@@ -5,6 +5,7 @@ import {
   chosen,
   type CollectionView,
   columnsOf,
+  currenciesOf,
   type Field,
   FIRST_VIEW,
   firstChart,
@@ -13,6 +14,7 @@ import {
   MOST_FILTERS,
   nameOf,
   orderOf,
+  isCurrency,
   needsCurrency,
   readView,
   stepEnd,
@@ -164,6 +166,36 @@ it("steps in time have no holes, and years are their months added up", () => {
     timeline([month(from, 1), month("2026-01-01", 1)], "day", { op: "count" });
   assert.equal(days("0201-01-01"), null);
   assert.equal(days("2016-01-01")!.length, 3654);
+});
+
+it("no column beside the name is a choice, and an address keeps it", () => {
+  const view = { ...FIRST_VIEW, columns: [] };
+  assert.deepEqual(readView(writeView(view)).columns, []);
+  assert.equal(readView("").columns, null);
+});
+
+it("knows a currency by its name or its codes, and an amount by its own currency", () => {
+  for (const name of [
+    "currency",
+    "fare_currency",
+    "currency_code",
+    "priceCurrency",
+    "currencyCode",
+  ])
+    assert.equal(isCurrency(field(name, "string")), true, name);
+  assert.equal(isCurrency(field("paid_in", "string", ["EUR", "gbp"])), true);
+  for (const [name, type, values] of [
+    ["currency_rate", "number", null],
+    ["concurrency", "string", null],
+    ["maker", "string", ["EUR", "Ada"]],
+  ] as const)
+    assert.equal(isCurrency(field(name, type, values && [...values])), false, name);
+  const fields = ["fare_currency", "feeCurrency"].map((name) => field(name, "string"));
+  const names = (amount: string) =>
+    currenciesOf(field(amount, "number"), fields).map(({ name }) => name);
+  assert.deepEqual(names("fare"), ["fare_currency"]);
+  assert.deepEqual(names("fee"), ["feeCurrency"]);
+  assert.deepEqual(names("total"), ["fare_currency", "feeCurrency"]);
 });
 
 it("a sum over several currencies waits for one of them", () => {

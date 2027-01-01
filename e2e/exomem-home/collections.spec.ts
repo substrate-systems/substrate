@@ -361,6 +361,45 @@ test("a bar leads to the rows that it counts, and amounts wait for one currency"
   await expect(page.getByText("0.875", { exact: true }).first()).toBeVisible();
 });
 
+// Catches a list that shows another choice than the one in force.
+test("a sum stays in its list where only names can be counted, and leads back", async ({
+  page,
+}) => {
+  await open(page, [SAMPLES]);
+  const words = writeView({
+    ...FIRST_VIEW,
+    as: "chart",
+    by: "amount",
+    measure: { op: "sum", field: "price" },
+    filters: [{ field: "currency", op: "eq", value: "EUR" }],
+    days: { field: "ordered_at", from: "2026-01-01", to: "2026-01-31" },
+  });
+  await page.goto(`${at("collections", SAMPLES)}#${words}`);
+  const counted = page.getByLabel("What to count");
+  await expect(counted).toHaveValue("sum:price");
+  await counted.selectOption("count");
+  await expect(page.getByRole("button", { name: /^5 mg: 2\./ })).toBeVisible();
+  // The keyboard goes on where the chip was.
+  await page.getByRole("button", { name: /^Remove the filter/ }).press("Enter");
+  await expect(page.getByRole("button", { name: /^Remove the filter/ })).toHaveCount(0);
+  expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("DIV");
+});
+
+test("a finger on the line first shows a step, and then opens it", async ({ page, hasTouch }) => {
+  test.skip(!hasTouch, "a mouse shows the step before it presses");
+  await open(page);
+  await page.goto(`${at("collections", KITES)}#as=chart&by=flown_on&step=day`);
+  const line = page.getByRole("button", { name: /^Number of items, 1 Jan 2025 to/ });
+  await line.scrollIntoViewIfNeeded();
+  const box = (await line.boundingBox())!;
+  const tap = () => page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await tap();
+  await expect(page.getByText(/Tap again to open$/)).toBeVisible();
+  await tap();
+  await expect(line).toHaveCount(0);
+  expect(page.url()).toContain("as=table");
+});
+
 test("the columns stay open while they are chosen, and sorting keeps the keyboard's place", async ({
   page,
 }) => {
@@ -370,6 +409,12 @@ test("the columns stay open while they are chosen, and sorting keeps the keyboar
   await page.getByRole("button", { name: "Columns" }).click();
   await page.getByRole("checkbox", { name: "Price" }).uncheck();
   await page.getByRole("checkbox", { name: "Maker" }).uncheck();
+  await expect(page.getByRole("columnheader")).toHaveText(["Name", "State", "Flown on ↓"]);
+  await page.getByRole("checkbox", { name: "State" }).uncheck();
+  await page.getByRole("checkbox", { name: "Flown on" }).uncheck();
+  await expect(page.getByRole("columnheader")).toHaveText(["Name"]);
+  await page.getByRole("checkbox", { name: "State" }).check();
+  await page.getByRole("checkbox", { name: "Flown on" }).check();
   await expect(page.getByRole("columnheader")).toHaveText(["Name", "State", "Flown on ↓"]);
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Name", exact: true }).press("Enter");

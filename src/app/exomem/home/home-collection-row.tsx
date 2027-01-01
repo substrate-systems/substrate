@@ -56,7 +56,7 @@ export default function OneRow({
   });
   const known = useKnownTitle(of, id);
   const [going, setGoing] = useState(false);
-  const [changed, setChanged] = useState(false);
+  const [stuck, setStuck] = useState<"changed" | "unread" | null>(null);
   const trail = store.trail?.of === of && store.trail.id === id ? store.trail : null;
   const place = trail ? trail.ids.indexOf(rowId) : -1;
   const row = read.state === "live" ? (read.value.rows[0] ?? null) : null;
@@ -84,7 +84,9 @@ export default function OneRow({
     setGoing(true);
     try {
       const part = await readPage(store.ask, { ...trail.body, continuation: trail.next });
-      if (!refused(part) && part.rows.length > 0) {
+      if (refused(part) && part.refused !== "changed") setStuck("unread");
+      else if (!refused(part) && part.rows.length > 0) {
+        setStuck(null);
         store.follow({
           ...trail,
           first: trail.first + trail.ids.length,
@@ -93,9 +95,9 @@ export default function OneRow({
           total: part.total,
         });
         go(part.rows[0].id);
-      } else setChanged(true);
+      } else setStuck("changed");
     } catch {
-      /* The arrow stays, for another try. */
+      setStuck("unread");
     } finally {
       setGoing(false);
     }
@@ -138,7 +140,12 @@ export default function OneRow({
           )
         }
       />
-      {changed && (
+      {stuck === "unread" && (
+        <p className={library.late} role="status">
+          The next item can’t be read right now. Try the arrow again.
+        </p>
+      )}
+      {stuck === "changed" && (
         <p className={library.late} role="status">
           These items changed since their table was read, so the next one is not known.{" "}
           <Link href={collectionHref(of, id, trail?.from)}>Open the table again</Link>

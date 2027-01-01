@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { type CSSProperties, useRef, useState } from "react";
 import type {
   CollectionFields,
   CollectionGroups,
   CollectionNumber,
   Refused,
 } from "@/lib/exomem-hosted/cloud-collections";
+import { barsOf, strokes } from "./chart-shapes";
 import { type Show, useCollectionRead, useKinds } from "./collection-state";
 import { Way } from "./collection-table";
 import {
@@ -21,6 +22,7 @@ import {
   firstGroup,
   type Group,
   groupable,
+  currenciesOf,
   isCurrency,
   isDate,
   isNumber,
@@ -122,9 +124,17 @@ export function Chart({
       : fields.find(
           (field) => isNumber(field) && "field" in view.measure && field.name === view.measure.field
         );
-  const currency = fields.some(isNumber) ? fields.find((field) => isCurrency(field)) : undefined;
-  const waits = needsCurrency(currency, useKinds(id, currency), view.filters);
-  const measure: Measure = measured && !waits ? view.measure : { op: "count" };
+  const amounts = fields.filter(isNumber);
+  const currencies = amounts.length > 0 ? fields.filter((field) => isCurrency(field)) : [];
+  // Two are asked for how many they hold. Any more wait for a choice, as where Home cannot know.
+  const kinds = [useKinds(id, currencies[0]), useKinds(id, currencies[1])];
+  /** The currencies that have to be chosen before this amount can be added or compared. */
+  const open = (amount: Field) =>
+    currenciesOf(amount, fields).filter((currency) =>
+      needsCurrency(currency, kinds[currencies.indexOf(currency)] ?? null, view.filters)
+    );
+  const waiting = currencies.filter((each) => amounts.some((field) => open(field).includes(each)));
+  const measure: Measure = measured && open(measured).length === 0 ? view.measure : { op: "count" };
   const say = sayFor(measure, measure.op === "count" ? undefined : measured);
   const steps = stepsOf(measure);
   const step: Step = view.step && steps.includes(view.step) ? view.step : "month";
@@ -151,6 +161,8 @@ export function Chart({
   const ours = view.days?.field === by?.name ? view.days : null;
   // The days of another field go on as filters, or the table would show more than the bar.
   const filters = withFilters(view.filters, view.days && !ours ? asFilters(view.days) : []);
+  const counted = measure.op === "count" ? "count" : `${measure.op}:${measure.field}`;
+  const offered = by && byName ? [] : amounts.filter((field) => open(field).length === 0);
   const marks: Mark[] =
     !by || read.state !== "live"
       ? []
@@ -177,7 +189,7 @@ export function Chart({
         <label>
           <span className="sr-only">What to count</span>
           <select
-            value={measure.op === "count" ? "count" : `${measure.op}:${measure.field}`}
+            value={counted}
             onChange={({ target }) => {
               const [op, ...rest] = target.value.split(":");
               show({
@@ -187,15 +199,17 @@ export function Chart({
             }}
           >
             <option value="count">Number of items</option>
-            {!(by && byName) &&
-              !waits &&
-              fields.filter(isNumber).flatMap((field) =>
-                (["sum", "avg", "min", "max"] as const).map((op) => (
-                  <option key={`${op}:${field.name}`} value={`${op}:${field.name}`}>
-                    {measureWord({ op, field: field.name })}
-                  </option>
-                ))
-              )}
+            {/* What is in force stays in the list, also where nothing else of its kind is offered. */}
+            {measure.op !== "count" && !offered.some(({ name }) => name === measure.field) && (
+              <option value={counted}>{measureWord(measure)}</option>
+            )}
+            {offered.flatMap((field) =>
+              (["sum", "avg", "min", "max"] as const).map((op) => (
+                <option key={`${op}:${field.name}`} value={`${op}:${field.name}`}>
+                  {measureWord({ op, field: field.name })}
+                </option>
+              ))
+            )}
           </select>
         </label>
         <label>
@@ -262,9 +276,11 @@ export function Chart({
           })}
         </div>
       </div>
-      {waits && (
+      {waiting.length > 0 && (
         <p className={styles.aside}>
-          Amounts wait for one {fieldWord(currency!.name).toLowerCase()}. Choose it in Filter.
+          {offered.length > 0 ? "Some amounts" : "Amounts"} wait for one{" "}
+          {waiting.map(({ name }) => fieldWord(name).toLowerCase()).join(" and one ")}. Choose it in
+          Filter.
         </p>
       )}
       {!by ? (
@@ -372,11 +388,6 @@ function OneNumber({
   );
 }
 
-const largest = (marks: Mark[]) => Math.max(...marks.map(({ value }) => Math.abs(value ?? 0)), 0);
-/** What is below zero has no bar; its number says so. */
-const share = (value: number | null, most: number) =>
-  value && value > 0 && most > 0 ? Math.max((value / most) * 100, 0.6) : 0;
-
 type DrawnProps = { marks: Mark[]; say: Say; show: Show };
 
 /** What a bar says and does. It opens nothing where its rows would take too many filters. */
@@ -388,30 +399,41 @@ const press = ({ label, value, next }: Mark, say: Say, show: Show) => ({
 });
 
 /** Which of the days under the bars have room: on a wide page, and on a phone. */
-function roomFor(place: number, all: number) {
+function roomFor(place: number, all: number, long: boolean) {
   const wide = Math.ceil(all / 9);
-  const narrow = wide * Math.ceil(all / wide / 4);
+  const narrow = wide * Math.ceil(all / wide / (long ? 3 : 4));
   const left = (all - place) / all;
   return {
-    wide: place % wide === 0 && left > 0.07,
-    narrow: place % narrow === 0 && left > 0.17,
+    wide: place % wide === 0 && left > (long ? 0.1 : 0.07),
+    narrow: place % narrow === 0 && left > (long ? 0.26 : 0.17),
   };
 }
 
 function Bars({ marks, say, show, days }: DrawnProps & { days: boolean }) {
-  const most = largest(marks);
+  const { zero, bars } = barsOf(marks.map(({ value }) => value));
   const few = marks.length <= 14;
+  const long = marks.some(({ label }) => label.length > 8);
   return (
-    <ol className={styles.bars} data-many={few ? undefined : ""} data-names={days ? undefined : ""}>
+    <ol
+      className={styles.bars}
+      data-many={few ? undefined : ""}
+      data-names={days ? undefined : ""}
+      style={{ "--zero": `${zero}%` } as CSSProperties}
+    >
       {marks.map((mark, place) => {
         const { key, label, value } = mark;
-        const room = days ? roomFor(place, marks.length) : { wide: true, narrow: true };
+        const { from, long: height } = bars[place];
+        const room = days ? roomFor(place, marks.length, long) : { wide: true, narrow: true };
         return (
           <li key={key}>
             <button {...press(mark, say, show)} title={few ? undefined : `${label}: ${say(value)}`}>
               <span>
-                {few && <em>{value === null ? "" : say(value)}</em>}
-                <i style={{ height: `${share(value, most)}%` }} />
+                {few && (
+                  <em style={{ bottom: `${from + height}%` }}>
+                    {value === null ? "" : say(value)}
+                  </em>
+                )}
+                <i style={{ bottom: `${from}%`, height: `${height}%` }} />
               </span>
               <small data-wide={room.narrow ? undefined : ""}>{room.wide ? label : ""}</small>
             </button>
@@ -424,17 +446,22 @@ function Bars({ marks, say, show, days }: DrawnProps & { days: boolean }) {
 
 function Ranked({ marks, say, show }: DrawnProps) {
   const [from, setFrom] = useState(0);
-  const most = largest(marks);
+  const { bars } = barsOf(marks.map(({ value }) => value));
   const part = marks.slice(from, from + RANKED);
   return (
     <>
       <ol className={styles.ranked} start={from + 1}>
-        {part.map((mark) => (
+        {part.map((mark, place) => (
           <li key={mark.key}>
             <button {...press(mark, say, show)}>
               <span>{mark.label}</span>
               <span>
-                <i style={{ width: `${share(mark.value, most)}%` }} />
+                <i
+                  style={{
+                    left: `${bars[from + place].from}%`,
+                    width: `${bars[from + place].long}%`,
+                  }}
+                />
               </span>
               <em>{say(mark.value)}</em>
             </button>
@@ -473,17 +500,8 @@ const high = (values: number[]) => values.reduce((most, value) => Math.max(most,
 const WIDE = 1000;
 const HIGH = 240;
 
-/** The parts of the line between the steps that have no number. */
-function strokes(marks: Mark[], x: (place: number) => number, y: (value: number) => number) {
-  const parts: string[] = [];
-  let open = false;
-  marks.forEach(({ value }, place) => {
-    if (value !== null)
-      parts.push(`${open ? "L" : "M"}${x(place).toFixed(1)} ${y(value).toFixed(1)}`);
-    open = value !== null;
-  });
-  return parts.join("");
-}
+/** So near to the step that shows, a second tap opens it: a finger does not meet one step twice. */
+const NEAR = 24;
 
 function Lines({ marks, say, what, show }: DrawnProps & { what: string }) {
   const [at, setAt] = useState<number | null>(null);
@@ -494,6 +512,14 @@ function Lines({ marks, say, what, show }: DrawnProps & { what: string }) {
     marks.length === 1 ? WIDE / 2 : (place / (marks.length - 1)) * WIDE;
   const y = (value: number) => HIGH - ((value - bottom) / (top - bottom || 1)) * (HIGH - 8) - 4;
   const near = at === null ? null : marks[at];
+  const drawn = strokes(
+    marks.map(({ value }) => value),
+    x,
+    y
+  );
+  const [touched, setTouched] = useState(false);
+  /** The step that showed when a finger came down: only what a person has seen opens. */
+  const before = useRef<number | null>(null);
   const place = (clientX: number, box: DOMRect) =>
     Math.min(
       marks.length - 1,
@@ -504,31 +530,52 @@ function Lines({ marks, say, what, show }: DrawnProps & { what: string }) {
     <div className={styles.line}>
       <p role="status">
         {near
-          ? `${near.label}: ${say(near.value)}`
+          ? `${near.label}: ${say(near.value)}${touched && near.next ? ". Tap again to open" : ""}`
           : values.length > 0 && `Highest: ${say(high(values))}`}
       </p>
       {/* The arrows go along the line, as a pointer does; Enter opens the step. */}
       <button
         type="button"
         aria-label={`${what}, ${marks[0].label} to ${marks[marks.length - 1].label}. Left and right go along the line, Enter shows the items of a step`}
+        onPointerDown={({ pointerType }) => {
+          setTouched(pointerType === "touch");
+          before.current = at;
+        }}
         onPointerMove={({ clientX, currentTarget }) =>
           setAt(place(clientX, currentTarget.getBoundingClientRect()))
         }
-        onPointerLeave={() => setAt(null)}
+        // A finger leaves with each tap, and what it chose stays.
+        onPointerLeave={({ pointerType }) => pointerType !== "touch" && setAt(null)}
         onBlur={() => setAt(null)}
         onKeyDown={(event) => {
           const move = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
           if (!move) return;
           event.preventDefault();
+          setTouched(false);
           setAt(
             Math.min(marks.length - 1, Math.max(0, (at ?? (move > 0 ? -1 : marks.length)) + move))
           );
         }}
-        onClick={() => near?.next && show({ as: "table", ...near.next })}
+        onClick={({ clientX, currentTarget, detail }) => {
+          const box = currentTarget.getBoundingClientRect();
+          // The keyboard opens the step that shows, and a mouse the one under it.
+          let step = detail === 0 ? at : place(clientX, box);
+          if (touched && detail > 0) {
+            const held = before.current;
+            const again =
+              held !== null && Math.abs(box.left + (x(held) / WIDE) * box.width - clientX) <= NEAR;
+            setAt(again ? held : step);
+            if (!again) return;
+            step = held;
+          }
+          const next = step === null ? null : marks[step].next;
+          if (next) show({ as: "table", ...next });
+        }}
       >
         <svg viewBox={`0 0 ${WIDE} ${HIGH}`} preserveAspectRatio="none" aria-hidden="true">
           <path data-base="" d={`M0 ${y(0)}H${WIDE}`} />
-          <path d={strokes(marks, x, y)} />
+          <path d={drawn.line} />
+          <path data-points="" d={drawn.points} />
         </svg>
         {near && near.value !== null && (
           <i
