@@ -57,6 +57,14 @@ it("keeps the numbers, the sums and the lines of such a text", () => {
   assert.deepEqual(numbers("> 2) yes\n>\n> 4) no"), ["2", "4"]);
   assert.deepEqual(numbers("1. flour\n1. milk"), [], "the page counts these");
   assert.match(read("Is 12*3 more than 5*7?"), /Is 12\*3 more than 5\*7\?/);
+  for (const text of [
+    "Bake 20~25 min, then rest 5~8 min.",
+    "Is 2**10 more than 10**3?",
+    "x**2 + y**2",
+    "3~~5 or 7~~9",
+  ])
+    assert.ok(read(text).includes(text), text);
+  assert.match(draw("~~old~~ and **重点**文字"), /<del>old<\/del> and <strong>重点<\/strong>文字/);
   for (const text of ["so *very* light", "*very*", "**so** (*very*)"])
     assert.match(draw(text), /<em>very<\/em>/);
   assert.match(
