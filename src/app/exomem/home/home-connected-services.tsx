@@ -9,6 +9,7 @@ import { productHref } from "@/lib/exomem/product-href";
 import { changeSoundiiz, NOT_RELEASED, readSoundiiz, SignedOutError } from "./home-api";
 import { Section } from "./home-chrome";
 import { HomeListening } from "./home-listening";
+import { behindHash } from "./library-name";
 import styles from "./home.module.css";
 
 const SENDS = "Playlists go to Soundiiz when you ask your AI app to send them.";
@@ -34,7 +35,7 @@ export function HomeConnectedServices({ csrfToken, onSignedOut }: Omit<RowProps,
     // A link to this section: it has no place on the page until one of its rows shows.
     if (!shown || jumped.current) return;
     jumped.current = true;
-    if (window.location.hash === `#${HOME_CONNECTED_SERVICES_ANCHOR}`)
+    if (behindHash() === HOME_CONNECTED_SERVICES_ANCHOR)
       document.getElementById(HOME_CONNECTED_SERVICES_ANCHOR)?.scrollIntoView();
   }, [shown]);
   return (

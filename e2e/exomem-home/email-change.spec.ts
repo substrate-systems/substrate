@@ -412,10 +412,15 @@ test("a held account A response cannot replace an accepted account B view", asyn
   await reached;
   const reloaded = page.waitForEvent("framenavigated", (frame) => frame === page.mainFrame());
   await signIn(page.context(), other);
-  // The event reloads the page, so it comes after this call has its answer.
-  await page.evaluate(() => {
-    setTimeout(() => document.dispatchEvent(new Event("visibilitychange")));
-  });
+  // The event reloads the page, so it comes after this call has its answer. Another read that was
+  // still away can show the page the switch first; then it has reloaded by itself.
+  await page
+    .evaluate(() => {
+      setTimeout(() => document.dispatchEvent(new Event("visibilitychange")));
+    })
+    .catch((error: Error) => {
+      if (!error.message.includes("Execution context was destroyed")) throw error;
+    });
   await reloaded;
   await expect(accountPanel(page).getByText(other.email, { exact: true })).toBeVisible();
   await expect(accountPanel(page).getByText(original.email, { exact: true })).toHaveCount(0);

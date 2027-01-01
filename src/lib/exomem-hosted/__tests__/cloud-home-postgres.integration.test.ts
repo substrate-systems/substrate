@@ -20,6 +20,7 @@ import {
   handleCloudHomeLiveRequest,
   handleCloudHomeWhatsNewRequest,
 } from "../cloud-home-mcp";
+import { handleCloudCollectionsRequest } from "../cloud-collections";
 import { cloudLibraryReleased, handleCloudLibraryRequest } from "../cloud-library";
 import { handleCloudViewerRequest } from "../cloud-viewer";
 import { findCloudOAuthAccessToken, resolveApprovedCloudOAuthClient } from "../cloud-oauth";
@@ -2162,6 +2163,438 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.equal(response.status, 503);
       assert.equal(cancelled, true);
       assert.deepEqual(await json(response), { tenantId: alice.tenantId, state: "unavailable" });
+    });
+  });
+
+  describe("library collections", () => {
+    const env = {
+      ...ENV,
+      EXOMEM_CLOUD_LIBRARY_ENABLED: "true",
+      EXOMEM_CLOUD_COLLECTIONS_ENABLED: "true",
+    };
+    const id = "00000000-0000-4000-8000-00000000c0de";
+    const read = async (
+      reader: Owner,
+      operation: "list" | "fields" | "rows" | "groups" | "number",
+      body: Record<string, unknown>,
+      reply: unknown = {},
+      used: Record<string, string> = env
+    ) => {
+      const cell = fakeCell(() => reply);
+      const response = await handleCloudCollectionsRequest(
+        browserRequest(reader, "POST", `/api/exomem/cloud/collections/${operation}`, body),
+        operation,
+        { fetchCell: cell.fetchCell, env: used }
+      );
+      return { status: response.status, body: await json(response), calls: cell.calls };
+    };
+
+    it("waits longer for a list than for a page", async (t) => {
+      const alice = await owner();
+      const timeout = t.mock.method(AbortSignal, "timeout");
+      const longest = () => {
+        const waits = timeout.mock.calls.map((call) => call.arguments[0]!);
+        timeout.mock.resetCalls();
+        return Math.max(...waits);
+      };
+      await read(alice, "list", { of: "collections" }, { collections: [] });
+      assert.equal(longest(), 12_000);
+      for (const [handle, operation, path, body] of [
+        [handleCloudLibraryRequest, "pages", "library/pages", { view: { of: "newest" } }],
+        [
+          handleCloudViewerRequest,
+          "read",
+          "viewer/read",
+          { tenantId: alice.tenantId, ref: "Knowledge Base/Notes/example.md" },
+        ],
+      ] as const) {
+        await (handle as (...of: unknown[]) => Promise<Response>)(
+          browserRequest(alice, "POST", `/api/exomem/cloud/${path}`, body),
+          operation,
+          {
+            fetchCell: fakeCell(() => ({})).fetchCell,
+            env: { ...env, EXOMEM_CLOUD_VIEWER_ENABLED: "true" },
+          }
+        );
+        assert.equal(longest(), operation === "pages" ? 12_000 : 5_000, operation);
+      }
+    });
+
+    it("stays off where only Library is on, and needs Library", async () => {
+      const alice = await owner();
+      const bob = await owner();
+      const both = `${alice.tenantId}, ${bob.tenantId}`;
+      const list = { collections: [] };
+      for (const [library, collections, aliceSees, bobSees] of [
+        ["true", undefined, 404, 404],
+        ["true", "false", 404, 404],
+        [both, alice.tenantId, 200, 404],
+        ["false", "true", 404, 404],
+        [bob.tenantId, both, 404, 200],
+      ] as const) {
+        const used: Record<string, string> = { ...ENV, EXOMEM_CLOUD_LIBRARY_ENABLED: library };
+        if (collections) used.EXOMEM_CLOUD_COLLECTIONS_ENABLED = collections;
+        for (const [reader, status] of [
+          [alice, aliceSees],
+          [bob, bobSees],
+        ] as const) {
+          const answer = await read(reader, "list", { of: "collections" }, list, used);
+          assert.deepEqual(
+            [answer.status, answer.calls.length],
+            [status, status === 200 ? 1 : 0],
+            `${library} ${collections}`
+          );
+        }
+      }
+    });
+
+    it("lists collections by their folder, without a path", async () => {
+      const alice = await owner();
+      const collection = (path: string, more: object = {}) => ({
+        collection_id: id,
+        title: "Kites",
+        manifest_path: path,
+        lifecycle: "active",
+        committed: 3,
+        ...more,
+      });
+      const { body, calls } = await read(
+        alice,
+        "list",
+        { of: "collections" },
+        {
+          collections: [
+            collection("Knowledge Base/Records/Workshop/kites/_collection.md"),
+            collection("Knowledge Base/Records/kites/_collection.md", { committed: null }),
+            collection("Knowledge Base/Records/old/_collection.md", { lifecycle: "archived" }),
+          ],
+          truncated: { collections: false },
+        }
+      );
+      assert.deepEqual(body.value, {
+        partial: false,
+        collections: [
+          { id, title: "Kites", folder: "Workshop", count: 3 },
+          { id, title: "Kites", folder: null, count: null },
+        ],
+      });
+      assert.deepEqual(calls[0]!.arguments, {});
+      const plans = await read(alice, "list", { of: "plans" }, { collections: [] });
+      assert.equal(plans.calls[0]!.tool, "query_plan_items");
+    });
+
+    it("describes the fields, also one that is named like a part of every object", async () => {
+      const alice = await owner();
+      const { body } = await read(
+        alice,
+        "fields",
+        { id },
+        {
+          contract: { title: "Kites", semantic_profile: "records" },
+          natural_key: ["maker"],
+          fields: { maker: { type: "string" }, constructor: { type: "string", unit: "" } },
+          observed_values: { maker: { values: [{ value: "Ada" }], truncated: false } },
+        }
+      );
+      const field = { type: "string", unit: null, description: null };
+      assert.deepEqual(body.value, {
+        title: "Kites",
+        plan: false,
+        key: ["maker"],
+        fields: [
+          { name: "maker", ...field, values: ["Ada"] },
+          { name: "constructor", ...field, values: null },
+        ],
+      });
+    });
+
+    it("reads a plan with what was finished and put away", async () => {
+      const alice = await owner();
+      const { calls } = await read(
+        alice,
+        "rows",
+        { of: "plans", id, limit: 200 },
+        { rows: [], total_matched: 0 }
+      );
+      assert.equal(calls[0]!.tool, "query_plan_items");
+      assert.deepEqual(calls[0]!.arguments, {
+        collection: id,
+        limit: 200,
+        filters: [],
+        sort_by: "title",
+        options: { lifecycle: "all" },
+      });
+    });
+
+    it("turns filters, days and sorting into the server's own words, and hides its columns", async () => {
+      const alice = await owner();
+      const { body, calls } = await read(
+        alice,
+        "rows",
+        {
+          of: "collections",
+          id,
+          filters: [
+            { field: "maker", op: "icontains", value: "ada" },
+            { field: "sold", op: "missing" },
+            { field: "strength", op: "eq", value: "5 mg" },
+            { field: "wind", op: "eq", value: 5 },
+          ],
+          days: { field: "flown_at", timed: true, from: "2026-02-03", to: "2026-02-04" },
+          sort: { field: "maker", descending: true },
+          limit: 25,
+          continuation: "next",
+        },
+        {
+          rows: [
+            {
+              id: "kite.1234",
+              maker: "Ada Example",
+              sizes: [1, 2],
+              record_id: id,
+              collection_id: id,
+              item_version: "v",
+              inferred: false,
+              ambiguous: false,
+            },
+          ],
+          total_matched: 41,
+          continuation: "more",
+        }
+      );
+      assert.deepEqual(calls[0]!.arguments, {
+        collection: id,
+        limit: 25,
+        filters: [
+          { column: "maker", op: "icontains", value: "ada" },
+          { column: "sold", op: "missing" },
+          // The server's plain "eq" takes "5 mg" and "5 ml" for one number.
+          { column: "strength", op: "in", value: ["5 mg"] },
+          { column: "wind", op: "eq", value: 5 },
+          // The whole last day, and not only its first moment.
+          { column: "flown_at", op: "lt", value: "2026-02-05" },
+        ],
+        sort_by: "maker",
+        descending: true,
+        more: "next",
+        options: {
+          date_column: "flown_at",
+          date_from: "2026-02-03",
+          detail: "full",
+        },
+      });
+      assert.deepEqual(body.value, {
+        total: 41,
+        continuation: "more",
+        rows: [
+          {
+            id,
+            page: "kite.1234",
+            values: { maker: "Ada Example", sizes: [1, 2] },
+          },
+        ],
+        part: null,
+      });
+      // A table asks for its own columns, and a row that is too large comes in parts.
+      const part = { start: 0, end: 19, total: 60_000, text: '{"row":{"note":"long' };
+      const large = await read(
+        alice,
+        "rows",
+        { of: "collections", id, columns: ["maker"], limit: 7 },
+        { rows: [], total_matched: 1, continuation: "rest", fragment: { ...part, join: "how" } }
+      );
+      assert.deepEqual(large.calls[0]!.arguments, {
+        collection: id,
+        limit: 7,
+        filters: [],
+        columns: ["maker"],
+        options: {},
+      });
+      assert.deepEqual(large.body.value, { rows: [], total: 1, continuation: "rest", part });
+    });
+
+    it("asks for groups by size or by month, and for the plain form where files hold the rows", async () => {
+      const alice = await owner();
+      const count = { op: "count" };
+      const typed = async (body: object, reply: unknown = { groups: [], has_more: false }) => {
+        const answer = await read(alice, "groups", { id, ...body }, reply);
+        const options = answer.calls[0]?.arguments as { options: { query: object } } | undefined;
+        return { ...answer, query: options?.options.query };
+      };
+      const ranked = await typed(
+        { by: { field: "maker" }, measure: { op: "sum", field: "price" } },
+        {
+          groups: [
+            { maker: "Ada", home_rows: 2, home_measured: 8.5 },
+            // Without the field at all, as the server writes a row that does not have it.
+            { home_rows: 1, home_measured: null },
+          ],
+          has_more: true,
+          next_cursor: "on",
+        }
+      );
+      assert.deepEqual(ranked.query, {
+        version: 1,
+        group_by: [{ field: "maker" }],
+        aggregates: { home_rows: count, home_measured: { op: "sum", field: "price" } },
+        order_by: [{ field: "home_measured", direction: "desc" }],
+        page: { limit: 200 },
+      });
+      assert.deepEqual(ranked.body.value, {
+        groups: [
+          { value: "Ada", rows: 2, measured: 8.5 },
+          { value: null, rows: 1, measured: null },
+        ],
+        continuation: "on",
+        cut: false,
+        undated: 0,
+      });
+      const days = { field: "flown_at", timed: true, from: "2026-01-01", to: "2026-03-31" };
+      const combined = { count: 420, unresolved_rows: 0 };
+      const monthly = await typed(
+        {
+          by: { field: "flown_at", bucket: "month" },
+          measure: count,
+          days,
+          filters: [{ field: "maker", op: "eq", value: "Ada" }],
+        },
+        {
+          groups: [{ flown_at: "2026-02-01", home_rows: 420, home_measured: 420, combined }],
+          combined,
+          has_more: true,
+          next_cursor: "rows",
+          flagged_rows: 3,
+        }
+      );
+      // With a filter the cursor leads through the rows, and following it repeats the groups.
+      assert.deepEqual(monthly.body.value, {
+        groups: [{ value: "2026-02-01", rows: 420, measured: 420 }],
+        continuation: null,
+        cut: false,
+        undated: 3,
+      });
+      assert.deepEqual(monthly.query, {
+        version: 1,
+        where: { all: [{ field: "maker", op: "eq", value: "Ada" }] },
+        group_by: [{ field: "flown_at", bucket: "month", from: "2026-01-01", to: "2026-03-31" }],
+        aggregates: { home_rows: count, home_measured: count },
+        order_by: [{ field: "flown_at", direction: "asc" }],
+        page: { limit: 1 },
+      });
+      // A group that Home cannot read is not left out without a word.
+      const odd = [{ maker: ["Ada"], home_rows: 1, home_measured: 1 }];
+      const part = await typed(
+        { by: { field: "maker" }, measure: count },
+        { groups: odd, has_more: false }
+      );
+      assert.equal((part.body.value as { cut: boolean }).cut, true);
+      const long = { by: { field: "maker" }, measure: count, long: true };
+      const { query } = (await typed(long)) as { query: { execution_profile?: string } };
+      assert.equal(query.execution_profile, "analytics");
+      assert.equal((await typed({ ...long, plain: true })).status, 400);
+      const plain = await read(
+        alice,
+        "groups",
+        { id, by: { field: "maker" }, measure: count, plain: true },
+        { aggregate: { groups: [{ value: "Ada", count: 2 }], n: 21, truncated: true } }
+      );
+      assert.deepEqual((plain.calls[0]!.arguments as { options: object }).options, {
+        aggregate: "group:maker",
+      });
+      assert.deepEqual(plain.body.value, {
+        groups: [{ value: "Ada", rows: 2, measured: 2 }],
+        continuation: null,
+        cut: true,
+        undated: 0,
+      });
+      // Whole days of a field with times have no typed form beside another group.
+      const mixed = { by: { field: "maker" }, measure: count, days };
+      const refused = await typed(mixed);
+      assert.deepEqual([refused.status, refused.calls.length], [400, 0]);
+      // A name with a dot leads the server to the collection behind a link.
+      const sold = { filters: [{ field: "maker.town", op: "eq", value: "Hall" }] };
+      for (const linked of [
+        { by: { field: "maker.town" }, measure: count },
+        { by: { field: "maker" }, measure: { op: "sum", field: "maker.age" } },
+        { by: { field: "maker" }, measure: count, ...sold },
+      ]) {
+        const { status, calls } = await typed(linked);
+        assert.deepEqual([status, calls.length], [400, 0]);
+      }
+    });
+
+    it("gives one number with the rows that hold it", async () => {
+      const alice = await owner();
+      const { body, calls } = await read(
+        alice,
+        "number",
+        { id, measure: { op: "avg", field: "price" } },
+        { total_matched: 9, aggregate: { avg: 4.5, n: 6 } }
+      );
+      assert.deepEqual(body.value, { value: 4.5, held: 6, total: 9 });
+      assert.deepEqual((calls[0]!.arguments as { options: object }).options, {
+        aggregate: "avg:price",
+      });
+      const none = await read(
+        alice,
+        "number",
+        { id, measure: { op: "count" } },
+        { total_matched: 0, aggregate: {} }
+      );
+      assert.deepEqual(none.body.value, { value: null, held: 0, total: 0 });
+    });
+
+    it("passes on only the refusals that a page can act on", async () => {
+      const alice = await owner();
+      const rows = { of: "collections", id, limit: 25 };
+      for (const [code, refused] of [
+        ["QUERY_UNAVAILABLE", "plain_only"],
+        ["QUERY_BUSY", "busy"],
+        ["QUERY_FIELD_UNAVAILABLE", "plain_only"],
+        ["QUERY_GROUP_LIMIT", "too_many"],
+        ["QUERY_TIMEOUT", "too_long"],
+        ["INVALID_RECORD_QUERY_FIELD", "no_field"],
+        ["STALE_RECORD_SNAPSHOT", "changed"],
+        ["STALE_PLAN_SNAPSHOT", "changed"],
+        ["COLLECTION_NOT_FOUND", "absent"],
+      ]) {
+        const answer = await read(alice, "rows", rows, { error: { code, message: "private" } });
+        assert.deepEqual(answer.body.value, { refused });
+      }
+      const other = await read(alice, "rows", rows, {
+        error: { code: "BAD_COLUMN", message: "x" },
+      });
+      assert.equal(other.status, 503);
+      assert.equal(JSON.stringify(other.body).includes("BAD_COLUMN"), false);
+    });
+
+    it("refuses what the browser may not choose, another account, and an account without the page", async () => {
+      const alice = await owner();
+      const bob = await owner();
+      const rows = { of: "collections", id, limit: 25 };
+      for (const [operation, body] of [
+        ["rows", { ...rows, limit: 5000 }],
+        ["rows", { ...rows, id: "../other" }],
+        ["rows", { ...rows, options: { query: { sql: "SELECT 1" } } }],
+        ["rows", { ...rows, filters: [{ field: "a", op: "regex", value: "x" }] }],
+        [
+          "rows",
+          { ...rows, days: { field: "a", timed: false, from: "2026-02-02", to: "2026-02-01" } },
+        ],
+        ["number", { id, measure: { op: "sum" } }],
+        [
+          "groups",
+          { id, by: { field: "a", bucket: "month" }, measure: { op: "count" }, plain: true },
+        ],
+        ["list", { of: "everything" }],
+      ] as const) {
+        const refused = await read(alice, operation, body);
+        assert.deepEqual([refused.status, refused.calls.length], [400, 0], JSON.stringify(body));
+      }
+      const changed = await read(alice, "rows", { ...rows, tenantId: bob.tenantId });
+      assert.deepEqual([changed.status, changed.calls.length], [403, 0]);
+      const hidden = await read(alice, "rows", rows, {}, ENV);
+      assert.deepEqual([hidden.status, hidden.calls.length], [404, 0]);
     });
   });
 

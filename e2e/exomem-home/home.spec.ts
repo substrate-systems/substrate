@@ -22,6 +22,7 @@ import {
   createDeletionLink,
   createOwner,
   createReviewer,
+  goTo,
   grantRevoked,
   issueExportLink,
   markExportReady,
@@ -325,10 +326,7 @@ for (const answered of [true, false])
     await expect(memory).toBeVisible();
     // The apps arrive after the page.
     await expect.poll(ownersData).toBeGreaterThan(1);
-    await page
-      .getByRole("navigation", { name: /^(Menu|Pages)$/ })
-      .getByRole("link", { name: "Settings" })
-      .click();
+    await goTo(page, "Settings");
     await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     const confirmation = page.getByRole("dialog", { name: "Signed out", exact: true });

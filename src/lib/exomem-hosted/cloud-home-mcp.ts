@@ -271,6 +271,8 @@ export type LibraryFilters = {
   filters?: Record<string, unknown>;
 };
 
+export type CollectionFilter = { column: string; op: string; value?: unknown };
+
 // The tools that a memory server lists, with fixed arguments. It refuses every other name.
 export type CloudViewerToolCall =
   | {
@@ -280,7 +282,20 @@ export type CloudViewerToolCall =
         | {
             operation: "schema.inspect";
             arguments: { subject: "note-types" | "entity-types"; limit: 64 };
-          };
+          }
+        | { operation: "records.describe"; arguments: { collection: string } };
+    }
+  | {
+      name: "query_records" | "query_plan_items";
+      arguments: {
+        collection?: string;
+        limit?: number;
+        filters?: CollectionFilter[];
+        sort_by?: string;
+        descending?: boolean;
+        more?: string;
+        options?: Record<string, unknown>;
+      };
     }
   | {
       name: "search_memory";
@@ -685,6 +700,8 @@ async function callHomeTool(
     const maxBytes =
       room ??
       (call.name === "read_page" ||
+      call.name === "query_records" ||
+      call.name === "query_plan_items" ||
       (call.name === "inspect_memory" && call.arguments.operation === "graph.map")
         ? 1024 * 1024
         : MAX_CELL_ANSWER_BYTES);

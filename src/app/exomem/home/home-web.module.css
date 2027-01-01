@@ -81,6 +81,11 @@
   fill: var(--fg-primary);
 }
 
+/* With Live view on, the closest one is lit, as in every live drawing. They come closest first. */
+.live .lean circle:first-of-type {
+  fill: var(--exo-amber);
+}
+
 /* Text straight on the page: its ground shows through the web, with a soft edge. */
 .clear {
   position: relative;

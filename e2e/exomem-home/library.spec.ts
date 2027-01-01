@@ -395,6 +395,11 @@ test("Find asks on Enter, and the phrase stays out of the address", async ({ pag
   await expect(page.getByText("Nothing found.")).toBeVisible();
   await field.fill("");
   await expect(page.getByRole("heading", { level: 2, name: "Comes in" })).toBeVisible();
+  // What was typed goes with the session, also while the page still stands behind the dialog.
+  await field.fill("old mill");
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Signed out", exact: true })).toBeVisible();
+  await expect(page.locator('input[type="search"]')).toHaveValue("");
 });
 
 test("a slow part keeps its place, and says after a second that it is loading", async ({

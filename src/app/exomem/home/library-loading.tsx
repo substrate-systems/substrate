@@ -3,6 +3,7 @@
 import { useSelectedLayoutSegments } from "next/navigation";
 import { PageHead } from "./home-frame";
 import { Grey, Line } from "./home-placeholders";
+import { useHome } from "./home-provider";
 import { kindAt, libraryHref, nameListTitle } from "./library-kinds";
 import { ListPlaceholder } from "./library-parts";
 import { useLibraryName } from "./library-name";
@@ -10,9 +11,10 @@ import styles from "./home-library.module.css";
 
 /** The groups of Library: how many rows each has is known before anything is read. */
 function GroupsPlaceholder() {
+  const { collectionsOffered } = useHome();
   return (
     <Grey first className={styles.groups}>
-      {[1, 2, 2, 2].map((rows, group) => (
+      {[1, 2, 2, 2, ...(collectionsOffered ? [2] : [])].map((rows, group) => (
         <div key={group} className={styles.group}>
           <h2>
             <Line width={90} />

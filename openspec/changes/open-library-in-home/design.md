@@ -31,7 +31,7 @@ A key that the memory does not know gives an empty list. The list of one page ty
 The server filters by the fields that it keeps an index for. By any other field of a page, such as `entity_type` or `topics`, it refuses the question or opens every page for it, which a large memory does not do in time. So no view asks by one.
 A list of one kind asks for 100 entities at a time and leaves out the other kinds. It goes on by itself past an answer that holds none of its own, and ends when it has shown as many as the memory counts of this kind.
 The view of a topic holds what the server joins to it: through the page's own word, its project, its folder, its tags or a page that it links to. It never holds sources, evidence or files, and the page says so. It takes no phrase, so the page of a topic has no Find.
-The bridge keeps the viewer's rules: a strict body, session, Origin, CSRF and tenant binding before a token is minted, a deadline and a bounded answer. For Library alone, the deadline is twelve seconds instead of the viewer's five and a list may be as large as a page, 1 MiB, because a slow answer serves a person better than none.
+The bridge keeps the viewer's rules: a strict body, session, Origin, CSRF and tenant binding before a token is minted, a deadline and a bounded answer. For Library, Collections and Plans, the deadline is twelve seconds instead of the viewer's five and a list may be as large as a page, 1 MiB, because a slow answer serves a person better than none.
 A page is read by a memory address, a short id or a path. The server gives other addresses to views that are no page, and reading one of those can write a small mark, so the route refuses them. The server strips white space from the ends of an address, so the route refuses an address that has any there, or a control character.
 
 ## What the owner's reading leaves behind
@@ -46,7 +46,9 @@ A page or a list may take two seconds and a search five. A large memory can take
 So Library shows its shape at once, sends at most two reads at the same time, and says after one second that it is still loading.
 Each part appears when its own read arrives. One failed part does not empty the others.
 Nothing of Library loads before the person opens it. There is no timer; a return to the tab after a minute or more reads once again the counts and the first page of a list. A later page of a list, and the full list of topics or projects, are not read again, because their place belongs to the first answer.
-What was read stays in the open tab until Home is left, so the way back is immediate. A read that nobody waits for any more is not sent.
+What was read stays in the open tab until Home is left, so the way back is immediate. When it is older than a minute, it shows at once and is read again behind that, with the same exceptions.
+A read that nobody waits for any more is not sent. A read without an answer after 15 seconds counts as failed and offers another try.
+The place in a list and the last phrase belong to an entry of the browser's history, so Back finds them. The entry holds only a number for them, and they go when the session ends.
 Each read logs its name, its outcome and its duration. The outcome of a refused read is the server's own fixed word for it. It logs no query, title, reference or account.
 
 ## What a number means
@@ -63,6 +65,7 @@ The rest of this section is about lists from the server's search. One question t
 When one day alone holds more than 100 pages, no question reaches the rest of that day. The list says so and goes on with the day before.
 A search has no order by day, so it ends at 100 matches and says that a narrower phrase finds more.
 A list ends when the server says that there are no more. When it ends below the memory's own count, or when a full answer does not say whether there are more, the list does not pass for complete.
+A list of one kind ends at the count, so it cannot know of a page in the folder that the count leaves out.
 A page without a date stands last, and a question by day never gives it. A list with a count then says that more is saved; a list without one, such as a project's, cannot know.
 A topic's view goes on by its own mark until it ends. It is incomplete when its state is not `ready`. When it says that it is `stale`, it can lack what was saved last, and the list says that.
 The marks of an incomplete answer to a search are those of the viewer's search. A list never says that it is complete when one of them is present.

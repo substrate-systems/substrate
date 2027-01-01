@@ -2,14 +2,17 @@
 // and that work which was started on one page goes on over the next.
 
 import { expect, type Page } from "@playwright/test";
-import { connectApp, createOwner, signIn, test } from "./seed";
+import { connectApp, createOwner, goTo, onPhone, signIn, test } from "./seed";
 
 const title = (page: Page, name: string) => page.getByRole("heading", { level: 1, name });
 /** The pages' menu: in the header of a PC, and at the foot of a phone. */
 const menu = (page: Page) =>
   page.getByRole("navigation", {
-    name: test.info().project.name.includes("phone") ? "Pages" : "Menu",
+    name: onPhone() ? "Pages" : "Menu",
   });
+/** Two pages that the menu leads to at this width: a phone's has no room for Apps and Settings. */
+const inMenu = () =>
+  (onPhone() ? ["Collections", "Plans"] : ["Settings", "Apps"]) as [string, string];
 
 test("the header stays while the pages change, and the keyboard goes along", async ({ page }) => {
   const owner = await createOwner();
@@ -37,19 +40,20 @@ test("the header stays while the pages change, and the keyboard goes along", asy
   await expect(page).toHaveURL(/\/exomem\/home$/);
   await expect(page.locator('[data-tile="apps"]')).toBeFocused();
 
-  await menu(page).getByRole("link", { name: "Settings" }).click();
-  await expect(title(page, "Settings")).toBeFocused();
-  await expect(menu(page).getByRole("link", { name: "Settings" })).toHaveAttribute(
+  const [first, second] = inMenu();
+  await menu(page).getByRole("link", { name: first }).click();
+  await expect(title(page, first)).toBeFocused();
+  await expect(menu(page).getByRole("link", { name: first })).toHaveAttribute(
     "aria-current",
     "page"
   );
-  await menu(page).getByRole("link", { name: "Apps" }).click();
-  await expect(title(page, "Apps")).toBeVisible();
+  await menu(page).getByRole("link", { name: second }).click();
+  await expect(title(page, second)).toBeVisible();
 
   await page.goBack();
-  await expect(title(page, "Settings")).toBeVisible();
+  await expect(title(page, first)).toBeVisible();
   await page.goForward();
-  await expect(title(page, "Apps")).toBeVisible();
+  await expect(title(page, second)).toBeVisible();
   expect(await header!.evaluate((element) => element.isConnected)).toBe(true);
   // Nothing of a page that went stays in the document.
   await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
@@ -62,8 +66,12 @@ test("pages that follow fast upon each other end on the last one", async ({ page
   await signIn(page.context(), owner);
   await page.goto("/exomem/home");
   await expect(title(page, "Your memory is on")).toBeVisible();
-  for (const name of ["Apps", "Settings", "Apps", "Settings"])
+  const [first, second] = inMenu();
+  for (const name of [second, first, second, first])
     await menu(page).getByRole("link", { name }).click();
+  await expect(title(page, first)).toBeVisible();
+  await expect(page.locator("h1")).toHaveCount(1);
+  if (onPhone()) await goTo(page, "Settings");
   await expect(page).toHaveURL(/\/exomem\/home\/settings$/);
   await expect(title(page, "Settings")).toBeVisible();
   await expect(page.locator("h1")).toHaveCount(1);
@@ -78,7 +86,7 @@ test("under reduced motion a page is there at once", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await signIn(page.context(), owner);
   await page.goto("/exomem/home");
-  await menu(page).getByRole("link", { name: "Apps" }).click();
+  await goTo(page, "Apps");
   await expect(title(page, "Apps")).toBeVisible();
   expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
   await expect(page.locator("h1")).toHaveCount(1);
@@ -99,8 +107,8 @@ test("an app's tile opens Apps on that app, which stays the chosen one", async (
   });
   await expect(chosen).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("region", { name: "ChatGPT" })).toBeVisible();
-  await menu(page).getByRole("link", { name: "Settings" }).click();
-  await menu(page).getByRole("link", { name: "Apps" }).click();
+  await goTo(page, "Settings");
+  await goTo(page, "Apps");
   await expect(chosen).toHaveAttribute("aria-pressed", "true");
 });
 
@@ -130,7 +138,7 @@ test("a draft stays while the owner looks at another page", async ({ page }) => 
   const draft = page.getByRole("dialog").getByRole("textbox", { name: "Paste text" });
   await draft.fill("An unfinished passage.");
   await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
-  await menu(page).getByRole("link", { name: "Settings" }).click();
+  await goTo(page, "Settings");
   await page.getByRole("button", { name: /^Add text or files/ }).click();
   await expect(draft).toHaveValue("An unfinished passage.");
 });
@@ -152,6 +160,18 @@ test("the web leans to the mouse, with Live view off and on", async ({ page }) =
       await page.mouse.move(70, 230);
       expect(await lines.count()).toBeGreaterThan(0);
     }).toPass();
+    // Catches the lean painting over the gold of the note that Live view lights.
+    const [closest, gold] = await page.locator('svg[class*="lean"]').evaluate((lean) => {
+      const probe = document.body.appendChild(document.createElement("i"));
+      probe.style.color = "var(--exo-amber)";
+      const colours = [
+        getComputedStyle(lean.querySelector("circle")!).fill,
+        getComputedStyle(probe).color,
+      ];
+      probe.remove();
+      return colours;
+    });
+    expect(closest === gold).toBe(live);
   }
 });
 

@@ -122,7 +122,7 @@ const PageHit = z
       updated: hit.updated || null,
       media: hit.media_type || null,
       // An entity's folder names its kind, also from a folder inside it. The path itself stays here.
-      folder: /(?:^|\/)Entities\/([^/]+)\/.+$/.exec(hit.path ?? "")?.[1] ?? null,
+      folder: /(?:^|\/)Entities\/([^/]+)\/./.exec(hit.path ?? "")?.[1] ?? null,
       excerpt: hit.excerpt || null,
     };
   });
@@ -270,7 +270,7 @@ function logRead(surface: string, operation: string, outcome: string, started: n
 export async function handleOwnedRead<Body extends OwnedBody>(
   request: Request,
   read: {
-    surface: "viewer" | "library";
+    surface: "viewer" | "library" | "collections";
     operation: string;
     enabled: boolean;
     /** For a switch that is on for some accounts only. */
@@ -278,6 +278,8 @@ export async function handleOwnedRead<Body extends OwnedBody>(
     body: z.ZodType<Body>;
     call: (body: Body) => CloudViewerToolCall;
     answer: z.ZodType | ((body: Body) => z.ZodType);
+    /** The server's refusals that the page can act on, in Home's own words. */
+    refusals?: Readonly<Record<string, string>>;
     /** What a view holds that the memory says it does not have. Without it, that is a failed read. */
     absent?: (body: Body) => unknown;
   },
@@ -309,9 +311,14 @@ export async function handleOwnedRead<Body extends OwnedBody>(
       session,
       read.call(parsed.data),
       dependencies,
-      read.surface === "library" ? LIBRARY_LIMITS : undefined
+      read.surface === "viewer" ? undefined : LIBRARY_LIMITS
     );
     if (answer.kind === "refused") {
+      if (read.refusals && Object.hasOwn(read.refusals, answer.code)) {
+        const refused = read.refusals[answer.code];
+        logRead(read.surface, read.operation, refused, started);
+        return respond({ tenantId: session.tenantId, state: "live", value: { refused } });
+      }
       const absent = answer.code === "NOT_FOUND" ? read.absent?.(parsed.data) : undefined;
       if (absent !== undefined) {
         logRead(read.surface, read.operation, "absent", started);
@@ -325,9 +332,15 @@ export async function handleOwnedRead<Body extends OwnedBody>(
     const value = schema.safeParse(answer.value);
     if (!value.success) {
       // Each field once and without its position in a list: an issue's message can quote what
-      // the memory server sent, and a list can hold hundreds of entries.
+      // the memory server sent, and a list can hold hundreds of entries. Inside a collection the
+      // names are the person's own, so only the first part is logged.
+      const depth = read.surface === "collections" ? 1 : undefined;
       const named = value.error.issues.map(
-        (issue) => issue.path.filter((part) => typeof part === "string").join(".") || "whole answer"
+        (issue) =>
+          issue.path
+            .filter((part) => typeof part === "string")
+            .slice(0, depth)
+            .join(".") || "whole answer"
       );
       const fields = [...new Set(named)];
       console.warn({

@@ -2,10 +2,14 @@
 
 import Link from "next/link";
 import { useRef, useState, type ReactNode } from "react";
+import type { CollectionList, Refused } from "@/lib/exomem-hosted/cloud-collections";
 import type { LibraryCounts, LibraryPages, LibraryTopics } from "@/lib/exomem-hosted/cloud-library";
+import { refused } from "./collection-reads";
+import { collectionHref, collectionsHref, plansHref } from "./collection-view";
 import { count } from "./home-format";
 import { HomeLink, PageHead } from "./home-frame";
 import { Grey, Line } from "./home-placeholders";
+import { useHome } from "./home-provider";
 import { KindIcon } from "./library-icon";
 import {
   FILE_KINDS,
@@ -148,6 +152,8 @@ function GreyChips() {
   );
 }
 
+const isRefusal = (value: unknown) => typeof value === "object" && value !== null && refused(value);
+
 /** The chips of one read: grey while it is on its way, a sentence when it fails or holds none. */
 function ChipsOf<T>({
   read,
@@ -159,7 +165,7 @@ function ChipsOf<T>({
   chips: (value: T) => ReactNode;
 }) {
   if (read.state === "loading") return <GreyChips />;
-  if (read.state === "failed")
+  if (read.state === "failed" || isRefusal(read.value))
     return (
       <p className={styles.note} role="alert">
         {what} can’t be read right now.{" "}
@@ -172,6 +178,8 @@ function ChipsOf<T>({
 }
 
 const PROFILES = { view: { of: "type", type: "profile" } };
+const COLLECTIONS = { of: "collections" };
+const PLANS = { of: "plans" };
 const SKILLS = { view: { of: "type", type: "skill" } };
 
 /** Profiles and Skills: the last changed ones by name, and the way to the others. */
@@ -253,6 +261,58 @@ function Names({
   );
 }
 
+/** The collections or the plans by name, each with the memory's own number of its rows. */
+function Tracked({
+  of,
+  read,
+  shown,
+}: {
+  of: "collections" | "plans";
+  read: Read<CollectionList | Refused> & { again: () => void };
+  shown: number;
+}) {
+  return (
+    <ChipsOf
+      read={read}
+      what={of === "plans" ? "Your plans" : "Your collections"}
+      chips={(value) => {
+        if (refused(value)) return null;
+        if (value.collections.length === 0)
+          return (
+            value.partial && (
+              <p className={styles.note}>
+                Some could not be read, so this may not be all of your {of}.
+              </p>
+            )
+          );
+        const all = [...value.collections].sort((a, b) => a.title.localeCompare(b.title, "en"));
+        return (
+          <Chips
+            icon={of === "plans" ? "plan" : "table"}
+            chips={all.slice(0, shown).map(({ id, title, count: number }) => ({
+              key: id,
+              icon: "table",
+              name: title,
+              href: collectionHref(of, id),
+              number,
+            }))}
+            more={
+              (all.length > shown || value.partial) && (
+                <Link
+                  className={styles.more}
+                  href={of === "plans" ? plansHref() : collectionsHref()}
+                >
+                  All {of}
+                </Link>
+              )
+            }
+          />
+        );
+      }}
+    />
+  );
+}
+
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className={styles.group}>
@@ -272,8 +332,8 @@ const PARTS = {
     { icon: "entity", name: "Entities", href: "entities" },
   ],
   tracked: [
-    { icon: "table", name: "Collections", href: null },
-    { icon: "plan", name: "Plans", href: null },
+    { icon: "table", name: "Collections", href: "/collections" },
+    { icon: "plan", name: "Plans", href: "/plans" },
   ],
   guides: [
     { icon: "profile", name: "Profiles", href: "profiles" },
@@ -295,6 +355,7 @@ function PartBox({
   parts: (typeof PARTS)[keyof typeof PARTS];
   className?: string;
 }) {
+  const { collectionsOffered } = useHome();
   return (
     <section className={className}>
       <h3>{title}</h3>
@@ -308,12 +369,22 @@ function PartBox({
               <b>{name}</b>
             </>
           );
-          return href ? (
-            <Link key={name} href={libraryHref(href)}>
+          const tracked = href === "/collections" || href === "/plans";
+          return href && (collectionsOffered || !tracked) ? (
+            <Link
+              key={name}
+              href={
+                href === "/collections"
+                  ? collectionsHref()
+                  : href === "/plans"
+                    ? plansHref()
+                    : libraryHref(href)
+              }
+            >
               {face}
             </Link>
           ) : (
-            // Its own page is still to come, or it is this one.
+            // Its own page is still to come.
             <span key={name}>{face}</span>
           );
         })}
@@ -415,12 +486,21 @@ function usePicture() {
 /** Home's "Library": how the parts of a memory fit together, and the way into each. */
 export default function Library() {
   const [asked, setAsked] = useLibraryPlace("asked", "");
+  const { collectionsOffered } = useHome();
   const { open, shown, box, toggle } = usePicture();
   const notes = useLibraryRead<LibraryCounts>("counts", { of: "note-types" });
   const entities = useLibraryRead<LibraryCounts>("counts", { of: "entity-types" });
   const map = useLibraryRead<LibraryTopics>("topics", {});
   const profiles = useLibraryRead<LibraryPages>("pages", PROFILES);
   const skills = useLibraryRead<LibraryPages>("pages", SKILLS);
+  const collections = useLibraryRead<CollectionList | Refused>(
+    "collections/list",
+    collectionsOffered ? COLLECTIONS : null
+  );
+  const plans = useLibraryRead<CollectionList | Refused>(
+    "collections/list",
+    collectionsOffered ? PLANS : null
+  );
   const folders = foldersOf(entities);
   const nothingSaved =
     notes.state === "live" &&
@@ -453,9 +533,14 @@ export default function Library() {
         </div>
       ) : (
         <>
-          {[notes, entities, map, profiles, skills].some(({ state }) => state === "loading") && (
-            <StillLoading />
-          )}
+          {[
+            notes,
+            entities,
+            ...(collectionsOffered ? [collections, plans] : []),
+            map,
+            profiles,
+            skills,
+          ].some(({ state }) => state === "loading") && <StillLoading />}
           <div className={styles.groups}>
             <Group title="Comes in">
               <div className={styles.part}>
@@ -519,6 +604,23 @@ export default function Library() {
                 />
               </div>
             </Group>
+            {collectionsOffered && (
+              <Group title="Tracked">
+                <div className={styles.part}>
+                  <RowHead
+                    icon="table"
+                    title="Collections"
+                    line="what you keep a list of"
+                    href={collectionsHref()}
+                  />
+                  <Tracked of="collections" read={collections} shown={9} />
+                </div>
+                <div className={styles.part}>
+                  <RowHead icon="plan" title="Plans" line="what comes next" href={plansHref()} />
+                  <Tracked of="plans" read={plans} shown={6} />
+                </div>
+              </Group>
+            )}
             <Group title="Guides your apps">
               <div className={styles.part}>
                 <RowHead

@@ -19,6 +19,7 @@ import { MonthlyUpdateEmail } from "./home-monthly-update";
 import { BILLING_FAILED, PageNotices } from "./home-notices";
 import { useHome } from "./home-provider";
 import { Row, RowButton } from "./home-rows";
+import { behindHash } from "./library-name";
 import pages from "./home-pages.module.css";
 
 const TenantLockHome = dynamic(
@@ -60,7 +61,7 @@ function PaneRow({
   // A store, not a first value: the router writes the address only after it has drawn the page.
   const named = useSyncExternalStore(
     onHashChange,
-    () => id !== undefined && window.location.hash === `#${id}`,
+    () => id !== undefined && behindHash() === id,
     () => false
   );
   const [chosen, setOpen] = useState<boolean | null>(null);
@@ -168,7 +169,7 @@ function Panels({ facts }: { facts: HomeFacts }) {
   } = useHome();
   useEffect(() => {
     // Home used to be one page, and links that people hold still name this part of it.
-    if (window.location.hash === `#${HOME_YOUR_DATA_ANCHOR}`)
+    if (behindHash() === HOME_YOUR_DATA_ANCHOR)
       document.getElementById(HOME_YOUR_DATA_ANCHOR)?.scrollIntoView();
   }, []);
   // The banner's own failure shows on Overview, where the banner is.

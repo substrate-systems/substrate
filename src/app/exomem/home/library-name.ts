@@ -16,7 +16,7 @@ function subscribe(listener: () => void) {
  * What stands behind the "#". Next keeps the one that a page was first loaded with, and puts a later
  * one behind it ("#place#person"), so the last one counts. A name holds no "#" of its own.
  */
-const behindHash = (): string => window.location.hash.split("#").at(-1)!;
+export const behindHash = (): string => window.location.hash.split("#").at(-1)!;
 
 function named(): string {
   try {

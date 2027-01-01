@@ -1,3 +1,4 @@
+import { type Ask, everyGroup, everyRow, readPage } from "./collection-reads";
 import { HostedBrowserError, postPrivateJson } from "@/lib/exomem-hosted/hosted-browser";
 import { inMemoryTurn } from "./memory-turn";
 
@@ -6,8 +7,32 @@ export type Read<T> =
   | { state: "failed" }
   | { state: "live"; value: T; at: number };
 
-export type Operation = "counts" | "topics" | "pages" | "page";
+export type Operation =
+  | "counts"
+  | "topics"
+  | "pages"
+  | "page"
+  | `collections/${"list" | "fields" | "number" | keyof typeof GATHERED}`;
 export type Body = Record<string, unknown>;
+
+export type Trail = {
+  of: "collections" | "plans";
+  id: string;
+  /** The question of the table, and where its page on hand stands in the whole. */
+  body: Body;
+  first: number;
+  total: number;
+  ids: (string | null)[];
+  next: string | null;
+  /** The view behind the "#" of the table, for the way back. */
+  from: string;
+};
+
+/** What takes the memory several answers, which the page waits for as one. */
+const GATHERED = { groups: everyGroup, all: everyRow, page: readPage } as const;
+
+/** `all` also takes how far it reads, which every caller of it names. */
+type Gathered = Body & Parameters<typeof everyRow>[1];
 
 export const LOADING = { state: "loading" } as const;
 /** The memory answers a person's apps through the same few places, so Library takes few. */
@@ -24,7 +49,7 @@ export class LibraryStore {
   private readonly watchers = new Map<string, number>();
   private readonly listeners = new Set<() => void>();
   private readonly pending = new Set<string>();
-  private readonly waiting: { key: string; send: (deadline: AbortSignal) => Promise<void> }[] = [];
+  private readonly waiting: { key: string; send: () => Promise<void> }[] = [];
   private running = 0;
   private tenantId: string | null = null;
   /** What the reader had turned to and searched for, by the place in the history. */
@@ -52,7 +77,7 @@ export class LibraryStore {
     if (this.lost || this.pending.has(key) || (held?.state === "live" && !again)) return;
     this.pending.add(key);
     if (held?.state !== "live") this.set(key, LOADING);
-    this.waiting.push({ key, send: (deadline) => this.send(key, operation, body, deadline) });
+    this.waiting.push({ key, send: () => this.send(key, operation, body) });
     this.next();
   }
 
@@ -62,6 +87,12 @@ export class LibraryStore {
 
   keepPlace(place: string, part: string, value: unknown) {
     this.places.set(`${place} ${part}`, value);
+  }
+
+  /** The table that a row was opened from, so that its page can lead on to the next one. */
+  trail: Trail | null = null;
+  follow(trail: Trail | null) {
+    this.trail = trail;
   }
 
   /** The next part that shows this reads it again. */
@@ -84,7 +115,7 @@ export class LibraryStore {
         continue;
       }
       this.running += 1;
-      void inMemoryTurn(turn.send).finally(() => {
+      void turn.send().finally(() => {
         this.running -= 1;
         this.pending.delete(turn.key);
         this.next();
@@ -95,33 +126,55 @@ export class LibraryStore {
   /** The session has ended, or belongs to someone else: what was read goes at once. */
   close() {
     this.lost = true;
+    this.trail = null;
     this.reads.clear();
     this.places.clear();
     this.waiting.length = 0;
     for (const listener of this.listeners) listener();
   }
 
-  private async send(key: string, operation: Operation, body: Body, deadline: AbortSignal) {
-    // It can have waited for its turn since the session ended.
-    if (this.lost) return;
+  private async send(key: string, operation: Operation, body: Body) {
     try {
-      const answer = await postPrivateJson(
-        `/api/evermatter/cloud/library/${operation}`,
-        { ...body, ...(this.tenantId ? { tenantId: this.tenantId } : {}) },
-        "POST",
-        { signal: deadline }
-      );
-      if (this.lost) return;
-      if (answer.state !== "live" || typeof answer.tenantId !== "string") throw new Error();
-      // The first reads leave together and name no account yet, so their answers are compared.
-      if (this.tenantId && answer.tenantId !== this.tenantId) return this.close();
-      this.tenantId = answer.tenantId;
-      this.set(key, { state: "live", value: answer.value, at: Date.now() });
-    } catch (error) {
-      if (this.lost) return;
-      if (error instanceof HostedBrowserError && (error.status === 401 || error.status === 403))
-        this.close();
-      else if (this.reads.get(key)?.state !== "live") this.set(key, { state: "failed" });
+      const gather = operation.replace("collections/", "");
+      const value =
+        operation !== gather && Object.hasOwn(GATHERED, gather)
+          ? await GATHERED[gather as keyof typeof GATHERED](this.ask, body as Gathered)
+          : await this.ask(operation, body);
+      if (!this.lost) this.set(key, { state: "live", value, at: Date.now() });
+    } catch {
+      if (!this.lost && this.reads.get(key)?.state !== "live") this.set(key, { state: "failed" });
     }
   }
+
+  /** One question to the memory. An ended session, or someone else's, closes the store. */
+  readonly ask: Ask = async (operation, body) => {
+    const place = operation.startsWith("collections/") ? operation : `library/${operation}`;
+    try {
+      // What takes several answers takes a place for each, so other parts of Home get their turn.
+      const answer = await inMemoryTurn((deadline) => {
+        // It can have waited for its turn since the session ended.
+        if (this.lost) throw new Error();
+        return postPrivateJson(
+          `/api/evermatter/cloud/${place}`,
+          { ...body, ...(this.tenantId ? { tenantId: this.tenantId } : {}) },
+          "POST",
+          { signal: deadline }
+        );
+      });
+      if (answer.state !== "live" || typeof answer.tenantId !== "string") throw new Error();
+      // The first reads leave together and name no account yet, so their answers are compared.
+      if (this.tenantId && answer.tenantId !== this.tenantId) this.close();
+      if (this.lost) throw new Error();
+      this.tenantId = answer.tenantId;
+      return answer.value;
+    } catch (error) {
+      if (
+        !this.lost &&
+        error instanceof HostedBrowserError &&
+        (error.status === 401 || error.status === 403)
+      )
+        this.close();
+      throw error;
+    }
+  };
 }

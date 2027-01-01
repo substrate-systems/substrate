@@ -18,4 +18,4 @@ The approved design has a Library page that shows how the parts of a memory fit 
 ## Impact
 
 It builds on the viewer's bridge in `add-cloud-memory-viewer` and adds no table and no dependency.
-Collections and plans, previews of files, and the graph with the connections between pages follow in their own changes. Until then, Library links to nothing that has no page yet. The picture names collections, plans and connections as plain words.
+Collections and plans, previews of files, and the graph with the connections between pages follow in their own changes. Until each has its page, Library does not link to it, and the picture names it as a plain word.

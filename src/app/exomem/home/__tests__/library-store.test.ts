@@ -60,7 +60,8 @@ it("sends two reads at once, and none that nobody waits for any more", async () 
 });
 
 it("sends nothing that waited behind other parts of Home when the session ends", async () => {
-  for (let index = 0; index < 2; index += 1) void readActivity();
+  const other = new LibraryStore();
+  for (const ref of ["x", "y"]) other.ask("page", { ref }).catch(() => {});
   const store = new LibraryStore();
   store.watch(keyOf("a"));
   store.load("page", { ref: "a" });
@@ -68,8 +69,8 @@ it("sends nothing that waited behind other parts of Home when the session ends",
   sent[0].answer(new Response(null, { status: 503 }));
   await settled();
   assert.deepEqual(
-    sent.map(({ operation }) => operation),
-    ["live", "live"]
+    sent.map(({ body }) => body.ref),
+    ["x", "y"]
   );
 });
 
@@ -87,10 +88,47 @@ it("shares the two places with the other parts of Home that read the memory", as
   assert.deepEqual(names(), ["a", "live"]);
   sent[1].answer(new Response(null, { status: 503 }));
   await settled();
-  assert.deepEqual(names(), ["a", "live", "live"], "a refused read frees its place");
+  assert.deepEqual(names(), ["a", "live", "c"], "the page's own read goes first");
   sent[0].answer(live("first"));
   await settled();
-  assert.deepEqual(names(), ["a", "live", "live", "c"]);
+  assert.deepEqual(names(), ["a", "live", "c", "live"]);
+});
+
+// Catches the news and the live view going on while the page waits for its first part.
+it("reads the page's parts before what stands behind it", async () => {
+  for (let index = 0; index < 3; index += 1) void readActivity();
+  assert.equal(sent.length, 2);
+  const store = new LibraryStore();
+  for (const ref of ["a", "b", "c"]) store.ask("page", { ref }).catch(() => {});
+  const names = () => sent.map(({ operation, body }) => body.ref ?? operation);
+  assert.deepEqual(names(), ["live", "live"]);
+  for (const place of [0, 1]) sent[place].answer(live("read"));
+  await settled();
+  assert.deepEqual(names(), ["live", "live", "a", "b"]);
+  sent[2].answer(live("read"));
+  await settled();
+  sent[3].answer(live("read"));
+  await settled();
+  assert.deepEqual(names(), ["live", "live", "a", "b", "c", "live"]);
+});
+
+// Catches a download of many parts that keeps its place until the last one.
+it("gives other parts of Home their turn between two questions of one read", async () => {
+  const store = new LibraryStore();
+  const first = store
+    .ask("collections/rows", { part: 1 })
+    .then(() => store.ask("collections/rows", { part: 2 }));
+  for (const ref of ["a", "b"]) store.ask("page", { ref }).catch(() => {});
+  const names = () => sent.map(({ body }) => body.part ?? body.ref);
+  assert.deepEqual(names(), [1, "a"]);
+  sent[0].answer(live("the first part"));
+  await settled();
+  assert.deepEqual(names(), [1, "a", "b"]);
+  sent[1].answer(live("a page"));
+  await settled();
+  assert.deepEqual(names(), [1, "a", "b", 2]);
+  sent[3].answer(live("the second part"));
+  assert.equal(await first, "the second part");
 });
 
 it("keeps what it read, reads it once, and keeps it when a later read fails", async () => {
