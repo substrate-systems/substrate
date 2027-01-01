@@ -712,6 +712,8 @@ async function callHomeTool(
       (call.name === "read_page" ||
       call.name === "query_records" ||
       call.name === "query_plan_items" ||
+      // The notes of twenty releases, each of them several times in one answer.
+      (call.name === "read_instructions" && call.arguments.section === "whats_new") ||
       (call.name === "inspect_memory" && call.arguments.operation === "graph.map")
         ? 1024 * 1024
         : MAX_CELL_ANSWER_BYTES);

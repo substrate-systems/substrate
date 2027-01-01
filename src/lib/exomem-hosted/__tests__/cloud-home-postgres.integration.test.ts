@@ -1409,6 +1409,23 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.deepEqual(cell.calls[0]!.arguments, { profile: "compact", section: "whats_new" });
     });
 
+    it("still shows What's new when the notes of all releases are long together", async () => {
+      const alice = await owner();
+      const text = "A sentence about one change. ".repeat(6);
+      const cell = whatsNewCell(
+        "1.20.0",
+        Array.from({ length: 20 }, (_, release) => ({
+          version: `1.${20 - release}.0`,
+          released_on: "2099-01-01",
+          notes: Array<string>(50).fill(text),
+          items: Array(50).fill({ title: "One change", text, group: "find" }),
+        }))
+      );
+      const view = await getWhatsNew(alice, cell.fetchCell);
+      assert.equal(view.state, "live");
+      assert.equal((view.releases as unknown[]).length, 20);
+    });
+
     it("shows an owner with no dismissal only releases dated after the day the cell was created", async () => {
       const alice = await owner();
       // 23:30 UTC: the creation day is the UTC day whatever zone the database session uses.
