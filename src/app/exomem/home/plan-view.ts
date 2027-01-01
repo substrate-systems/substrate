@@ -60,21 +60,23 @@ export function planItem(row: Row, today: string): PlanItem {
   // A plan can have a field of its own for a deadline, beside the days in which the work is planned.
   const end = dayOf(values.window_end);
   const due = dayOf(values.due);
-  const to = end ?? due;
-  const first = end && due && due < end ? due : to;
-  const by = end && due && due !== end ? `, by ${sayDay(due, today)}` : "";
+  const first = end && due ? (due < end ? due : end) : (end ?? due);
+  /** The days of the window, and a deadline on another day after them. */
+  const say = (window: string) =>
+    [window, due && due !== end && `by ${sayDay(due, today)}`].filter(Boolean).join(", ");
   const as = (standing: Standing, when = ""): PlanItem => ({
     row,
     title: text(values.title) || "Without a name",
     standing,
     when,
-    from,
-    to,
+    // Only the window has a length. Without one, the deadline is a day of its own.
+    from: from ?? (end ? null : due),
+    to: end ?? from ?? due,
     unsure,
   });
   // An area only gathers items. It has no state, and nobody finishes it.
   if (values.kind === "area") return as("area");
-  if (status === "completed") return as("done", to ? sayDay(to, today) : "");
+  if (status === "completed") return as("done", first ? sayDay(end ?? first, today) : "");
   if (status === "cancelled") return as("dropped");
   // A memory can have statuses of its own, and Home does not know which of them are finished.
   const said = valueWord(status, { type: "enum", unit: null });
@@ -87,10 +89,10 @@ export function planItem(row: Row, today: string): PlanItem {
   if (status === "waiting" || status === "blocked")
     return as("wait", first ? `by ${sayDay(first, today)}` : "");
   if (status === "active" || (from && from <= today))
-    return as("now", to ? (to === today ? "today" : `until ${sayDay(to, today)}`) + by : "");
-  if (from && to && from !== to)
-    return as("next", `${sayDay(from, today)} to ${sayDay(to, today)}${by}`);
-  if (from) return as("next", sayDay(from, today) + by);
+    return as("now", say(end ? (end === today ? "today" : `until ${sayDay(end, today)}`) : ""));
+  if (from && end && from !== end)
+    return as("next", say(`${sayDay(from, today)} to ${sayDay(end, today)}`));
+  if (from) return as("next", say(sayDay(from, today)));
   if (first) return as("next", `by ${sayDay(first, today)}`);
   return as(status === "candidate" ? "idea" : "none");
 }

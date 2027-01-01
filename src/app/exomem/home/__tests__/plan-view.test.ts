@@ -41,6 +41,10 @@ it("an item stands where its state and its days put it", () => {
   // The first of the two that passes counts.
   assert.deepEqual(stands({ window_end: "2026-11-01", due: "2026-10-05" })[0], "late");
   assert.deepEqual(stands({ window_end: "2026-10-05", due: "2026-11-01" })[0], "late");
+  const start = { window_start: "2026-10-14" };
+  assert.deepEqual(stands({ ...start, due: "2026-10-16" }), ["next", "14 Oct, by 16 Oct"]);
+  assert.deepEqual(stands({ ...start, due: "2026-10-13" }), ["next", "14 Oct, by tomorrow"]);
+  assert.deepEqual(stands({ status: "active", due: "2026-10-16" }), ["now", "by 16 Oct"]);
   // A deadline beside the window never changes the days that the window shows.
   const both = { ...days("2026-10-14", "2026-10-20") };
   assert.deepEqual(stands({ ...both, due: "2026-10-16" }), ["next", "14 Oct to 20 Oct, by 16 Oct"]);
