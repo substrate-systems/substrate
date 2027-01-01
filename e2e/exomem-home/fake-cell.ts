@@ -85,6 +85,7 @@ type LibraryPage = {
 function searchLibrary(pages: LibraryPage[], args: Record<string, unknown>) {
   const filters = JSON.stringify(args.filters ?? {});
   const kind = /entity_type":\{"\$eq":"([^"]+)"/.exec(filters)?.[1];
+  const until = /"\$lte":"([^"]+)"/.exec(filters)?.[1];
   const has = (list: unknown, value?: string) =>
     !Array.isArray(list) || (value !== undefined && list.includes(value));
   const found = pages.filter(
@@ -92,15 +93,21 @@ function searchLibrary(pages: LibraryPage[], args: Record<string, unknown>) {
       has(args.types, page.type) &&
       has(args.file_types, page.media_type) &&
       (!args.tags || page.tags?.includes("evidence")) &&
-      (!filters.includes("$not") || !page.tags?.includes("evidence")) &&
+      (!filters.includes('"$contains":"evidence"') || !page.tags?.includes("evidence")) &&
+      (!filters.includes('"page.type":{"$eq":"source"}') || page.type !== "source") &&
+      (!until || page.updated <= until) &&
+      // No invented page names a topic of its own.
+      !filters.includes("page.frontmatter:/topics") &&
       (!kind || page.entity_type === kind) &&
       (!args.projects || page.projects?.some((key) => has(args.projects, key))) &&
       `${page.title} ${page.excerpt ?? ""}`.toLowerCase().includes(String(args.query).toLowerCase())
   );
+  // One question ranks 100 pages, however many there are.
+  const ranked = found.slice(0, 100);
   const from = Number(args.more ?? 0);
   const to = from + Number(args.limit);
   return {
-    hits: found.slice(from, to).map(({ id, type, title, updated, excerpt, path, media_type }) => ({
+    hits: ranked.slice(from, to).map(({ id, type, title, updated, excerpt, path, media_type }) => ({
       id,
       type,
       title,
@@ -108,7 +115,8 @@ function searchLibrary(pages: LibraryPage[], args: Record<string, unknown>) {
       excerpt,
       ...(args.detail === "full" && { path, media_type }),
     })),
-    ...(to < found.length && { continuation: String(to), more_may_match: true }),
+    ...(to < ranked.length && { continuation: String(to) }),
+    ...(to < found.length && { more_may_match: true }),
   };
 }
 

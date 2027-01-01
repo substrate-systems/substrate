@@ -17,6 +17,7 @@ import {
   nameListTitle,
 } from "./library-kinds";
 import { Find, ListPlaceholder, OutOfReach, PageList, StillLoading } from "./library-parts";
+import { useLibraryName } from "./library-name";
 import { useLibraryRead } from "./library-reads";
 import styles from "./home-library.module.css";
 
@@ -24,32 +25,54 @@ const LIBRARY = { href: libraryHref(), title: "Library" };
 
 /** "All" and the parts of a kind, as links, so that each has its address. */
 function Tabs({
-  group,
-  part,
+  all,
+  current,
   parts,
 }: {
-  group: string;
-  part?: string;
-  parts: { key: string; name: string; number?: number | null }[];
+  all: string;
+  /** The part that the page shows, or none for all of them. */
+  current?: string;
+  parts: { key: string; href: string; name: string; number?: number | null }[];
 }) {
   return (
     <nav className={styles.tabs} aria-label="Kinds">
-      {[{ key: "", name: "All", number: null }, ...parts].map(({ key, name, number }) => (
-        <Link
-          key={key}
-          href={libraryHref(key ? `${group}/${key}` : group)}
-          aria-current={(part ?? "") === key ? "page" : undefined}
-        >
-          {name}
-          {number ? <small>{count(number)}</small> : null}
-        </Link>
-      ))}
+      {[{ key: "", href: all, name: "All", number: null }, ...parts].map(
+        ({ key, href, name, number }) => {
+          const words = (
+            <>
+              {name}
+              {number ? <small>{count(number)}</small> : null}
+            </>
+          );
+          const here = (current ?? "") === key ? "page" : undefined;
+          // From one name to the next on the same page is the browser's own step.
+          return current && href.includes("#") ? (
+            <a key={key} href={href.slice(href.indexOf("#"))} aria-current={here}>
+              {words}
+            </a>
+          ) : (
+            <Link key={key} href={href} aria-current={here}>
+              {words}
+            </Link>
+          );
+        }
+      )}
     </nav>
   );
 }
 
 function OneKind({ address, kind }: { address: readonly string[]; kind: Kind }) {
   const [group, part] = address;
+  const { view } = kind;
+  /** What the memory calls this view by. */
+  const key =
+    view.of === "type"
+      ? view.type
+      : view.of === "entities"
+        ? view.kind
+        : "key" in view
+          ? view.key
+          : null;
   const [asked, setAsked] = useState("");
   const notes = useLibraryRead<LibraryCounts>("counts", { of: "note-types" });
   const entities = useLibraryRead<LibraryCounts>("counts", { of: "entity-types" });
@@ -57,7 +80,6 @@ function OneKind({ address, kind }: { address: readonly string[]; kind: Kind }) 
     "topics",
     kind.view.of === "topic" || kind.view.of === "project" ? {} : null
   );
-  const { view } = kind;
   const total =
     view.of === "type"
       ? countOf(notes, view.type)
@@ -68,20 +90,19 @@ function OneKind({ address, kind }: { address: readonly string[]; kind: Kind }) 
         : null;
   // A name that the memory gives, over the one that the address spells.
   const named =
-    map.state === "live" && (group === "topics" || group === "projects")
-      ? map.value[group].find(({ key }) => key === part)?.title
-      : [notes, entities].flatMap((read) =>
-          read.state === "live"
-            ? read.value.entries.filter(({ key }) => key === (part ?? group))
-            : []
-        )[0]?.label;
-  const title =
     view.of === "topic" || view.of === "project"
-      ? (named ?? kind.title)
-      : view.of === "type" || (view.of === "entities" && view.kind)
-        ? view.of === "type" && ["profile", "skill"].includes(view.type)
-          ? kind.title
-          : kindWord(part ?? group, true, named)
+      ? map.state === "live" &&
+        map.value[view.of === "topic" ? "topics" : "projects"].find((entry) => entry.key === key)
+          ?.title
+      : [notes, entities].flatMap((read) =>
+          read.state === "live" ? read.value.entries.filter((entry) => entry.key === key) : []
+        )[0]?.label;
+  const title = !named
+    ? kind.title
+    : view.of === "topic" || view.of === "project"
+      ? named
+      : key && !["profile", "skill"].includes(key)
+        ? kindWord(key, true, named)
         : kind.title;
   return (
     <>
@@ -100,14 +121,15 @@ function OneKind({ address, kind }: { address: readonly string[]; kind: Kind }) 
       <Find label={`Find in ${title}`} onFind={setAsked} />
       {view.of === "entities" && entities.state === "live" && (
         <Tabs
-          group="entities"
-          part={part}
+          all={libraryHref("entities")}
+          current={view.kind}
           parts={entities.value.entries
             .filter((entry) => entry.count !== 0)
             .sort((a, b) => (b.count ?? 0) - (a.count ?? 0))
-            .map(({ key, label, count: number }) => ({
-              key,
-              name: kindWord(key, true, label),
+            .map(({ key: part, label, count: number }) => ({
+              key: part,
+              href: libraryHref("entity", part),
+              name: kindWord(part, true, label),
               number,
             }))}
         />
@@ -115,9 +137,13 @@ function OneKind({ address, kind }: { address: readonly string[]; kind: Kind }) 
       {view.of === "entities" && entities.state !== "live" && <div className={styles.tabs} />}
       {kind.look === "tiles" && (
         <Tabs
-          group={group}
-          part={part}
-          parts={FILE_KINDS.map((key) => ({ key, name: kindWord(key, true) }))}
+          all={libraryHref(group)}
+          current={part}
+          parts={FILE_KINDS.map((file) => ({
+            key: file,
+            href: libraryHref(`${group}/${file}`),
+            name: kindWord(file, true),
+          }))}
         />
       )}
       <PageList
@@ -128,6 +154,7 @@ function OneKind({ address, kind }: { address: readonly string[]; kind: Kind }) 
         folders={foldersOf(entities)}
         total={total}
         what={title}
+        empty={view.of === "topic" ? "No page names this topic itself." : undefined}
       />
     </>
   );
@@ -193,7 +220,10 @@ function NamePart({
     <>
       {names.map(({ key, title, description }) => (
         <li key={key}>
-          <Link href={libraryHref(`${list}/${key}`)} className={`${styles.row} ${styles.signed}`}>
+          <Link
+            href={libraryHref(list === "topics" ? "topic" : "project", key)}
+            className={`${styles.row} ${styles.signed}`}
+          >
             <KindIcon kind={list === "topics" ? "topic" : "project"} />
             <span className={styles.rowText}>
               {title}
@@ -219,13 +249,21 @@ function NamePart({
   );
 }
 
-/** One kind of page, or every topic or project. The address was checked on the server. */
+/** One kind of page, or every topic or project. The server checked the address, not the name. */
 export default function LibraryKind({ address }: { address: readonly string[] }) {
-  const kind = kindAt(address);
-  if (kind === null) return null;
+  const name = useLibraryName();
+  if (name === null) return null;
+  const kind = kindAt(address, name);
+  if (kind === null)
+    return (
+      <>
+        <PageHead page="library" title="Library" through={[LIBRARY]} />
+        <p className={styles.empty}>This address names nothing in your Library.</p>
+      </>
+    );
   return typeof kind === "string" ? (
     <NameListPage list={kind} />
   ) : (
-    <OneKind key={address.join("/")} address={address} kind={kind} />
+    <OneKind key={`${address.join("/")}#${name}`} address={address} kind={kind} />
   );
 }

@@ -5,6 +5,7 @@ import { PageHead } from "./home-frame";
 import { Grey, Line } from "./home-placeholders";
 import { kindAt, libraryHref, nameListTitle } from "./library-kinds";
 import { ListPlaceholder } from "./library-parts";
+import { useLibraryName } from "./library-name";
 import styles from "./home-library.module.css";
 
 /** The groups of Library: how many rows each has is known before anything is read. */
@@ -47,6 +48,7 @@ function GroupsPlaceholder() {
 /** What stands on a page of Library until Home knows whose it is: its title, and its shape. */
 export function LibraryLoading() {
   const segments = (useSelectedLayoutSegments() ?? []).flatMap((part) => part.split("/"));
+  const name = useLibraryName();
   const library = { href: libraryHref(), title: "Library" };
   if (segments[0] === "page")
     return (
@@ -55,7 +57,7 @@ export function LibraryLoading() {
         <ListPlaceholder first look="rows" />
       </>
     );
-  const kind = segments.length > 1 ? kindAt(segments.slice(1).map(decodeURIComponent)) : null;
+  const kind = segments.length > 1 ? kindAt(segments.slice(1), name ?? "") : null;
   if (kind === null)
     return (
       <>

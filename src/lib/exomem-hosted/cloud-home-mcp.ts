@@ -258,7 +258,7 @@ export type LibraryFilters = {
   tags?: string[];
   file_types?: string[];
   projects?: string[];
-  filters?: Record<string, Record<string, unknown>>;
+  filters?: Record<string, unknown>;
 };
 
 // The tools that a memory server lists, with fixed arguments. It refuses every other name.
@@ -925,7 +925,28 @@ async function readCloudHomeActivity(
     },
     dependencies
   );
-  return read.state === "live" ? { state: "live", ...read.value } : read;
+  if (read.state !== "live") return read;
+  const own = await homeGrants(principal, read.value.events);
+  // What the owner reads in Home is not an app that recalls.
+  const events = read.value.events.filter(({ app_id }) => !app_id || !own.has(app_id));
+  return { state: "live", ...read.value, events };
+}
+
+/** Home's own logins among the apps that these events name. */
+async function homeGrants(
+  principal: CloudHomePrincipal,
+  events: readonly { app_id?: string | null }[]
+): Promise<ReadonlySet<string>> {
+  const named = [...new Set(events.flatMap(({ app_id }) => app_id ?? []))];
+  if (named.length === 0) return new Set();
+  const { rows } = await executeExomemSql`
+    SELECT oauth_grant.id FROM exomem_oauth_grants AS oauth_grant
+    JOIN exomem_oauth_clients AS client ON client.id = oauth_grant.client_id
+    WHERE oauth_grant.tenant_id = ${principal.tenantId}::uuid
+      AND client.admission_mode = 'first_party'
+      AND oauth_grant.id = ANY(${named}::uuid[])
+  `;
+  return new Set((rows as { id: string }[]).map(({ id }) => id));
 }
 
 /**

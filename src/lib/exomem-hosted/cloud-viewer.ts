@@ -126,11 +126,13 @@ const PageHit = z
   });
 // A rule can withhold a page from this person. Its entry names no page and is not shown.
 const WithheldHit = z.looseObject({ withheld: z.literal(true) }).transform(() => null);
+/** The most results that one read asks for. */
+const FULL_ANSWER = 25;
 export const SearchAnswer = z
   .object({
     result: z.object({
       // The server fills free places with the entries of withheld pages.
-      hits: z.array(z.union([WithheldHit, PageHit])).max(25),
+      hits: z.array(z.union([WithheldHit, PageHit])).max(FULL_ANSWER),
       continuation: z.string().nullish(),
       // One sentence for an assistant. It is there when the server could not search everything.
       notice: z.string().nullish(),
@@ -143,8 +145,9 @@ export const SearchAnswer = z
     continuation: result.continuation ?? null,
     // A ranking that changed between two pages may repeat a match or miss one.
     partial: Boolean(result.notice) || result.list_changed === true || result.hits.includes(null),
-    // The server's ranking ended before the matches did, and no call can show the rest.
-    cutOff: result.more_may_match === true && !result.continuation,
+    // The server's ranking ended before the matches did, and this question cannot show the rest.
+    // A full answer that does not say whether there are more is not taken for the last one.
+    cutOff: !result.continuation && (result.more_may_match ?? result.hits.length === FULL_ANSWER),
   }));
 export type ViewerSearch = z.infer<typeof SearchAnswer>;
 // A read of part of a page names it by title and id, without its path.
@@ -219,7 +222,10 @@ export const PageRef = z
   .min(1)
   .max(4096)
   .refine(
-    (ref) => /^(evermatter|exomem):\/\/memory\//.test(ref) || !/^[a-z][a-z0-9+.-]*:/i.test(ref)
+    (ref) =>
+      // The server strips the ends of an address before it reads it, so they hold nothing here.
+      !/^\s|\s$|\p{Cc}/u.test(ref) &&
+      (/^(evermatter|exomem):\/\/memory\//.test(ref) || !/^[a-z][a-z0-9+.-]*:/i.test(ref))
   );
 const ReadBody = z.strictObject({ tenantId: z.uuid(), ref: PageRef });
 type ViewerOperation = "map" | "search" | "read";
@@ -262,6 +268,8 @@ export async function handleOwnedRead<Body extends OwnedBody>(
     surface: "viewer" | "library";
     operation: string;
     enabled: boolean;
+    /** For a switch that is on for some accounts only. */
+    enabledFor?: (tenantId: string) => boolean;
     body: z.ZodType<Body>;
     call: (body: Body) => CloudViewerToolCall;
     answer: z.ZodType;
@@ -269,9 +277,11 @@ export async function handleOwnedRead<Body extends OwnedBody>(
   dependencies: CloudHomeDependencies = {}
 ): Promise<Response> {
   try {
-    if (!read.enabled)
-      throw new ExomemHostedError({ code: "NOT_FOUND", status: 404, message: "not found" });
+    const hidden = () =>
+      new ExomemHostedError({ code: "NOT_FOUND", status: 404, message: "not found" });
+    if (!read.enabled) throw hidden();
     const session = await resolveExomemSession(request);
+    if (read.enabledFor && !read.enabledFor(session.tenantId)) throw hidden();
     validateMutationRequest(request, session);
     const parsed = read.body.safeParse(await readBoundedJsonRequest(request, 24 * 1024));
     if (!parsed.success) throw exomemErrors.invalidRequest();

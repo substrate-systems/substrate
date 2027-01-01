@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { cloudLibraryEnabled } from "@/lib/exomem-hosted/cloud-library";
 import { statusPageUrl } from "@/lib/exomem-hosted/status-page-url";
 import { RecoveryHome } from "../../../_factors/recovery-home";
-import { homeEntry } from "../../home-entry";
+import { homeEntry, libraryOpen } from "../../home-entry";
 import OnePage from "../../home-library-page";
 import { pageRef } from "../../library-kinds";
 
@@ -18,8 +17,8 @@ export const metadata: Metadata = {
 
 export default async function OneSavedPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  if (!cloudLibraryEnabled() || pageRef(id) === null) notFound();
   const session = await homeEntry();
+  if (!libraryOpen(session) || pageRef(id) === null) notFound();
   return session.kind === "recovery" ? (
     <RecoveryHome statusPageUrl={statusPageUrl()} />
   ) : (

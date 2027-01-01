@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/exomem/Button";
 import type { LibraryPages, LibraryView } from "@/lib/exomem-hosted/cloud-library";
-import { count } from "./home-format";
+import { type Clock, count } from "./home-format";
 import { Grey, Line } from "./home-placeholders";
 import { useHome } from "./home-provider";
 import { KindIcon } from "./library-icon";
@@ -17,6 +17,7 @@ import {
   type Kind,
 } from "./library-kinds";
 import { useLibraryRead } from "./library-reads";
+import { FIRST_STEP, type Step, type Turned, turned } from "./library-steps";
 import styles from "./home-library.module.css";
 
 type Hit = LibraryPages["hits"][number];
@@ -303,8 +304,6 @@ export function ListPlaceholder({ look, first }: { look: Look; first?: boolean }
   );
 }
 
-const PAGE_SIZE = 25;
-
 /**
  * The pages of one view, the last changed first. The memory gives the next ones by a mark in its
  * answer, so the way forward grows with each step and the way back needs no new read.
@@ -328,25 +327,29 @@ export function PageList({
   what: string;
   empty?: string;
 }) {
-  const [marks, setMarks] = useState<string[]>([]);
-  const mark = marks.at(-1);
+  const [steps, setSteps] = useState<Step[]>([]);
+  const step = steps.at(-1) ?? FIRST_STEP;
   const read = useLibraryRead<LibraryPages>(
     "pages",
-    { view, ...(query && { query }), ...(mark && { continuation: mark }) },
-    { refresh: marks.length === 0 }
+    {
+      view,
+      ...(query && { query }),
+      ...(step.continuation && { continuation: step.continuation }),
+      ...(step.until && { until: step.until }),
+    },
+    { refresh: steps.length === 0 }
   );
   const box = useRef<HTMLDivElement>(null);
   /** To another page of the list: the eye and the keyboard go to where it begins. */
-  const turn = (to: string[]) => {
-    setMarks(to);
+  const turn = (to: Step[]) => {
+    setSteps(to);
     box.current?.focus({ preventScroll: true });
     box.current?.scrollIntoView({ block: "start" });
   };
-  const next = read.state === "live" ? read.value.continuation : null;
-  const hits = read.state === "live" ? read.value.hits : [];
-  const first = marks.length * PAGE_SIZE + 1;
-  const last = first + hits.length - 1;
-  const known = read.state === "live" && !read.value.partial && total !== null && total >= last;
+  const page = read.state === "live" ? turned(step, read.value, { query, total }) : null;
+  const next = page?.next ?? null;
+  const last = page && step.before !== null ? step.before + page.hits.length : null;
+  const known = total !== null && last !== null && total >= last && !query;
   return (
     <div
       ref={box}
@@ -365,35 +368,36 @@ export function PageList({
         <OutOfReach what={what} again={read.again} />
       ) : (
         <LivePart
-          read={read.value}
+          page={page!}
+          partial={read.value.partial}
           look={look}
           folders={folders}
           none={query ? "Nothing found." : empty}
         />
       )}
-      {(marks.length > 0 || next) && (
+      {(steps.length > 0 || next) && (
         <nav className={styles.pager} aria-label="Pages of this list">
           <button
             type="button"
             aria-label="Previous page"
-            disabled={marks.length === 0}
-            onClick={() => turn(marks.slice(0, -1))}
+            disabled={steps.length === 0}
+            onClick={() => turn(steps.slice(0, -1))}
           >
             <Arrow back />
           </button>
-          <span aria-current="page">{count(marks.length + 1)}</span>
+          <span aria-current="page">{count(steps.length + 1)}</span>
           <button
             type="button"
             aria-label="Next page"
             disabled={!next}
-            onClick={() => next && turn([...marks, next])}
+            onClick={() => next && turn([...steps, next])}
           >
             <Arrow />
           </button>
-          {hits.length > 0 && (
+          {last !== null && page!.hits.length > 0 && (
             <span className={styles.small}>
-              {count(first)} to {count(last)}
-              {known && !query && ` of ${count(total)}`}
+              {count(step.before! + 1)} to {count(last)}
+              {known && ` of ${count(total)}`}
             </span>
           )}
         </nav>
@@ -403,33 +407,46 @@ export function PageList({
 }
 
 function LivePart({
-  read: { hits, partial, cutOff },
+  page: { hits, lacks },
+  partial,
   look,
   folders,
   none,
 }: {
-  read: LibraryPages;
+  page: Turned;
+  partial: boolean;
   look: Look;
   folders: Folders;
   none: string;
 }) {
+  const { clock } = useHome();
   return (
     <>
       {/* The room of the waiting line, so that the list stands where its grey stood. */}
       <p className={styles.late} role="status">
         {partial
           ? "Some pages could not be read, so this list may be incomplete."
-          : cutOff
+          : lacks === "narrower"
             ? "More may match. Try a narrower phrase."
-            : ""}
+            : lacks === "rest"
+              ? "More is saved than this list can show. Find reaches the rest."
+              : lacks
+                ? `More was changed ${onDay(lacks.day, clock)} than this list can show. Find reaches the rest.`
+                : ""}
       </p>
       {hits.length > 0 ? (
         <Entries hits={hits} look={look} folders={folders} />
       ) : (
-        <p className={styles.empty}>{partial || cutOff ? "Nothing to show here." : none}</p>
+        <p className={styles.empty}>{partial || lacks ? "Nothing to show here." : none}</p>
       )}
     </>
   );
+}
+
+/** "today", "yesterday" or "on 14 June". */
+function onDay(day: string, clock: Clock): string {
+  const word = changedOn(day, clock) ?? day;
+  return /^\d/.test(word) ? `on ${word}` : word;
 }
 
 function Arrow({ back = false }: { back?: boolean }) {

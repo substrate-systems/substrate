@@ -81,37 +81,37 @@ const LIST = { topics: "Topics", projects: "Projects" } as const;
 export type NameList = keyof typeof LIST;
 export const nameListTitle = (list: NameList) => LIST[list];
 
-export const libraryHref = (address = ""): string =>
-  productHref(`/exomem/home/library${address && `/${address}`}`);
+/**
+ * A page of Library. A name that a memory made itself, such as a topic's, stands behind the "#":
+ * that part of an address stays in the browser, so no request and no log carries it.
+ */
+export const libraryHref = (address = "", name?: string): string =>
+  productHref(`/exomem/home/library${address && `/${address}`}`) + (name ? `#${name}` : "");
+
+/** The list of one kind of note. Only the kinds that every memory has are words of an address. */
+export const noteKindHref = (key: string): string =>
+  NOTE_KINDS.includes(key) ? libraryHref(key) : libraryHref("other", key);
+
+/** The lists of which the address says only what they are, and the name behind it which one. */
+const ONE_OF = {
+  topic: { of: "topic", within: { address: "topics", title: "Topics" } },
+  project: { of: "project", within: { address: "projects", title: "Projects" } },
+  entity: { of: "entities", within: { address: "entities", title: "Entities" } },
+  other: { of: "type", within: undefined },
+} as const;
+const isOneOf = (group: string): group is keyof typeof ONE_OF => Object.hasOwn(ONE_OF, group);
+
+/** Whether Library has this address. The server asks; it never sees the name behind it. */
+export const isLibraryAddress = (address: readonly string[]): boolean =>
+  kindAt(address, "name") !== null;
 
 /**
  * What an address under Library shows: a list of names, or a list of pages. The address is the
  * reader's own input, so an unknown one is null, and a kind that a memory lacks lists nothing.
  */
-export function kindAt(address: readonly string[]): NameList | Kind | null {
+export function kindAt(address: readonly string[], name: string): NameList | Kind | null {
   const [group, part, ...rest] = address;
-  if (!group || rest.length > 0 || address.some((step) => !/^[a-z0-9][\w.-]{0,127}$/i.test(step)))
-    return null;
-  if (group === "topics" || group === "projects") {
-    if (part === undefined) return group;
-    return {
-      view: { of: group === "topics" ? "topic" : "project", key: part },
-      title: readable(part),
-      icon: group === "topics" ? "topic" : "project",
-      look: "rows",
-      within: { address: group, title: LIST[group] },
-    };
-  }
-  if (group === "entities")
-    return part === undefined
-      ? { view: { of: "entities" }, title: "Entities", icon: "entity", look: "cards" }
-      : {
-          view: { of: "entities", kind: part },
-          title: kindWord(part, true),
-          icon: part,
-          look: "cards",
-          within: { address: group, title: "Entities" },
-        };
+  if (!group || rest.length > 0) return null;
   if (group === "sources" || group === "evidence" || group === "files") {
     if (part !== undefined && !isFileKind(part)) return null;
     const title = { sources: "Sources", evidence: "Evidence", files: "Files" }[group];
@@ -124,16 +124,37 @@ export function kindAt(address: readonly string[]): NameList | Kind | null {
     };
   }
   if (part !== undefined) return null;
+  if (group === "topics" || group === "projects") return group;
+  if (group === "entities")
+    return { view: { of: "entities" }, title: "Entities", icon: "entity", look: "cards" };
+  if (isOneOf(group)) {
+    if (!/^[a-z0-9][\w.-]{0,127}$/i.test(name)) return null;
+    const { of, within } = ONE_OF[group];
+    return {
+      view:
+        of === "entities"
+          ? { of, kind: name }
+          : of === "type"
+            ? { of, type: name }
+            : { of, key: name },
+      title: of === "topic" || of === "project" ? readable(name) : kindWord(name, true),
+      icon: of === "topic" || of === "project" ? of : name,
+      look: of === "entities" ? "cards" : "rows",
+      within,
+    };
+  }
   if (group === "profiles" || group === "skills") {
     const type = group.slice(0, -1);
     return { view: { of: "type", type }, title: readable(group), icon: type, look: "panels" };
   }
-  return {
-    view: { of: "type", type: group },
-    title: kindWord(group, true),
-    icon: group,
-    look: "rows",
-  };
+  return NOTE_KINDS.includes(group)
+    ? {
+        view: { of: "type", type: group },
+        title: kindWord(group, true),
+        icon: group,
+        look: "rows",
+      }
+    : null;
 }
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;

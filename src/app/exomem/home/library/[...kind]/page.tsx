@@ -1,11 +1,10 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { cloudLibraryEnabled } from "@/lib/exomem-hosted/cloud-library";
 import { statusPageUrl } from "@/lib/exomem-hosted/status-page-url";
 import { RecoveryHome } from "../../../_factors/recovery-home";
-import { homeEntry } from "../../home-entry";
+import { homeEntry, libraryOpen } from "../../home-entry";
 import LibraryKind from "../../home-library-kind";
-import { kindAt } from "../../library-kinds";
+import { isLibraryAddress } from "../../library-kinds";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -18,8 +17,8 @@ export const metadata: Metadata = {
 
 export default async function LibraryKindPage({ params }: { params: Promise<{ kind: string[] }> }) {
   const { kind } = await params;
-  if (!cloudLibraryEnabled() || kindAt(kind) === null) notFound();
   const session = await homeEntry();
+  if (!libraryOpen(session) || !isLibraryAddress(kind)) notFound();
   return session.kind === "recovery" ? (
     <RecoveryHome statusPageUrl={statusPageUrl()} />
   ) : (

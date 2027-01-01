@@ -55,15 +55,15 @@ export default function OnePage({ id }: { id: string }) {
       </>
     );
   const note = read.value;
-  const kind = (note.type === "entity" && note.kind) || note.type || "text";
+  const kind = (note.type === "entity" && note.kind) || note.type;
   const title = shownTitle(note.title);
   const day = changedOn(note.updated, clock);
   return (
     <>
       <PageHead page="library" title={title} through={through} />
       <p className={styles.about}>
-        <KindIcon kind={kind} />
-        <span>{kindWord(kind)}</span>
+        {kind && <KindIcon kind={kind} />}
+        {kind && <span>{kindWord(kind)}</span>}
         {day && <span>changed {day}</span>}
       </p>
       <article className={styles.article}>

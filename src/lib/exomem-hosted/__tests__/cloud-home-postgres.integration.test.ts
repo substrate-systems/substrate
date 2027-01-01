@@ -1285,6 +1285,45 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.deepEqual(cell.calls[0]!.arguments, { profile: "compact", section: "activity" });
     });
 
+    it("leaves the owner's own reading in Home out of what the apps did", async () => {
+      const alice = await owner();
+      let events: unknown[] = [];
+      const live = async () => {
+        const cell = fakeCell(() => ({
+          section: "activity",
+          activity: {
+            since: "2026-10-12T08:00:00Z",
+            as_of: "2026-10-12T09:00:00Z",
+            note_count: 3,
+            events,
+          },
+        }));
+        const response = await handleCloudHomeLiveRequest(
+          browserRequest(alice, "GET", "/api/exomem/cloud/home/live"),
+          { fetchCell: cell.fetchCell, env: ENV }
+        );
+        return (await json(response)).events as { app_id: string }[];
+      };
+      // Home's first call makes its own login; the memory server names that one in its events.
+      await live();
+      const { rows } = await pool.query("SELECT id FROM exomem_oauth_grants WHERE tenant_id = $1", [
+        alice.tenantId,
+      ]);
+      assert.equal(rows.length, 1);
+      const another = "00000000-0000-4000-8000-000000000001";
+      events = [rows[0].id, another].map((app_id) => ({
+        app_id,
+        client: "other",
+        action: "recalled",
+        items: 25,
+        at: "2026-10-12T08:59:30Z",
+      }));
+      assert.deepEqual(
+        (await live()).map(({ app_id }) => app_id),
+        [another]
+      );
+    });
+
     it("reports an older image as outdated and an unanswered call as unreachable, never as empty", async () => {
       const alice = await owner();
       const olderImage = fakeCell((call) =>
@@ -2224,11 +2263,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       const tag = "page.tags";
       const cases = [
         [{ of: "everything" }, {}, "full"],
-        [
-          { of: "newest" },
-          { types: ["insight", "pattern", "research-note", "failure", "entity", "experiment"] },
-          "full",
-        ],
+        [{ of: "newest" }, { filters: { $not: { "page.type": { $eq: "source" } } } }, "full"],
         [{ of: "type", type: "research-note" }, { types: ["research-note"] }, "compact"],
         [{ of: "entities" }, { types: ["entity"] }, "full"],
         [
@@ -2344,6 +2379,46 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.equal(pages.calls[0]!.arguments.more, "previous-page");
     });
 
+    it("carries a list on from a day, beside the view's own filter", async () => {
+      const alice = await owner();
+      const day = { "page.updated": { $lte: "2026-10-12" } };
+      for (const [view, filters] of [
+        [{ of: "type", type: "insight" }, day],
+        [
+          { of: "entities", kind: "person" },
+          { $and: [{ "page.frontmatter:/entity_type": { $eq: "person" } }, day] },
+        ],
+      ]) {
+        const { calls } = await read(alice, "pages", { view, until: "2026-10-12" }, noPages);
+        assert.deepEqual((calls[0]!.arguments as { filters: unknown }).filters, filters);
+      }
+    });
+
+    it("does not take a full answer that says nothing about more for the end of a list", async () => {
+      const alice = await owner();
+      const hits = Array.from({ length: 25 }, (_, number) => ({ id: `page${number}.abcd` }));
+      const body = { view: { of: "everything" } };
+      for (const [result, cutOff] of [
+        [{ hits }, true],
+        [{ hits, more_may_match: false }, false],
+        [{ hits: hits.slice(1) }, false],
+        [{ hits, more_may_match: true, continuation: "next" }, false],
+      ] as const) {
+        const pages = await read(alice, "pages", body, { result });
+        assert.equal((pages.body.value as { cutOff: boolean }).cutOff, cutOff);
+      }
+    });
+
+    it("can be on for one account alone", async () => {
+      const alice = await owner();
+      const bob = await owner();
+      const env = { ...ENV, EXOMEM_CLOUD_LIBRARY_ENABLED: `${alice.tenantId}, another` };
+      const body = { view: { of: "everything" } };
+      assert.equal((await read(alice, "pages", body, noPages, env)).status, 200);
+      const hidden = await read(bob, "pages", body, noPages, env);
+      assert.deepEqual([hidden.status, hidden.calls.length], [404, 0]);
+    });
+
     it("refuses an undeclared field, another account, a foreign origin and a missing CSRF proof without a call", async () => {
       const alice = await owner();
       const bob = await owner();
@@ -2355,6 +2430,11 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         // A brief is no page, and a read of one can write.
         ["page", { ref: "evermatter://brief/example" }, 400],
         ["page", { ref: "skill://example" }, 400],
+        ["page", { ref: " skill://example" }, 400],
+        ["page", { ref: "\u001fskill://example" }, 400],
+        ["page", { ref: "example.page\n" }, 400],
+        ["pages", { ...everything, until: "yesterday" }, 400],
+        ["pages", { ...everything, query: "example", until: "2026-10-12" }, 400],
         ["pages", { ...everything, tool: "create_note" }, 400],
         ["pages", { view: { of: "type", type: "../secret" } }, 400],
         ["pages", { view: { of: "type", type: "insight", tags: ["x"] } }, 400],

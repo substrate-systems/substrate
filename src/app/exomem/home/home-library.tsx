@@ -11,6 +11,7 @@ import {
   FILE_KINDS,
   kindWord,
   libraryHref,
+  noteKindHref,
   NOTE_KINDS,
   pageHref,
   shownTitle,
@@ -49,7 +50,11 @@ const isNote = ({ key, role }: LibraryCounts["entries"][number]) =>
 /** Every page of a note has one kind, so their sum is the number of notes, when all are there. */
 function noteCount(read: Counted): number | null {
   if (read.state !== "live" || !read.value.counted || !read.value.complete) return null;
-  return read.value.entries.filter(isNote).reduce((sum, { count: some }) => sum + (some ?? 0), 0);
+  const counts = read.value.entries.filter(isNote).map(({ count: some }) => some);
+  return counts.reduce<number | null>(
+    (sum, some) => (sum === null || some === null ? null : sum + some),
+    0
+  );
 }
 
 function noteChips(read: LibraryCounts): Chip[] {
@@ -61,7 +66,7 @@ function noteChips(read: LibraryCounts): Chip[] {
       key,
       icon: key,
       name: kindWord(key, true, label),
-      href: libraryHref(key),
+      href: noteKindHref(key),
       number,
     }));
 }
@@ -74,7 +79,7 @@ function entityChips(read: LibraryCounts): Chip[] {
       key,
       icon: key,
       name: kindWord(key, true, label),
-      href: libraryHref(`entities/${key}`),
+      href: libraryHref("entity", key),
       number,
     }));
 }
@@ -221,7 +226,7 @@ function Names({
               key,
               icon,
               name: title,
-              href: libraryHref(`${list}/${key}`),
+              href: libraryHref(icon, key),
             }))}
             more={
               more && (

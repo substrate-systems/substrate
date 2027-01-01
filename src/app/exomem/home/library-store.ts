@@ -76,6 +76,13 @@ export class LibraryStore {
     }
   }
 
+  private lose() {
+    this.lost = true;
+    this.reads.clear();
+    this.waiting.length = 0;
+    for (const listener of this.listeners) listener();
+  }
+
   private async send(key: string, operation: Operation, body: Body) {
     try {
       const answer = await postPrivateJson(`/api/evermatter/cloud/library/${operation}`, {
@@ -84,16 +91,15 @@ export class LibraryStore {
       });
       if (this.lost) return;
       if (answer.state !== "live" || typeof answer.tenantId !== "string") throw new Error();
+      // The first reads leave together and name no account yet, so their answers are compared.
+      if (this.tenantId && answer.tenantId !== this.tenantId) return this.lose();
       this.tenantId = answer.tenantId;
       this.set(key, { state: "live", value: answer.value, at: Date.now() });
     } catch (error) {
       if (this.lost) return;
-      if (error instanceof HostedBrowserError && (error.status === 401 || error.status === 403)) {
-        this.lost = true;
-        this.reads.clear();
-        this.waiting.length = 0;
-        for (const listener of this.listeners) listener();
-      } else if (this.reads.get(key)?.state !== "live") this.set(key, { state: "failed" });
+      if (error instanceof HostedBrowserError && (error.status === 401 || error.status === 403))
+        this.lose();
+      else if (this.reads.get(key)?.state !== "live") this.set(key, { state: "failed" });
     }
   }
 }

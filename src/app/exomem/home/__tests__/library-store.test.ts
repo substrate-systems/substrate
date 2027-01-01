@@ -89,3 +89,18 @@ it("says that a read failed, and drops everything when the session ends", async 
   store.load("page", { ref: "e" });
   assert.equal(sent.length, 4);
 });
+
+it("answers of two accounts never stand together", async () => {
+  const store = new LibraryStore();
+  for (const ref of ["a", "b"]) {
+    store.watch(keyOf(ref));
+    store.load("page", { ref });
+  }
+  sent[0].answer(live("mine", "tenant-a"));
+  await settled();
+  sent[1].answer(live("another's", "tenant-b"));
+  await settled();
+  assert.equal(store.lost, true);
+  assert.equal(store.get(keyOf("a")), undefined);
+  assert.equal(store.get(keyOf("b")), undefined);
+});

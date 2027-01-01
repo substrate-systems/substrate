@@ -25,7 +25,7 @@ export default async function HomeLayout({ children }: { children: ReactNode }) 
           storageOffered={process.env.EXOMEM_CLOUD_STORAGE_ENABLED === "true"}
           statusPageUrl={statusPageUrl()}
           viewerOffered={cloudViewerEnabled()}
-          libraryOffered={cloudLibraryEnabled()}
+          libraryOffered={cloudLibraryEnabled(session.kind === "owner" ? session.tenantId : null)}
         >
           {children}
         </HomeProvider>

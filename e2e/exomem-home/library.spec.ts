@@ -174,6 +174,39 @@ test("one kind is read to its end, and a page opens and leads back", async ({ pa
   await expect(title(page, "Insights")).toBeVisible();
 });
 
+test("a list goes on past the pages that one question gives", async ({ page }) => {
+  const pages = Array.from({ length: 130 }, (_, number) => ({
+    id: `kettle.${1000 + number}`,
+    type: "insight",
+    title: `Kettle note ${number}`,
+    updated: day(number),
+    excerpt: "",
+  }));
+  const counted = LIBRARY["note-types"].entries.map((entry) =>
+    entry.key === "insight" ? { ...entry, count: 130 } : entry
+  );
+  await open(page, {
+    library: {
+      ...LIBRARY,
+      "note-types": { counts: "available", entries: counted },
+      pages,
+    },
+  });
+  await page.goto("/exomem/home/library/insight");
+  await expect(page.getByText("1 to 25 of 130")).toBeVisible();
+  const next = page.getByRole("button", { name: "Next page" });
+  const shown: string[] = [];
+  for (let turns = 0; turns < 8; turns += 1) {
+    const titles = page.getByRole("region", { name: "Insights" }).getByText(/^Kettle note \d+/);
+    await expect(titles.first()).toHaveText(`Kettle note ${shown.length}`);
+    shown.push(...(await titles.allTextContents()));
+    if (await next.isDisabled()) break;
+    await next.click();
+  }
+  expect(shown).toEqual(pages.map(({ title }) => title));
+  await expect(page.getByText(/to 130 of 130/)).toBeVisible();
+});
+
 test("a page of a list that fails leaves the way back", async ({ page }) => {
   const owner = await open(page);
   await page.goto("/exomem/home/library/insight");
@@ -194,6 +227,22 @@ test("entities and files have a page for each kind", async ({ page }) => {
   await expect(title(page, "People")).toBeVisible();
   await expect(page.getByRole("link", { name: /Ada Example/ })).toBeVisible();
   await expect(page.getByRole("link", { name: /Old Mill/ })).toHaveCount(0);
+  // The name of a kind stays in the browser, also over a reload and the way back.
+  await expect(page).toHaveURL(/\/library\/entity#person$/);
+  await page.getByRole("link", { name: "Places 1" }).click();
+  await expect(title(page, "Places")).toBeVisible();
+  await expect(page.getByRole("link", { name: /Old Mill/ })).toBeVisible();
+  await page.reload();
+  await expect(title(page, "Places")).toBeVisible();
+  await page.goBack();
+  await expect(title(page, "People")).toBeVisible();
+  await page.getByRole("link", { name: "All", exact: true }).click();
+  await expect(title(page, "Entities")).toBeVisible();
+
+  await page.goto("/exomem/home/library/topics");
+  await page.getByRole("link", { name: "Paper craft" }).click();
+  await expect(title(page, "Paper craft")).toBeVisible();
+  await expect(page.getByText("No page names this topic itself.")).toBeVisible();
 
   await page.goto("/exomem/home/library/sources");
   await expect(page.getByRole("link", { name: /Kite plan/ })).toBeVisible();

@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { cloudLibraryEnabled } from "@/lib/exomem-hosted/cloud-library";
 import { statusPageUrl } from "@/lib/exomem-hosted/status-page-url";
 import { RecoveryHome } from "../../_factors/recovery-home";
-import { homeEntry } from "../home-entry";
+import { homeEntry, libraryOpen } from "../home-entry";
 import Library from "../home-library";
 
 export const dynamic = "force-dynamic";
@@ -16,8 +15,8 @@ export const metadata: Metadata = {
 };
 
 export default async function LibraryPage() {
-  if (!cloudLibraryEnabled()) notFound();
   const session = await homeEntry();
+  if (!libraryOpen(session)) notFound();
   return session.kind === "recovery" ? (
     <RecoveryHome statusPageUrl={statusPageUrl()} />
   ) : (

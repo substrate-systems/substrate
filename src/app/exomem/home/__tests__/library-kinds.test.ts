@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import {
   changedOn,
+  isLibraryAddress,
   kindAt,
   kindWord,
+  libraryHref,
+  noteKindHref,
   pageHref,
   pageRef,
   plainExcerpt,
@@ -11,25 +14,26 @@ import {
 } from "../library-kinds";
 
 it("an address under Library names a list, or nothing", () => {
-  assert.equal(kindAt(["topics"]), "topics");
-  const view = (...address: string[]) => {
-    const kind = kindAt(address);
+  assert.equal(kindAt(["topics"], ""), "topics");
+  const view = (address: string, name = "") => {
+    const kind = kindAt(address.split("/"), name);
     return kind && typeof kind === "object" ? kind.view : null;
   };
   assert.deepEqual(view("insight"), { of: "type", type: "insight" });
   assert.deepEqual(view("profiles"), { of: "type", type: "profile" });
-  assert.deepEqual(view("entities", "person"), { of: "entities", kind: "person" });
-  assert.deepEqual(view("files", "pdf"), { of: "files", file: "pdf" });
-  assert.deepEqual(view("projects", "river-walk"), { of: "project", key: "river-walk" });
-  for (const unknown of [
-    [],
-    ["files", "exe"],
-    ["insight", "more"],
-    ["projects", "a", "b"],
-    ["../secret"],
-    ["a b"],
-  ])
-    assert.equal(kindAt(unknown), null, unknown.join("/"));
+  assert.deepEqual(view("files/pdf"), { of: "files", file: "pdf" });
+  assert.deepEqual(view("entity", "person"), { of: "entities", kind: "person" });
+  assert.deepEqual(view("project", "river-walk"), { of: "project", key: "river-walk" });
+  assert.deepEqual(view("other", "kite-log"), { of: "type", type: "kite-log" });
+  for (const unknown of ["", "files/exe", "insight/more", "kite-log", "topics/paper-craft"])
+    assert.equal(isLibraryAddress(unknown.split("/")), false, unknown);
+  for (const name of ["", "../secret", "a b"]) assert.equal(kindAt(["topic"], name), null, name);
+});
+
+it("a name that a memory made stands behind the part of an address that is sent", () => {
+  assert.match(libraryHref("topic", "paper-craft"), /\/library\/topic#paper-craft$/);
+  assert.match(noteKindHref("insight"), /\/library\/insight$/);
+  assert.match(noteKindHref("kite-log"), /\/library\/other#kite-log$/);
 });
 
 it("a page's address holds an id and never a path", () => {

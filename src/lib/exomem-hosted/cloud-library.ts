@@ -3,13 +3,19 @@ import type { EnvironmentSource } from "./cloud-config";
 import type { CloudHomeDependencies, LibraryFilters } from "./cloud-home-mcp";
 import { handleOwnedRead, LibraryPageAnswer, PageRef, SearchAnswer } from "./cloud-viewer";
 
-/** Library stays hidden until its reads have answered from a Cloud memory and the page is approved. */
-export function cloudLibraryEnabled(env: EnvironmentSource = process.env): boolean {
-  return env.EXOMEM_CLOUD_LIBRARY_ENABLED?.trim().toLowerCase() === "true";
+/**
+ * Library stays hidden until its reads have answered from a Cloud memory and the page is approved.
+ * The switch is "true" for everyone, or a list of account IDs for a check in those accounts.
+ */
+export function cloudLibraryEnabled(
+  tenantId: string | null,
+  env: EnvironmentSource = process.env
+): boolean {
+  const names = (env.EXOMEM_CLOUD_LIBRARY_ENABLED ?? "").toLowerCase().split(/[\s,]+/);
+  return names.includes("true") || (tenantId !== null && names.includes(tenantId));
 }
 
 const PAGE_SIZE = 25;
-const NEWEST_TYPES = ["insight", "pattern", "research-note", "failure", "entity", "experiment"];
 const FILE_KINDS = [
   "image",
   "pdf",
@@ -46,12 +52,17 @@ const TopicsBody = z.strictObject({
   tenantId: z.uuid().optional(),
   continuation: z.string().min(1).max(16_384).optional(),
 });
-const PagesBody = z.strictObject({
-  tenantId: z.uuid().optional(),
-  view: View,
-  query: z.string().trim().min(1).max(2048).optional(),
-  continuation: z.string().min(1).max(16_384).optional(),
-});
+const PagesBody = z
+  .strictObject({
+    tenantId: z.uuid().optional(),
+    view: View,
+    query: z.string().trim().min(1).max(2048).optional(),
+    continuation: z.string().min(1).max(16_384).optional(),
+    /** Only pages that were last changed on this day or before. */
+    until: z.iso.date().optional(),
+  })
+  // What a search finds is in the order of its match, so a day cannot carry it on.
+  .refine((body) => !(body.query && body.until));
 
 const CountsAnswer = z
   .object({
@@ -129,7 +140,8 @@ function filtersOf(view: LibraryView): LibraryFilters {
     case "everything":
       return {};
     case "newest":
-      return { types: NEWEST_TYPES };
+      // What came in is not written by day; what a person's apps wrote from it is.
+      return { filters: { $not: { "page.type": { $eq: "source" } } } };
     case "type":
       return { types: [view.type] };
     case "entities":
@@ -154,6 +166,14 @@ function filtersOf(view: LibraryView): LibraryFilters {
   }
 }
 
+/** One question lists 100 pages at most; a list goes on from the day where the last one ended. */
+function filtersUntil(view: LibraryView, until?: string): LibraryFilters {
+  const given = filtersOf(view);
+  if (!until) return given;
+  const day = { "page.updated": { $lte: until } };
+  return { ...given, filters: given.filters ? { $and: [given.filters, day] } : day };
+}
+
 type LibraryOperation = "counts" | "topics" | "pages" | "page";
 
 /** Library's four reads through the viewer's owner-bound bridge. */
@@ -165,7 +185,8 @@ export function handleCloudLibraryRequest(
   const shared = {
     surface: "library",
     operation,
-    enabled: cloudLibraryEnabled(dependencies.env),
+    enabled: Boolean((dependencies.env ?? process.env).EXOMEM_CLOUD_LIBRARY_ENABLED?.trim()),
+    enabledFor: (tenantId: string) => cloudLibraryEnabled(tenantId, dependencies.env),
   } as const;
   if (operation === "counts")
     return handleOwnedRead(
@@ -221,7 +242,7 @@ export function handleCloudLibraryRequest(
         name: "search_memory",
         arguments: {
           query: body.query ?? "",
-          ...filtersOf(body.view),
+          ...filtersUntil(body.view, body.until),
           limit: PAGE_SIZE,
           // Only the full answer holds an entity's folder and a file's kind; a list of one type
           // has neither.
