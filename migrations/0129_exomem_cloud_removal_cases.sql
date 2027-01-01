@@ -111,7 +111,11 @@ CREATE TABLE exomem_cloud_removal_cases (
     (state <> 'rolled_back' OR rolled_back_at IS NOT NULL)
     AND (state <> 'closed' OR closed_at IS NOT NULL)
     AND (state <> 'undone' OR undone_at IS NOT NULL)
-  )
+  ),
+  -- A restore ignores a rolled back case. A run has no way back after the item has left the serving cell,
+  -- so such a case never reads as rolled back.
+  CONSTRAINT exomem_cloud_removal_cases_no_late_way_back
+    CHECK (state <> 'rolled_back' OR live_removed_at IS NULL)
 );
 
 -- The running number of the cases, in one row that exists from this migration on, also while there is
@@ -143,8 +147,8 @@ AFTER INSERT OR UPDATE ON exomem_cloud_removal_cases
 FOR EACH ROW EXECUTE FUNCTION exomem_cloud_removal_cases_count();
 
 -- A lost case or a lowered number would let a restore open a copy that holds a removed item. These
--- triggers refuse both, for the owner too. A case that was opened by mistake ends as rolled back, so
--- a wrong refusal costs one row that stays.
+-- triggers refuse to delete a case and to lower the number, for the owner too. A case that was opened by
+-- mistake ends as rolled back, so a wrong refusal costs one row that stays.
 CREATE FUNCTION exomem_cloud_removal_record_kept() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN

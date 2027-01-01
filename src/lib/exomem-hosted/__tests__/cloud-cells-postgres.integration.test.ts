@@ -359,6 +359,14 @@ describe("Exomem Cloud cells schema PostgreSQL integration", { skip: !databaseUr
       ["a closed case without its expiry date", { ...closed, expires_on: null }],
       ["a closed case that keeps the digest", { ...closed, request_digest: randomBytes(32) }],
       ["a rolled back case without its time", { state: "rolled_back" }],
+      [
+        "a way back after the item has left the cell",
+        {
+          state: "rolled_back",
+          rolled_back_at: "2026-03-10T08:00:00Z",
+          live_removed_at: "2026-03-09T09:00:00Z",
+        },
+      ],
       ["an undone case without its time", { ...clean, state: "undone" }],
       ["a start before the approval", { accepted_at: "2026-03-01T09:00:00Z" }],
       ["a volume without its day", { local_volumes_deleted_on: [null] }],

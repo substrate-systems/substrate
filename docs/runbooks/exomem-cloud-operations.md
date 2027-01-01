@@ -2176,14 +2176,23 @@ case or to lower the number. End a case that was opened by mistake as
 `rolled_back`.
 
 Read the cases and the number in one `REPEATABLE READ` transaction, so that they
-belong together. When this database came back from an older backup, load the
-exported cases first. Then raise the number to at least the one in the index of
-the export:
+belong together. When this database came back from an older backup, do the
+following in one transaction, because each loaded row already raises the number:
 
-```sql
-UPDATE exomem_cloud_removal_case_counter
-SET running_number = greatest(running_number, <number of the index>);
-```
+1. Load the exported cases.
+2. Compare the number of rows with the one in the index of the export. Roll back
+   when the table has fewer.
+3. Raise the number to at least the one in the index:
+
+   ```sql
+   UPDATE exomem_cloud_removal_case_counter
+   SET running_number = greatest(running_number, <number of the index>);
+   ```
+
+When you undo migration 0129 by a revert of its code, keep its block in
+`scripts/exomem-cloud-grants.sql` as long as the two tables exist. The script
+first grants `substrate_app` every table of the schema, and that block takes the
+two back.
 
 ## Cell storage deletion
 
