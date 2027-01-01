@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it, mock } from "node:test";
+import { readActivity } from "../home-api";
 import { LibraryStore } from "../library-store";
 
 type Sent = { operation: string; body: Record<string, unknown>; answer: (r: Response) => void };
@@ -7,17 +8,22 @@ let sent: Sent[] = [];
 beforeEach(() => {
   sent = [];
   Object.assign(globalThis, { document: { cookie: "" } });
-  mock.method(globalThis, "fetch", (path: string, options: { body: string }) => {
+  mock.method(globalThis, "fetch", (path: string, options: { body?: string }) => {
     const { promise, resolve } = Promise.withResolvers<Response>();
     sent.push({
       operation: path.split("/").at(-1)!,
-      body: JSON.parse(options.body),
+      body: options.body ? JSON.parse(options.body) : {},
       answer: resolve,
     });
     return promise;
   });
 });
-afterEach(() => {
+afterEach(async () => {
+  // All of Home shares the places, so a read without its answer would keep one from the next test.
+  for (let index = 0; index < sent.length; index += 1) {
+    sent[index].answer(Response.json({}));
+    await settled();
+  }
   mock.restoreAll();
   Reflect.deleteProperty(globalThis, "document");
 });
@@ -50,6 +56,28 @@ it("sends three reads at once, and none that nobody waits for any more", async (
   sent[1].answer(live("second"));
   await settled();
   assert.equal(sent.at(-1)!.body.ref, "d");
+});
+
+// Catches each part of Home keeping its own count: together they asked for more than the memory has
+// places for, and the last ones were refused.
+it("shares the three places with the other parts of Home that read the memory", async () => {
+  const store = new LibraryStore();
+  for (const ref of ["a", "b"]) {
+    store.watch(keyOf(ref));
+    store.load("page", { ref });
+  }
+  void readActivity();
+  void readActivity();
+  store.watch(keyOf("c"));
+  store.load("page", { ref: "c" });
+  const names = () => sent.map(({ operation, body }) => body.ref ?? operation);
+  assert.deepEqual(names(), ["a", "b", "live"]);
+  sent[2].answer(new Response(null, { status: 503 }));
+  await settled();
+  assert.deepEqual(names(), ["a", "b", "live", "live"], "a refused read frees its place");
+  sent[0].answer(live("first"));
+  await settled();
+  assert.deepEqual(names(), ["a", "b", "live", "live", "c"]);
 });
 
 it("keeps what it read, reads it once, and keeps it when a later read fails", async () => {
