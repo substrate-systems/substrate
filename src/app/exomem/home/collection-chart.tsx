@@ -400,7 +400,7 @@ const press = ({ label, value, next }: Mark, say: Say, show: Show) => ({
 
 /** Which of the days under the bars have room: on a wide page, and on a phone. */
 function roomFor(place: number, all: number, long: boolean) {
-  const wide = Math.ceil(all / 9);
+  const wide = Math.ceil(all / (long ? 7 : 9));
   const narrow = wide * Math.ceil(all / wide / (long ? 3 : 4));
   const left = (all - place) / all;
   return {

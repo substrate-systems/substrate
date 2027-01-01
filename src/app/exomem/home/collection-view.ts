@@ -241,9 +241,12 @@ function beforeCurrency(name: string): string | null {
 }
 let codes: Set<string> | undefined;
 const isCode = (value: string) =>
-  (codes ??= new Set(Intl.supportedValuesOf("currency"))).has(value.toUpperCase());
+  (codes ??= new Set(Intl.supportedValuesOf("currency"))).has(value);
 
-/** A text that names a currency, by its name or because it holds nothing but currency codes. */
+/**
+ * A text that names a currency, by its name or because it holds nothing but currency codes. Words in
+ * small letters are no codes: "pen" and "cup" would hold back every sum.
+ */
 export const isCurrency = (field?: Field): field is Field =>
   field !== undefined &&
   (isText(field) || field.type === "enum") &&
