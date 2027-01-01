@@ -238,6 +238,9 @@ describe("Cloud import recipient at the gateway", () => {
   });
 
   it("answers a caller who is still there at the deadline, also while the lookup runs", async (t) => {
+    // The deadline's own timer does not keep the process alive.
+    const alive = setTimeout(() => undefined, 30_000);
+    t.after(() => clearTimeout(alive));
     const { response } = await requestWithSlowLookup(t);
     assert.equal((await response).status, 503);
   });
