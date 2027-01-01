@@ -143,9 +143,7 @@ export async function loadConsentView(
  * the account's grants and tokens stay refused until a new factor. A storage failure answers false,
  * so the page falls back to its signed-out view, as `visitorFor` does.
  */
-export async function finishRecoveryFirst(
-  recoverySessionCookie: string | undefined
-): Promise<boolean> {
+export async function finishRecoveryFirst(recoverySessionCookie: string | undefined): Promise<boolean> {
   try {
     return (await findLiveRecoverySession(recoverySessionCookie)) !== null;
   } catch {

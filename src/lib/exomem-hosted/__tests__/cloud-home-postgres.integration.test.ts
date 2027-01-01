@@ -2370,6 +2370,10 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         order_by: [{ field: "flown_at", direction: "asc" }],
         page: { limit: 1 },
       });
+      const long = { by: { field: "maker" }, measure: count, long: true };
+      const { query } = (await typed(long)) as { query: { execution_profile?: string } };
+      assert.equal(query.execution_profile, "analytics");
+      assert.equal((await typed({ ...long, plain: true })).status, 400);
       const plain = await read(
         alice,
         "groups",
@@ -2417,6 +2421,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       const rows = { of: "collections", id, limit: 25 };
       for (const [code, refused] of [
         ["QUERY_UNAVAILABLE", "plain_only"],
+        ["QUERY_BUSY", "busy"],
         ["QUERY_FIELD_UNAVAILABLE", "plain_only"],
         ["QUERY_GROUP_LIMIT", "too_many"],
         ["QUERY_TIMEOUT", "too_long"],

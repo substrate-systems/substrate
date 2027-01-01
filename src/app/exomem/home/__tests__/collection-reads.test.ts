@@ -154,3 +154,21 @@ it("gathers the groups, and says when the memory has more than it gives", async 
     assert.deepEqual(answer.groups, op === "sum" ? [joined, other] : [other, joined]);
   }
 });
+
+it("asks for the longer time only after the short one was not enough", async () => {
+  const tooLong = { refused: "too_long" };
+  const busy = { refused: "busy" };
+  const whole = { groups: [], continuation: null, cut: false, undated: 0 };
+  const slow = memory(tooLong, busy, whole);
+  assert.deepEqual(await everyGroup(slow.ask, { measure: { op: "count" } }, [0, 0]), whole);
+  assert.deepEqual(
+    slow.asked.map(({ long }) => long),
+    [undefined, true, true]
+  );
+  assert.deepEqual(await everyGroup(memory(tooLong, tooLong).ask, {}, [0]), tooLong);
+  assert.deepEqual(await everyGroup(memory(tooLong, busy, busy).ask, {}, [0]), busy);
+  // The plain count has no longer form.
+  const plain = memory(tooLong);
+  assert.deepEqual(await everyGroup(plain.ask, { plain: true }, [0]), tooLong);
+  assert.equal(plain.asked.length, 1);
+});

@@ -62,11 +62,13 @@ const GroupsBody = z
     measure: Measure,
     /** For a collection that the memory keeps in files: it counts by name, and nothing else. */
     plain: z.boolean().optional(),
+    /** With the memory's longer time limit, after its short one was not enough. */
+    long: z.boolean().optional(),
     continuation: Mark,
   })
-  .refine(({ plain, by, measure, days, continuation }) =>
+  .refine(({ plain, long, by, measure, days, continuation }) =>
     plain
-      ? !by.bucket && measure.op === "count" && !continuation
+      ? !by.bucket && measure.op === "count" && !continuation && !long
       : // The typed question takes whole days of a field with times only where it groups by them.
         !days?.timed || (by.bucket && by.field === days.field)
   );
@@ -83,6 +85,8 @@ const REFUSALS = {
   QUERY_RESULT_TOO_LARGE: "too_many",
   QUERY_COST_LIMIT: "too_long",
   QUERY_TIMEOUT: "too_long",
+  // The memory makes one long count at a time.
+  QUERY_BUSY: "busy",
   INVALID_RECORD_QUERY_FIELD: "no_field",
   QUERY_FIELD_UNKNOWN: "no_field",
   STALE_RECORD_SNAPSHOT: "changed",
@@ -403,6 +407,7 @@ function typedGroups(body: z.infer<typeof GroupsBody>) {
   ];
   return {
     version: 1,
+    ...(body.long && { execution_profile: "analytics" }),
     ...(where.length > 0 && { where: { all: where } }),
     group_by: [
       {

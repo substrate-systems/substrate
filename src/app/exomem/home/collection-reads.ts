@@ -90,8 +90,31 @@ export const everyRow = (
 
 /** The server's own ceiling is 1,000 groups, 200 in one answer. */
 const ANSWERS = 5;
+/** How long to wait before each new try, while the memory is busy with another long count. */
+const WAITS = [500, 1_000, 2_000];
 
-export const everyGroup = (ask: Ask, body: Body): Promise<CollectionGroups | Refused> =>
+/**
+ * Every group of one question. The memory first counts with its short time limit. Only where that
+ * is not enough is it asked for the longer one, which it gives to one question at a time.
+ */
+export async function everyGroup(
+  ask: Ask,
+  body: Body,
+  waits = WAITS
+): Promise<CollectionGroups | Refused> {
+  const first = await groupsOf(ask, body);
+  if (body.plain || !refused(first) || first.refused !== "too_long") return first;
+  const long = () => groupsOf(ask, { ...body, long: true });
+  let answer = await long();
+  for (const wait of waits) {
+    if (!refused(answer) || answer.refused !== "busy") break;
+    await new Promise((done) => setTimeout(done, wait));
+    answer = await long();
+  }
+  return answer;
+}
+
+const groupsOf = (ask: Ask, body: Body): Promise<CollectionGroups | Refused> =>
   twice(async () => {
     const groups: CollectionGroups["groups"] = [];
     let continuation: string | null = null;

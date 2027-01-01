@@ -37,14 +37,12 @@ function uuidBytes(tenantId: string): Uint8Array {
   const hex = tenantId.replaceAll("-", "");
   if (!/^[0-9a-fA-F]{32}$/.test(hex)) throw new Error("tenant ID must be a UUID");
   const out = new Uint8Array(16);
-  for (let index = 0; index < 16; index += 1)
-    out[index] = parseInt(hex.slice(index * 2, index * 2 + 2), 16);
+  for (let index = 0; index < 16; index += 1) out[index] = parseInt(hex.slice(index * 2, index * 2 + 2), 16);
   return out;
 }
 
 function u32(value: number): Uint8Array {
-  if (!Number.isInteger(value) || value < 1 || value > 0xffffffff)
-    throw new Error("version must be a positive u32");
+  if (!Number.isInteger(value) || value < 1 || value > 0xffffffff) throw new Error("version must be a positive u32");
   const out = new Uint8Array(4);
   new DataView(out.buffer).setUint32(0, value, false);
   return out;
@@ -80,9 +78,7 @@ export function decodeCode(typed: string): Uint8Array | null {
 }
 
 /** A new code: 16 random bytes in 26 Base32 characters, grouped by four for reading. */
-export function mintCode(
-  random: (bytes: Uint8Array) => Uint8Array = (bytes) => crypto.getRandomValues(bytes)
-): string {
+export function mintCode(random: (bytes: Uint8Array) => Uint8Array = (bytes) => crypto.getRandomValues(bytes)): string {
   const bytes = random(new Uint8Array(CODE_BYTES));
   let buffer = 0;
   let bits = 0;
@@ -102,37 +98,18 @@ export function mintCode(
 
 /** Step 3: the 32-byte Ed25519 seed of a decoded code for one account and version. */
 export function codeKeySeed(code: Uint8Array, tenantId: string, version: number): Uint8Array {
-  const info = concat(
-    encoder.encode(CODE_KEY_INFO_LABEL),
-    new Uint8Array([0]),
-    uuidBytes(tenantId),
-    u32(version)
-  );
+  const info = concat(encoder.encode(CODE_KEY_INFO_LABEL), new Uint8Array([0]), uuidBytes(tenantId), u32(version));
   return hkdf(sha256, code, new Uint8Array(32), info, 32);
 }
 
 /** Step 5's signed message, shared with the server's verification. */
-export function codeChallengeMessage(
-  tenantId: string,
-  version: number,
-  challenge: Uint8Array
-): Uint8Array {
+export function codeChallengeMessage(tenantId: string, version: number, challenge: Uint8Array): Uint8Array {
   if (challenge.length !== 32) throw new Error("challenge must be 32 bytes");
-  return concat(
-    encoder.encode(CODE_CHALLENGE_LABEL),
-    new Uint8Array([0]),
-    uuidBytes(tenantId),
-    u32(version),
-    challenge
-  );
+  return concat(encoder.encode(CODE_CHALLENGE_LABEL), new Uint8Array([0]), uuidBytes(tenantId), u32(version), challenge);
 }
 
 /** Step 4: the public key that sign-in stores for a typed code, or null when the code is refused. */
-export async function codeKeyPublicKey(
-  typed: string,
-  tenantId: string,
-  version: number
-): Promise<Uint8Array | null> {
+export async function codeKeyPublicKey(typed: string, tenantId: string, version: number): Promise<Uint8Array | null> {
   const code = decodeCode(typed);
   return code ? getPublicKeyAsync(codeKeySeed(code, tenantId, version)) : null;
 }
@@ -146,8 +123,5 @@ export async function signCodeChallenge(
 ): Promise<Uint8Array | null> {
   const code = decodeCode(typed);
   if (!code) return null;
-  return signAsync(
-    codeChallengeMessage(tenantId, version, challenge),
-    codeKeySeed(code, tenantId, version)
-  );
+  return signAsync(codeChallengeMessage(tenantId, version, challenge), codeKeySeed(code, tenantId, version));
 }

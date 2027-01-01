@@ -6,12 +6,7 @@
  */
 
 import { codeChallengeMessage } from "./code-key-derivation";
-import {
-  CODE_KEY_KINDS,
-  type CodeKeyInput,
-  type CodeKeyKind,
-  type KeysSideRecords,
-} from "./ceremony-proof";
+import { CODE_KEY_KINDS, type CodeKeyInput, type CodeKeyKind, type KeysSideRecords } from "./ceremony-proof";
 import { withExomemTransaction, type ExomemSql } from "./db";
 import { verifyEd25519 } from "./ed25519-verify";
 import { exomemErrors } from "./errors";
@@ -41,19 +36,11 @@ export function readCodeKeyInput(value: unknown): CodeKeyInput {
   ) {
     throw exomemErrors.invalidRequest();
   }
-  return {
-    kind: entry.kind as CodeKeyKind,
-    version: entry.version as number,
-    publicKey: entry.publicKey,
-  };
+  return { kind: entry.kind as CodeKeyKind, version: entry.version as number, publicKey: entry.publicKey };
 }
 
 /** Inserts one code key; a taken version or a second active key of its kind refuses. */
-export async function insertCodeKey(
-  tx: ExomemSql,
-  tenantId: string,
-  key: CodeKeyInput
-): Promise<string> {
+export async function insertCodeKey(tx: ExomemSql, tenantId: string, key: CodeKeyInput): Promise<string> {
   const { rows } = await tx`
     /* exomem:insert-code-key */
     INSERT INTO exomem_code_keys (tenant_id, kind, version, public_key)
@@ -66,11 +53,7 @@ export async function insertCodeKey(
 }
 
 /** Revokes the active keys of the given kinds, or every active key when `kinds` is null. Returns their IDs. */
-export async function revokeActiveCodeKeys(
-  tx: ExomemSql,
-  tenantId: string,
-  kinds: CodeKeyKind[] | null
-): Promise<string[]> {
+export async function revokeActiveCodeKeys(tx: ExomemSql, tenantId: string, kinds: CodeKeyKind[] | null): Promise<string[]> {
   const { rows } = await tx`
     /* exomem:revoke-active-code-keys */
     UPDATE exomem_code_keys SET revoked_at = now()
@@ -81,27 +64,15 @@ export async function revokeActiveCodeKeys(
   return (rows as { id: string }[]).map((row) => row.id);
 }
 
-export async function applyAddCodeKey(
-  tx: ExomemSql,
-  account: FactorAccount,
-  key: CodeKeyInput
-): Promise<string> {
-  if (account.activeCodeKeys.some((active) => active.kind === key.kind))
-    throw exomemErrors.codeKeyChangeRefused();
+export async function applyAddCodeKey(tx: ExomemSql, account: FactorAccount, key: CodeKeyInput): Promise<string> {
+  if (account.activeCodeKeys.some((active) => active.kind === key.kind)) throw exomemErrors.codeKeyChangeRefused();
   const id = await insertCodeKey(tx, account.tenantId, key);
-  await queueFactorNotice(tx, account, {
-    change: "code_key_added",
-    dedupeKey: `code_key_added:${id}`,
-  });
+  await queueFactorNotice(tx, account, { change: "code_key_added", dedupeKey: `code_key_added:${id}` });
   return id;
 }
 
 /** Refuses the recovery code key while a factor exists: it can be replaced, not revoked. */
-export async function applyRevokeCodeKey(
-  tx: ExomemSql,
-  account: FactorAccount,
-  codeKeyId: string
-): Promise<void> {
+export async function applyRevokeCodeKey(tx: ExomemSql, account: FactorAccount, codeKeyId: string): Promise<void> {
   const active = account.activeCodeKeys.find((key) => key.id === codeKeyId.toLowerCase());
   if (!active) throw exomemErrors.notFound();
   if (active.kind === "recovery" && account.hasFactor) throw exomemErrors.codeKeyChangeRefused();
@@ -110,10 +81,7 @@ export async function applyRevokeCodeKey(
     UPDATE exomem_code_keys SET revoked_at = now()
     WHERE id = ${active.id}::uuid AND tenant_id = ${account.tenantId}::uuid AND revoked_at IS NULL
   `;
-  await queueFactorNotice(tx, account, {
-    change: "code_key_revoked",
-    dedupeKey: `code_key_revoked:${active.id}`,
-  });
+  await queueFactorNotice(tx, account, { change: "code_key_revoked", dedupeKey: `code_key_revoked:${active.id}` });
 }
 
 /** Replaces the active key of each kind given, revoking the old one in the same transaction. */
@@ -124,15 +92,11 @@ export async function applyReplaceCodeKeys(
   options: { revokeKinds?: "given" | "all" } = {}
 ): Promise<string[]> {
   const kinds = keys.map((key) => key.kind);
-  if (keys.length === 0 || new Set(kinds).size !== kinds.length)
-    throw exomemErrors.invalidRequest();
+  if (keys.length === 0 || new Set(kinds).size !== kinds.length) throw exomemErrors.invalidRequest();
   await revokeActiveCodeKeys(tx, account.tenantId, options.revokeKinds === "all" ? null : kinds);
   const ids: string[] = [];
   for (const key of keys) ids.push(await insertCodeKey(tx, account.tenantId, key));
-  await queueFactorNotice(tx, account, {
-    change: "code_key_replaced",
-    dedupeKey: `code_key_replaced:${ids.join(",")}`,
-  });
+  await queueFactorNotice(tx, account, { change: "code_key_replaced", dedupeKey: `code_key_replaced:${ids.join(",")}` });
   return ids;
 }
 
@@ -154,17 +118,9 @@ export async function changeCodeKeysFromHome(
   if (actor.kind !== "owner") throw exomemErrors.recoverySessionInvalid();
   return withExomemTransaction(async (tx) => {
     const { account, session } = await lockFactorAccount(tx, actor);
-    if (await options.records.lockOn(tx, account.tenantId))
-      throw exomemErrors.codeKeyChangeRefused();
-    await authorizeFactorChange(tx, {
-      actor,
-      account,
-      session,
-      change: "code_key",
-      factorsOn: options.factorsOn,
-    });
-    if (change.op === "add")
-      return { codeKeyIds: [await applyAddCodeKey(tx, account, change.key)] };
+    if (await options.records.lockOn(tx, account.tenantId)) throw exomemErrors.codeKeyChangeRefused();
+    await authorizeFactorChange(tx, { actor, account, session, change: "code_key", factorsOn: options.factorsOn });
+    if (change.op === "add") return { codeKeyIds: [await applyAddCodeKey(tx, account, change.key)] };
     if (change.op === "revoke") {
       await applyRevokeCodeKey(tx, account, change.codeKeyId);
       return { codeKeyIds: [] };
@@ -211,8 +167,7 @@ export async function verifyCancelCodeSignatures(
     const message = codeChallengeMessage(input.tenantId, key.version, input.challenge);
     for (const entry of input.signatures) {
       if (entry.version !== key.version) continue;
-      if (verifyEd25519(key.public_key, message, entry.signature))
-        return { id: key.id, kind: key.kind, version: key.version };
+      if (verifyEd25519(key.public_key, message, entry.signature)) return { id: key.id, kind: key.kind, version: key.version };
     }
   }
   return null;
@@ -240,8 +195,7 @@ export async function verifyCodeKeySignatures(
     const key = keys.find((candidate) => candidate.id === entry.codeKeyId);
     if (!key) continue;
     const message = codeChallengeMessage(input.tenantId, key.version, input.challenge);
-    if (verifyEd25519(key.public_key, message, entry.signature))
-      return { id: key.id, kind: key.kind, version: key.version };
+    if (verifyEd25519(key.public_key, message, entry.signature)) return { id: key.id, kind: key.kind, version: key.version };
   }
   return null;
 }

@@ -157,7 +157,9 @@ export async function issueCloudServiceCredentialAtomic(
  * creation and revocation times — never the secret and never its digest
  * (spec: "The secret is shown once"). Null when the tenant cannot be resolved.
  */
-export async function listCloudServiceCredentials(input: ServiceCredentialSelector): Promise<Array<{
+export async function listCloudServiceCredentials(
+  input: ServiceCredentialSelector
+): Promise<Array<{
   credentialId: string;
   principal: string;
   createdAt: string;
