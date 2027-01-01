@@ -7,7 +7,10 @@ import { CLAUDE, home, NONE } from "./home-fixture";
 let folder: string | null = null;
 before(() => {
   mock.module("next/navigation", {
-    namedExports: { useSelectedLayoutSegment: () => folder },
+    namedExports: {
+      useSelectedLayoutSegment: () => folder,
+      useSelectedLayoutSegments: () => (folder ? [folder] : []),
+    },
   });
 });
 
@@ -54,7 +57,7 @@ it("the next step's grey and the tiles go on from the first ones, also over thre
 });
 
 /** What the page has as grey while Home loads, and what says that it has loaded. */
-/** Library's own pages are in home-library.test.tsx. */
+/** Library's own pages are in e2e/exomem-home/library.spec.ts. */
 type OnePart = Exclude<HomePage, "library">;
 const PAGES: Record<OnePart, { panels: number; signs: number; loaded: string }> = {
   overview: { panels: 0, signs: 3, loaded: "Claude" },
