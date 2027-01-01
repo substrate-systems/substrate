@@ -95,8 +95,8 @@ const WAITS = [500, 1_000, 2_000];
 
 /**
  * Every group of one question. The memory first counts with its short time limit. Only where that
- * is not enough is it asked for the longer one, which it gives to one question at a time: a card's
- * `small` chart, which nobody asked for, goes without.
+ * is not enough is it asked for the longer one, which it gives to one question at a time: the
+ * `small` bars of a card and of the strip of days, which nobody asked for, go without.
  */
 export async function everyGroup(
   ask: Ask,

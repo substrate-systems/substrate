@@ -437,6 +437,7 @@ export function DaysTool({
       ...chosen({ ...view, days: null }, fields),
       by: { field: field.name, bucket: "month" },
       measure: { op: "count" },
+      small: true,
     }
   );
   if (!field) return null;
