@@ -1893,6 +1893,66 @@ The application preserves paid allowance through later subscription events.
 This flow does not buy storage automatically, reduce a volume or remove an add-on.
 Those actions remain outside this capability.
 
+## Gateway slots
+
+One gateway process serves a limited number of calls at once. A customer has
+eight slots, and each of their apps has four. A call that finds no free slot
+waits. Ten seconds after it arrived, a call without a slot receives `429
+RATE_LIMITED` with `Retry-After: 1` and a `message`, which says that the call did
+not run and can be sent again. A `429` without a `message` is a rate limit.
+Import recipient requests have three seconds for their whole answer.
+
+A freed slot goes to the waiting customer with the fewest running calls. Two
+customers with eight long calls each can still fill the default of 16. Others are
+then refused after the wait.
+
+The server has 64 places for requests whose customer it does not know yet. A
+request gives its place back when it has a slot or starts to wait for one. When
+its caller leaves, it keeps the place until its login lookup has ended. The server
+answers `503` with `Retry-After: 1` when no place is free, and during a drain. A
+`503` with no body and no `Retry-After` is for a request that waited behind an
+earlier reply on its connection, or for an error in the gateway.
+
+After the 25 seconds of a drain, the gateway closes every connection, also of
+calls that wait or run. The limits hold in each process. During a release two
+processes run side by side for a moment, and each has its own slots and counts.
+
+To see whether and why calls were refused, read the readiness answer. No public
+route leads to it, so forward a local port to the gateway:
+
+```bash
+kubectl -n <namespace> port-forward deploy/exomem-cloud-gateway 8080:8080
+curl -s http://127.0.0.1:8080/readyz
+```
+
+`calls` in the answer has these counts since the time in `since`. A restart
+starts them again.
+
+- `refused.app` and `refused.tenant`: the app's four or the customer's eight
+  slots stayed taken.
+- `refused.pool`: the slots of the whole process stayed taken.
+- `refused.tenant_waiting`: eight calls of the customer already waited.
+- `refused.process_waiting`: 32 calls of the process already waited.
+- `refused.places`: the server had no free place.
+- `waited`: how many calls waited for a slot, answered or not.
+- `started_after_wait`: how many of them then got a slot.
+
+The counts leave out ticket downloads, upload sessions, the gateway hold and the
+`503` answers of a drain.
+
+`EXOMEM_GATEWAY_MAX_INFLIGHT` sets the number of slots per process, from 16 to 64.
+The default is 16. Any other value stops the gateway at start. Raise it when
+`pool` grows. Eight times the number of customer servers, up to 64, leaves slots
+for every customer. When `places` grows, look for slow login lookups: this
+setting does not change the places. At 64, the gateway keeps at most 64 bodies of
+running calls and 32 of waiting calls in memory, each of at most 1 MiB. Watch its
+memory and its database connections after the change. The platform chart does not
+render this variable yet, so the change starts there. To undo it, remove the
+variable.
+
+Known gap: an MCP reply that its client does not read keeps its slot, because the
+gateway cannot tell it from a stream on which nothing happens.
+
 ## The gateway hold
 
 When a cell refuses connections, for example during its upgrade, the gateway
@@ -1907,8 +1967,9 @@ CELL_NOT_READY` with `Retry-After: EXOMEM_CLOUD_HOLD_RETRY_AFTER_SECONDS`.
   again after the cell could read it.
 - A held request counts against `EXOMEM_CLOUD_HOLD_MAX` and
   `EXOMEM_CLOUD_HOLD_MAX_PER_TENANT`, not against the in-flight caps. When the
-  cell accepts, the request needs a free in-flight slot, or it gets `429
-RATE_LIMITED`.
+  cell accepts, the request waits for a free slot and keeps its place among the
+  held requests until it has one. Its waits before and after the hold last ten
+  seconds together at most (see "Gateway slots").
 - `EXOMEM_CLOUD_CONNECT_TIMEOUT_MS` bounds each connection attempt to a cell.
 - A cell that sends no response headers within
   `EXOMEM_CLOUD_UPSTREAM_TIMEOUT_SECONDS` gets `504 CELL_TIMEOUT`.

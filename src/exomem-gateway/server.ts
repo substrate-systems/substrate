@@ -14,6 +14,13 @@ import {
   handleCloudUploadSessionSenderRequest,
 } from "./cloud-handler";
 import {
+  CALL_SLOT_RETRY_AFTER,
+  cloudCallCounts,
+  cloudCallLimit,
+  countCallRefusal,
+  type GatewayServerSlot,
+} from "./cloud-call-slots";
+import {
   CLOUD_DISCOVERY_PATH,
   CLOUD_DOWNLOAD_PATH,
   CLOUD_UPLOAD_PATH,
@@ -167,9 +174,11 @@ const UPLOAD_REQUEST_TIMEOUT_MS = 900_000;
 // Ordinary MCP calls are well below the 1 MiB inspection limit. The gateway streams
 // larger bodies, and files use the upload route. At about 70 kbit/s, 1 MiB takes 120 seconds.
 const MCP_BODY_TIMEOUT_MS = 120_000;
-// A caller who leaves frees the server slot at once, while the lookup it started may still run or wait
-// for a database connection. New requests stop at this many such leftovers per server slot.
-const ABANDONED_PER_SLOT = 4;
+/**
+ * Places for requests whose customer the gateway does not know yet, for all customers together. They
+ * also bound the login lookups: a caller who leaves keeps its place until its lookup has ended.
+ */
+const SERVER_PLACES = 64;
 
 /**
  * Answers 408 and closes the connection when the client has not finished sending its
@@ -180,12 +189,13 @@ const ABANDONED_PER_SLOT = 4;
 function limitRequestBody(
   request: IncomingMessage,
   response: ServerResponse,
-  milliseconds: number,
-  onExpired: () => void
+  milliseconds: number
 ): NodeJS.Timeout {
   return setTimeout(() => {
     if (request.complete || response.headersSent || response.destroyed) return;
-    onExpired();
+    // Node ends no body whose request is already answered, so a handler that reads it would never stop
+    // and would keep its place or its slot.
+    response.once("close", () => request.destroy());
     response
       .writeHead(408, {
         ...CACHE_HEADERS,
@@ -222,11 +232,9 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
   const cloudMetadataPath = cloudMcpPath
     ? `/.well-known/oauth-protected-resource${cloudMcpPath}`
     : null;
-  const maxInflight = options.maxInflight ?? Number(process.env.EXOMEM_GATEWAY_MAX_INFLIGHT ?? 16);
-  if (!Number.isInteger(maxInflight) || maxInflight < 1 || maxInflight > 128) {
-    throw new Error("EXOMEM_GATEWAY_MAX_INFLIGHT must be an integer from 1 to 128");
-  }
-  // All three settings fail at start, not on the first request that reads them.
+  const maxInflight = options.maxInflight ?? SERVER_PLACES;
+  // All four settings fail at start, not on the first request that reads them.
+  cloudCallLimit();
   cloudMediaDownloadLimit();
   cloudUploadSessionLimit();
   downloadTicketLifetimeSeconds();
@@ -241,12 +249,15 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
   );
   const mcpBodyMs = boundedMilliseconds(options.mcpBodyMs ?? MCP_BODY_TIMEOUT_MS, "mcpBodyMs");
   let inflight = 0;
-  let abandoned = 0;
   const state: GatewayServerState = { draining: false, aborts: new Set() };
   const server = createServer(async (request, response) => {
     let counted = false;
-    let settled = false;
-    let left = false;
+    // Given back once: when a pool counts the request, or when its work ends.
+    const leavePlace: GatewayServerSlot["release"] = () => {
+      if (!counted) return;
+      counted = false;
+      inflight -= 1;
+    };
     let abort: AbortController | undefined;
     let downloadTotalTimer: NodeJS.Timeout | undefined;
     let bodyTimer: NodeJS.Timeout | undefined;
@@ -262,7 +273,13 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
         return;
       }
       if (path === "/readyz") {
-        response.writeHead(state.draining ? 503 : 200, CACHE_HEADERS).end();
+        // The platform publishes no route to this path, so an operator reads the counts here.
+        response
+          .writeHead(state.draining ? 503 : 200, {
+            ...CACHE_HEADERS,
+            "content-type": "application/json",
+          })
+          .end(JSON.stringify({ calls: cloudCallCounts() }));
         return;
       }
       if (path === FAVICON_PATH && (request.method === "GET" || request.method === "HEAD")) {
@@ -325,12 +342,9 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
         response.writeHead(503, CACHE_HEADERS).end();
         return;
       }
-      if (
-        state.draining ||
-        inflight >= maxInflight ||
-        abandoned >= maxInflight * ABANDONED_PER_SLOT
-      ) {
-        response.writeHead(503, CACHE_HEADERS).end();
+      if (state.draining || inflight >= maxInflight) {
+        if (!state.draining) countCallRefusal("places");
+        response.writeHead(503, { ...CACHE_HEADERS, "retry-after": CALL_SLOT_RETRY_AFTER }).end();
         return;
       }
       inflight += 1;
@@ -349,40 +363,15 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
       }
       request.once("aborted", cancel);
       response.once("close", cancel);
-      // A held request gives this slot back while it waits for its cell (D5).
-      const serverSlot = {
-        release: () => {
-          if (!counted) return;
-          counted = false;
-          inflight -= 1;
-        },
-        // An admitted request finishes during a drain; only new requests are refused.
-        take: () => {
-          if (counted) return true;
-          if (settled || controller.signal.aborted || inflight >= maxInflight) return false;
-          inflight += 1;
-          counted = true;
-          return true;
-        },
-      };
-      // A handler that still waits for a lookup must not keep the slot of a caller who left.
-      controller.signal.addEventListener(
-        "abort",
-        () => {
-          serverSlot.release();
-          if (settled) return;
-          left = true;
-          abandoned += 1;
-        },
-        { once: true }
-      );
       if (handle === handleCloudMcp && request.method === "POST") {
-        bodyTimer = limitRequestBody(request, response, mcpBodyMs, serverSlot.release);
+        bodyTimer = limitRequestBody(request, response, mcpBodyMs);
       }
       // The idle bound starts at the headers, so a slow staging or hydration is
       // bounded by the total cap alone.
       await writeResponse(
-        await handle(requestFromNode(request, controller.signal), { serverSlot }),
+        await handle(requestFromNode(request, controller.signal), {
+          serverSlot: { release: leavePlace },
+        }),
         response,
         () => {
           if (boundedDownload) response.setTimeout(downloadIdleMs, () => response.destroy());
@@ -397,14 +386,10 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
           .end();
       else response.destroy();
     } finally {
-      settled = true;
-      if (left) abandoned -= 1;
       clearTimeout(downloadTotalTimer);
       clearTimeout(bodyTimer);
       if (boundedDownload) response.setTimeout(0);
-      // A stream or an abort that ends after this must not give the same slot back again.
-      if (counted) inflight -= 1;
-      counted = false;
+      leavePlace();
       if (abort) state.aborts.delete(abort);
     }
   });
