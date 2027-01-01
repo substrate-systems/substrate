@@ -1,4 +1,4 @@
-import { type Field, isDay, type Row } from "./collection-view";
+import { type Field, isDay, type Row, valueIn } from "./collection-view";
 import { valueWord } from "./collection-words";
 
 /** Where an item of a plan stands, in the order that a plan is read in. */
@@ -243,7 +243,7 @@ export function planFields(rows: readonly Row[], named: readonly string[] = []):
           ? [
               ...new Set([
                 ...(name === "status" ? STATUSES : []),
-                ...rows.map(({ values }) => text(values[name])),
+                ...rows.map((row) => text(valueIn(row, name))),
               ]),
             ].filter(Boolean)
           : null,

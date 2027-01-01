@@ -1,4 +1,4 @@
-import type { Field, Row } from "./collection-view";
+import { type Field, type Row, valueIn } from "./collection-view";
 
 /** Home builds the file in the browser, so it has an end; an assistant can export more. */
 export const MOST_ROWS = 10_000;
@@ -31,7 +31,7 @@ function csvCell(value: unknown): string {
 export function csvOf(fields: readonly Field[], rows: readonly Row[]): string {
   const lines = [
     fields.map(({ name }) => csvCell(name)),
-    ...rows.map(({ values }) => fields.map(({ name }) => csvCell(values[name]))),
+    ...rows.map((row) => fields.map(({ name }) => csvCell(valueIn(row, name)))),
   ];
   return `\uFEFF${lines.map((line) => line.join(",")).join("\r\n")}\r\n`;
 }
@@ -40,7 +40,7 @@ export const jsonOf = (fields: readonly Field[], rows: readonly Row[]): string =
   `${JSON.stringify(
     rows.map(({ values }) =>
       Object.fromEntries(
-        fields.flatMap(({ name }) => (name in values ? [[name, values[name]]] : []))
+        fields.flatMap(({ name }) => (Object.hasOwn(values, name) ? [[name, values[name]]] : []))
       )
     ),
     null,

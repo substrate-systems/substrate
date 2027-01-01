@@ -107,7 +107,11 @@ export function HomeProvider({ children, ...options }: HomeOptions & { children:
   );
   useEffect(() => {
     // A new sign-in needs a fresh server gate and a fresh copy of every owner-scoped view.
-    if (accountChanged) window.location.reload();
+    if (!accountChanged) return;
+    // What the account before this one searched and filtered stands behind the "#".
+    if (window.location.hash)
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+    window.location.reload();
   }, [accountChanged]);
   if (accountChanged) return null;
   return (

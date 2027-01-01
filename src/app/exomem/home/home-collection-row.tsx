@@ -15,6 +15,7 @@ import {
   LONGEST,
   nameOf,
   writeView,
+  valueIn,
 } from "./collection-view";
 import { valueWord } from "./collection-words";
 import { LISTS, useKnownTitle } from "./home-collection";
@@ -67,7 +68,7 @@ export default function OneRow({
         : null;
   const name = fields && nameOf({ fields, key: about.state === "live" ? about.value.key : [] });
   const title =
-    (row && name && valueWord(row.values[name.name], name, { timeZone: clock.timeZone })) ||
+    (row && name && valueWord(valueIn(row, name.name), name, { timeZone: clock.timeZone })) ||
     (row ? "Without a name" : "Item");
   const loading = read.state === "loading" || (of === "collections" && about.state === "loading");
   const failed = [about, read].find(
@@ -157,7 +158,7 @@ export default function OneRow({
           <dl className={styles.facts}>
             {fields
               .filter((field) => field !== name)
-              .map((field) => ({ field, value: row.values[field.name] }))
+              .map((field) => ({ field, value: valueIn(row, field.name) }))
               .filter(({ value }) => value !== null && value !== undefined && value !== "")
               .map(({ field, value }) => (
                 <div key={field.name}>

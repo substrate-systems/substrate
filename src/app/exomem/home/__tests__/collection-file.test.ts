@@ -95,3 +95,10 @@ it("a file for a program keeps the values as they are", () => {
   assert.equal(fileName('Kites: "2026"/old', "csv"), "Kites 2026 old.csv");
   assert.equal(fileName("///", "json"), "Collection.json");
 });
+
+it("a field named like a part of every object is empty where a row lacks it", () => {
+  const fields = [field("constructor"), field("toString")];
+  const rows = [row({ constructor: "Ada" }), row({})];
+  assert.equal(csvOf(fields, rows), '\uFEFF"constructor","toString"\r\n"Ada",\r\n,\r\n');
+  assert.deepEqual(JSON.parse(jsonOf(fields, rows)), [{ constructor: "Ada" }, {}]);
+});

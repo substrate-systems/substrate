@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useLayoutEffect, useRef, useState } from "react";
-import { collectionHref, nextStep } from "./collection-view";
+import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
+import { collectionHref, nextStep, valueIn } from "./collection-view";
 import { itemsWord, stepWord, valueWord, valueWords, wholeDay } from "./collection-words";
 import { count } from "./home-format";
 import {
@@ -248,8 +248,16 @@ export function PlanTimeline({ id, plan, today }: { id: string; plan: Plan; toda
     months.push(month);
   const every = Math.ceil(months.length / (narrow ? 2 : 8));
   const without = all.length - dated.length;
+  // One drawing of the months for all rows: a long plan has too many lines for each row's own.
+  const lines = months.map((each) => {
+    const [left, line] = [`${x(each)}%`, "var(--exo-rule)"];
+    return `transparent ${left}, ${line} ${left} calc(${left} + 1px), transparent calc(${left} + 1px)`;
+  });
+  const drawn = {
+    "--months": lines.length ? `linear-gradient(90deg, ${lines.join(", ")})` : "none",
+  };
   return (
-    <div className={styles.timeline} ref={box}>
+    <div className={styles.timeline} ref={box} style={drawn as CSSProperties}>
       <div className={styles.months} aria-hidden="true">
         {months.map(
           (each, place) =>
@@ -274,9 +282,6 @@ export function PlanTimeline({ id, plan, today }: { id: string; plan: Plan; toda
             <>
               <b>{item.title}</b>
               <span aria-hidden="true">
-                {months.map((each) => (
-                  <i key={each} style={{ left: `${x(each)}%` }} />
-                ))}
                 <i data-now="" style={{ left: `${x(today)}%` }} />
                 {point ? (
                   <span style={{ left: `${x(from)}%` }}>
@@ -323,7 +328,7 @@ export function PlanBoard({ id, plan }: { id: string; plan: Plan }) {
   const all = PLAN_GROUPS.flatMap(([key]) => plan[key]);
   const columns = new Map<string, PlanItem[]>();
   for (const item of all) {
-    const value = String(item.row.values[by] ?? "");
+    const value = String(valueIn(item.row, by) ?? "");
     columns.set(value, [...(columns.get(value) ?? []), item]);
   }
   const order = (value: string) => {
@@ -375,7 +380,7 @@ function Cards({ id, items, by }: { id: string; items: PlanItem[]; by: string })
     <ul>
       {(all ? items : items.slice(0, SHOWN)).map((item, place) => {
         const said = (name: string) => {
-          const value = item.row.values[name];
+          const value = valueIn(item.row, name);
           return name === by || value === "none" || value === "unknown"
             ? ""
             : valueWord(value, { type: "enum", unit: null });

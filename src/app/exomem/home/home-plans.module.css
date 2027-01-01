@@ -369,6 +369,7 @@
 .timeline li > * > span {
   position: relative;
   height: 100%;
+  background: var(--months);
 }
 
 .timeline li i:not(.sign) {
@@ -376,10 +377,6 @@
   top: 0;
   bottom: -1px;
   width: 1px;
-  background: var(--exo-rule);
-}
-
-.timeline li i[data-now] {
   background: var(--exo-amber);
 }
 

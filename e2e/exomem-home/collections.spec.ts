@@ -4,6 +4,8 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Page } from "@playwright/test";
 import { notFoundCopy } from "../../src/app/exomem/_journey/copy";
+import { FIRST_VIEW, writeView } from "../../src/app/exomem/home/collection-view";
+import { EXOMEM_SIGN_IN_EVENT_KEY } from "../../src/lib/exomem-hosted/hosted-browser";
 import type { FakeCollection } from "./fake-collections";
 import { connectApp, createOwner, setCell, signIn, test } from "./seed";
 
@@ -435,6 +437,32 @@ test("a collection that is gone, and a read that fails, are told apart", async (
   await expect(title(page, "Kites")).toBeVisible();
   await page.goto("/exomem/home/collections/not-an-id");
   await expect(page.getByRole("heading", { level: 1, name: notFoundCopy.title })).toBeVisible();
+});
+
+test("words behind the # show only on a plan that the memory has, and go with the account", async ({
+  page,
+  context,
+}) => {
+  await open(page);
+  const chip = page.getByRole("button", { name: /^Remove the filter/ });
+  const filters = [{ field: "status", op: "eq" as const, value: "active" }];
+  const words = `#${writeView({ ...FIRST_VIEW, filters })}`;
+  await page.goto(`/exomem/home/plans/${id(1, 99)}${words}`);
+  await expect(page.getByText("This plan could not be found in your memory.")).toBeVisible();
+  await expect(chip).toHaveCount(0);
+  await page.goto(at("plans", FESTIVAL) + words);
+  await expect(chip).toBeVisible();
+
+  const other = await createOwner();
+  const secondTab = await context.newPage();
+  await secondTab.goto("/exomem/privacy");
+  await signIn(context, other);
+  await secondTab.evaluate(
+    (key) => localStorage.setItem(key, String(Date.now())),
+    EXOMEM_SIGN_IN_EVENT_KEY
+  );
+  await expect.poll(() => new URL(page.url()).hash).toBe("");
+  await expect(chip).toHaveCount(0);
 });
 
 test("large rows are whole in the table, on their page and in a file", async ({ page }) => {

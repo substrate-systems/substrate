@@ -17,6 +17,7 @@ import {
   orderOf,
   PAGE_SIZES,
   type Row,
+  valueIn,
 } from "./collection-view";
 import { itemsWord, valueWord } from "./collection-words";
 import { count } from "./home-format";
@@ -343,7 +344,7 @@ function TableRow({
     <tr>
       {columns.map((field, place) => {
         const word = valueWord(
-          row.values[field.name],
+          valueIn(row, field.name),
           isNumber(field) ? { ...field, unit: null } : field,
           {
             short: true,

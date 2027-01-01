@@ -217,7 +217,7 @@ const typedGroupsAnswer = (by: string) =>
           sent: groups.length,
           read: groups.flatMap((group) => {
             // A group of the rows without the field does not name it at all.
-            const value = Scalar.safeParse(group[by] ?? null);
+            const value = Scalar.safeParse((Object.hasOwn(group, by) ? group[by] : null) ?? null);
             const number = Measured.safeParse(group[MEASURED]);
             const rows = group[ROWS];
             return value.success && number.success && typeof rows === "number"

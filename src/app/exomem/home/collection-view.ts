@@ -8,6 +8,10 @@ import { readable } from "./library-kinds";
 
 export type Field = CollectionFields["fields"][number];
 export type Row = CollectionRows["rows"][number];
+
+/** What a row holds in a field. A field may be named like a part of every object ("constructor"). */
+export const valueIn = ({ values }: Pick<Row, "values">, name: string): unknown =>
+  Object.hasOwn(values, name) ? values[name] : undefined;
 export type Group = CollectionGroups["groups"][number];
 export type Filter =
   | { field: string; op: "eq" | "icontains" | "gte" | "lte"; value: string | number | boolean }
