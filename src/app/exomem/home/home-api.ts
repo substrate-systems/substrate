@@ -21,6 +21,7 @@ import {
   SourceConnectionOutcome,
   SourceConnectionView,
 } from "@/lib/exomem/cloud-source-connection-contract";
+import { BROWSER_CONNECT_MS } from "@/lib/exomem/gateway-wait";
 import { isExomemMoney } from "@/lib/exomem/money";
 import {
   isTenantLockNoticeChange,
@@ -680,7 +681,7 @@ export async function changeSourceConnection(
     change,
     ownerCsrf,
     // Outlasts the route's own limit, so its answer arrives first.
-    AbortSignal.timeout(35_000)
+    AbortSignal.timeout(BROWSER_CONNECT_MS)
   );
   if (status === 429) return { state: "rate_limited" };
   const outcome = SourceConnectionOutcome.safeParse(body);

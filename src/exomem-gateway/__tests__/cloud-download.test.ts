@@ -31,6 +31,7 @@ import {
   resetCloudGatewayConcurrencyForTests,
   type CloudGatewayDependencies,
 } from "../cloud-handler";
+import { cloudCallCounts } from "../cloud-call-slots";
 import { createGatewayServer } from "../server";
 import {
   DOWNLOAD_TICKET_CONTRACT,
@@ -384,28 +385,12 @@ describe("Cloud exact-original download at the gateway", () => {
     const sockets = [];
     try {
       for (let index = 0; index < 4; index += 1) sockets.push(await open());
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      const refused = await open();
-      sockets.push(refused);
-      const refusalResponse = readStatusLine(refused);
-      refused.resume();
-      assert.match(
-        await refusalResponse,
-        /^HTTP\/1\.1 429/,
-        "the stalled readers hold every per-owner slot"
-      );
-
-      // A paused socket never sees the close, so wait out the idle bound instead.
-      await new Promise((resolve) => setTimeout(resolve, 400));
-      const admitted = await open();
-      sockets.push(admitted);
-      const answerResponse = readStatusLine(admitted);
-      admitted.resume();
-      assert.match(
-        await answerResponse,
-        /^HTTP\/1\.1 200/,
-        "the destroyed readers returned their slots"
-      );
+      const waiting = await open();
+      sockets.push(waiting);
+      const answer = readStatusLine(waiting);
+      waiting.resume();
+      assert.match(await answer, /^HTTP\/1\.1 200/, "the destroyed readers returned their slots");
+      assert.equal(cloudCallCounts().waited, 1, "the stalled readers held every per-owner slot");
     } finally {
       for (const socket of sockets) socket.destroy();
       server.close();
@@ -648,7 +633,7 @@ describe("Cloud download ticket at the gateway", () => {
 
   it("keeps media streams in a pool of their own, so a full pool never takes MCP's slots", async () => {
     let serverSlotsGivenBack = 0;
-    const serverSlot = { release: () => (serverSlotsGivenBack += 1), take: () => true };
+    const serverSlot = { release: () => (serverSlotsGivenBack += 1) };
     const playing = new TextEncoder().encode("playing");
     // More media slots than the MCP pool has in all: if they shared a pool, MCP would be full.
     const mediaSlots = 20;
