@@ -16,11 +16,11 @@ Non-goals: to recognise a browser without its cookie, to name a place, to judge 
 
 ### 1. The token and its cookie
 
-The cookie `evermatter_recorded_browser` holds 32 random bytes. It is HttpOnly, Secure in production, SameSite=Lax, and has the path `/`. It lasts 400 days, and each sign-in renews it. No sign-out clears it. It has no `__Host-` prefix, because none of the site's cookies has one.
+The cookie `evermatter_recorded_browser` holds 32 random bytes. It is HttpOnly, Secure in production, SameSite=Lax, and has the path `/api`: every route that reads it lies there, so no page request carries it. It lasts 400 days, and each sign-in renews it. No sign-out clears it. It has no `__Host-` prefix, because none of the site's cookies has one.
 
 The stored digest is SHA-256 over a fixed label, the account ID and the token. So the rows of two accounts that share a browser cannot be linked.
 
-A malformed cookie counts as absent. A caller who sends a token of their own choice gains nothing: it is not recorded until their own sign-in succeeds, and that sign-in sends the email.
+A malformed cookie counts as absent. A caller who chooses their own token gains nothing in their own browser: that sign-in sends the email. A token that somebody copies from the owner's browser, or plants in it, is different. The account records it at the owner's sign-in, so the other browser that holds it signs in without an email. "Sign out everywhere" ends that, because it gives the asking browser a new token (section 7).
 
 `exomem_recorded_browsers` holds, per account and browser, the digest and the time of the latest sign-in.
 
@@ -28,14 +28,14 @@ A malformed cookie counts as absent. A caller who sends a token of their own cho
 
 One function runs after each of the seven inserts. Usually it is one update that finds the row and renews its time. Otherwise it adds the row and queues the email. The account's row lock serialises two sign-ins, so the limit counts correctly.
 
-The email's row stands in the same transaction as the session, so a crash between the two cannot lose the warning. The function runs inside a savepoint. An error there rolls back to the savepoint and logs an event without content, and the sign-in goes on. The browser then stays unrecorded until its next sign-in, which sends the email.
+The email's row stands in the same transaction as the session, so a crash between the two cannot lose the warning. The function runs inside a savepoint. An error there rolls back to the savepoint, and the sign-in goes on. The logged event holds the SQLSTATE, or the name of any other error, and nothing else of it. The browser then stays unrecorded until its next sign-in, which sends the email.
 
 The delivery job sends the email within about a minute, like the notices about factors. The sign-in itself never talks to the mail provider.
 
 ### 3. Who gets no email
 
-- The sign-in that opens the account, or admits it by invitation.
-- A browser that signed in to this account before the release, which its sign-in device cookie proves. `exomem_tenants.device_cookie_counts_until` holds the time of the migration for the accounts that exist then, and nothing for later ones. A valid device cookie for the account with an earlier issue time makes the browser recorded in silence. Forgetting the browsers empties the column, so the cookie proves nothing afterwards.
+- The sign-in that opens the account, or a deleted one again: nobody else can have a browser there yet. An account that was never paid for exists already. An invitation admits it again, and a stranger who reads the mailbox can use that invitation. So a new browser there sends the email.
+- A browser that signed in to this account before the release, which its sign-in device cookie proves. `exomem_tenants.device_cookie_counts_until` holds the time of the migration for the accounts that exist then, and nothing for later ones. A valid device cookie for the account with an earlier issue time makes the browser recorded in silence. One from before the account's last recovery or reset does not, because that ended every session and may have put a stranger out. Forgetting the browsers empties the column, so the cookie proves nothing afterwards.
 - Reviewer accounts and reviewer sessions. Operator requests make no owner session.
 - Connecting an app, which makes no session. An app can open the sign-in in a window of its own, with its own cookies. That counts like any other sign-in.
 
@@ -47,7 +47,7 @@ The device cookie counts only for this transition. It lasts 400 days, so the rul
 
 The recipient is the account's address at the time of the sign-in. A stranger who then changes the address cannot redirect the warning. The row expires seven days after it is due.
 
-The time is shown in the time zone that the account had before this sign-in, with its offset. A sign-in with an emailed code overwrites that zone with the browser's, which would be the stranger's.
+The time is shown in the time zone that the account had before this sign-in, with its offset. A sign-in with an emailed code or an invitation overwrites that zone with the browser's, which would be the stranger's.
 
 `bowser` names the browser and the system from the first 512 characters of the User-Agent. Only names from the library's own lists are used. Its fallback copies text from the User-Agent, so a stranger could otherwise write into our email. The names are approximate: a tablet can call itself a Mac, and some browsers call themselves Chrome.
 
@@ -71,12 +71,12 @@ The time is shown in the time zone that the account had before this sign-in, wit
 
 An unknown browser is "A browser we could not name". The link opens Home's plain address and signs nobody in. For an account with a factor, step 2 reads:
 
-> 2. Open Home and sign in. In Settings, remove every passkey and authenticator app that you don’t know, then choose “Sign out everywhere”.
+> 2. Open Home and sign in. In Settings, remove every passkey and authenticator app that you don’t know, replace your recovery code, then choose “Sign out everywhere”.
 
 **Why this order.** Each step closes the way back that would undo the next one:
 
 - The mailbox comes first. A stranger who still reads it can sign in again right after step 2.
-- Unknown passkeys go before signing out. Removing one ends no session, so a stranger who signs in with it in between would stay signed in.
+- Unknown passkeys go before signing out. Removing one ends no session, so a stranger who signs in with it in between would stay signed in. The recovery code goes with them: a stranger who made or copied one could take the account back with it.
 - Signing out comes before the apps. Approving an app needs only a live session, so a stranger who is still signed in could connect one again.
 - Step 2 ends this browser's session too, so the person signs in a second time.
 
@@ -90,7 +90,7 @@ The next new browser after the third queues one further email, due when the olde
 
 > Firefox on Android signed in to your Evermatter on 15 October, 02:10 (GMT+3). We don’t recognise this browser. More browsers may have signed in since then.
 
-The same steps follow. Every other new browser before that time adds nothing, because the last sentence covers it. One dedupe key per pause makes a second one impossible. Once due, this email counts towards the limit like the others.
+The next lines are "If all of these were you, you don’t need to do anything." and "If not:", because one familiar sign-in says nothing about the others. The same steps follow. Every other new browser before that time adds nothing, because this email covers it. One dedupe key per pause makes a second one impossible. Once due, this email counts towards the limit like the others.
 
 The limit counts the emails in the outbox, by the time each was due, that are due, under way or sent. An email that failed, expired or was cancelled does not use it up. Forgetting the browsers does not reset it, because the outbox keeps its rows. For the same reason a further email that waits goes out after "Sign out everywhere" too.
 
@@ -107,11 +107,13 @@ It is the last row of "Account" in Settings. "Sign out" itself stands at the foo
 | State | Title | Line | Buttons |
 | --- | --- | --- | --- |
 | At rest | Your browsers | Signs out this browser too | Sign out everywhere |
-| Asking | Sign out everywhere? | You’ll need to sign in again. Your apps stay connected. If somebody else got in, disconnect every app under Apps, then connect yours again. A stranger’s app can look the same as yours. | Cancel, Sign out everywhere |
+| Asking | Sign out everywhere? | You’ll need to sign in again with a code sent to (the account's address). Your apps stay connected. If somebody else got in, disconnect every app under Apps, then connect yours again. A stranger’s app can look the same as yours. | Cancel, Sign out everywhere |
 | Working | Sign out everywhere? | The same line | Cancel (off), Signing out… |
 | Failed | Sign out everywhere? | That didn’t finish. Try again in a minute. | Cancel, Sign out everywhere |
 
-"Apps" in that line is a link. Afterwards Home goes to the sign-in page.
+"Apps" in that line is a link. The line names the address because a stranger may have changed it. An owner who sees another address there can stop before they end their own last session.
+
+Afterwards Home goes to the sign-in page. It goes there too when this browser's session has ended already, because only a new sign-in helps then. The second press of a double click does not count as the answer to the question, here and at "Disconnect".
 
 Ending the stored sessions is not enough. Without more, these would stay:
 
@@ -125,7 +127,7 @@ The function ends all of these in one transaction, under the account's row lock.
 
 The route needs a live owner session, the same origin and the CSRF value. It needs no code and no factor, because it only takes access away. It is not for reviewers.
 
-The answer clears the session cookies and keeps the recorded-browser cookie and the sign-in device cookie. So the owner returns as a recorded browser with their own budget of wrong codes.
+The answer clears the session cookies, keeps the sign-in device cookie and sets the recorded-browser cookie to the new token. So the owner returns as a recorded browser with their own budget of wrong codes.
 
 Connected apps stay, because each takes work to connect again and most people who press this have no stranger in the account.
 
@@ -135,7 +137,8 @@ Connected apps stay, because each takes work to connect again and most people wh
 
 - The stranger's browser was announced once and is recorded. If it stayed so, its return would be silent, just after the owner acted on the warning.
 - The asking browser keeps its row, so the owner's next sign-in there sends no email. If it has none, it gets none: otherwise a copied session cookie could record a stranger's browser.
-- The price: each other browser of the owner sends one email at its next sign-in.
+- "Sign out everywhere" puts a new token in that row and in the cookie. A browser that holds a copy of the former token is new again. A recovery and a reset keep the token, so a copy of it outlives them.
+- The price: each other browser of the owner sends one email at its next sign-in. Another account that uses the asking browser gets one too, because its row holds the former token.
 
 A first factor forgets nothing: everyone who adds a passkey would get an email for each other device.
 
@@ -156,6 +159,7 @@ After the email:
 - A browser that was announced once sends nothing at its later sign-ins, until it is forgotten.
 - A stranger's browser that signed in before the release and still holds its device cookie.
 - A copied session cookie, which involves no sign-in, and a stranger who uses the owner's own browser.
+- A recorded-browser token that somebody copied from the owner's browser or planted there, until "Sign out everywhere".
 - An email that the provider refuses for good.
 
 After "Sign out everywhere":
@@ -174,12 +178,12 @@ A recorded browser adds three short statements to a sign-in, a new one about eig
 
 ## Migration and undo
 
-The migration runs before the new code. It adds one table and one column, and replaces the outbox's kind check with `NOT VALID`, under a five-second lock limit. The code before it ignores all three. A browser that the old version still signs in between the migration and the release sends one email at its next sign-in.
+The migration runs before the new code. It adds one column and one table, and replaces the outbox's kind check with `NOT VALID`, under a five-second lock limit. The column comes first, because it takes the strongest lock on `exomem_tenants`. The other order could deadlock with a sign-in. The code before it ignores all three. A browser that the old version still signs in between the migration and the release sends one email at its next sign-in.
 
-To undo it, deploy the previous version. Sign-ins work as before, and the rows and cookies stay unused. An email that is still queued then fails as an unknown kind. The privacy page goes back with it.
+To undo it, deploy the previous version. Sign-ins work as before, and the rows and cookies stay unused. The earlier version neither prunes the rows nor deletes them with an account, so the runbook says when to empty the table. An email that is still queued then fails as an unknown kind. The privacy page goes back with it.
 
 ## Risks
 
 - **False alarms.** A private window, cleared cookies, a new device and a browser that was signed out at the release are new browsers. The email therefore starts with "If this was you, you don’t need to do anything", and its small print names the usual causes.
 - **Lookalike emails.** A forged copy could link to a false Home. The text names the path in Home, so a person can go there without the link.
-- **The daily sign-in proof** stops at any site email without a code, so it must skip this one.
+- **The daily sign-in proof** stops at any site email without a code, so it skips this one while it waits for a code. Afterwards it waits up to five minutes for it, so the proof fails when the email stops coming. Until the release with this change is live, that last case fails.

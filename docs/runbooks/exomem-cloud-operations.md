@@ -1460,16 +1460,20 @@ The OpenSpec change `email-owner-on-new-browser` holds the design.
   speaks for every other new browser until then.
 - An error in this check never stops a sign-in. It logs
   `access.recorded_browser.failed`, and the browser's next sign-in tries again.
+  The event's `reason` is PostgreSQL's SQLSTATE or the name of another error.
 - "Sign out everywhere" in Home's settings ends every owner session, every app
   approval and emailed code not yet used, second steps in progress and a pending
   change of the address. Connected apps stay. It forgets every other recorded
-  browser, and an email that waits for the limit still goes out.
+  browser and gives the asking one a new token. An email that waits for the
+  limit still goes out.
 - A person who reports such a sign-in as not theirs follows the email's steps in
   their order: mailbox, "Sign out everywhere", then apps. If they cannot sign in
   any more, read the account's sign-in reset and address-change emails first.
 
-The daily production proof signs in with a new browser, so its test account gets
-one of these emails each day.
+The daily production proof signs in with a new browser and waits up to five
+minutes for this email. When only that case fails, look for the event above, then
+at the email delivery job. After three runs in 24 hours the limit holds the email
+back, so the proof skips the case.
 
 To see what one account got, without the browser or the address:
 
@@ -1483,6 +1487,16 @@ ORDER BY due_at DESC;
 Migration 0130 runs before the code. To roll back, deploy the version before:
 sign-ins work as before, and the rows and cookies stay unused. That version
 fails an email of this kind that is still queued.
+
+If that version stays, empty the table. It neither deletes the rows with an
+account nor removes them after 400 days, and the privacy page promises both:
+
+```sql
+DELETE FROM exomem_recorded_browsers;
+```
+
+When the release comes back after that, a browser sends one email at its next
+sign-in, unless it still holds a sign-in device cookie from before migration 0130.
 
 Until 400 days after the release, a browser that signed in before it proves that
 with its sign-in device cookie and is recorded without an email. After that,
@@ -1594,7 +1608,7 @@ Threat model:
 - `TEST_INBOX_TOKEN` is the bigger secret. With it alone, a person can read every code that the
   test address receives, ask for a code in their own browser and sign in to the test tenant.
   Keep the test tenant free of data. Each run opens one session and ends it by signing out, and
-  spends two code failures; it stores nothing in the tenant.
+  spends two code failures. It stores nothing in the tenant except the record of its new browser.
 - `SIGN_IN_PROOF_SECRET` alone lets a caller send start requests for the test addresses without
   the bot check, within the per-address limits. The mail goes only to the test inbox.
 - The workflow passes each secret only to the step that checks for it and the step that runs the

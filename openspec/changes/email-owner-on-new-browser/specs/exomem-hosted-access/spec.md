@@ -21,12 +21,17 @@ The system SHALL give each browser that signs an owner in a random token in an H
 
 ### Requirement: A browser is recorded in silence only when its sign-in is explained
 
-The system SHALL record a browser without an email when its sign-in opens the account or admits it by invitation. It SHALL do the same for a browser that holds a valid sign-in device cookie of this account from before the release, unless the account has forgotten its browsers since. No other first sign-in of a browser SHALL be silent.
+The system SHALL record a browser without an email when its sign-in opens a new account, or a deleted one again. It SHALL do the same for a browser that holds a valid sign-in device cookie of this account from before the release. That cookie MUST be at least as new as the account's last recovery or reset, and the account MUST NOT have forgotten its browsers since the release. No other first sign-in of a browser SHALL be silent.
 
 #### Scenario: New account
 
 - **WHEN** a person opens a new account
 - **THEN** their browser is recorded and no new-browser email is sent
+
+#### Scenario: An invitation to an account that was never paid for
+
+- **WHEN** an invitation admits an existing account before its first payment again, in a browser that is not recorded
+- **THEN** the system sends the new-browser email, with the time in the zone that the account had before
 
 #### Scenario: A browser that signed in before the release
 
@@ -40,7 +45,7 @@ The system SHALL record a browser without an email when its sign-in opens the ac
 
 #### Scenario: A device cookie that proves nothing
 
-- **WHEN** the device cookie was issued after the release, belongs to another account, or is older than the account's last "Sign out everywhere"
+- **WHEN** the device cookie was issued after the release, belongs to another account, or is older than the account's last "Sign out everywhere", recovery or reset
 - **THEN** the system sends the new-browser email
 
 ### Requirement: A sign-in from a new browser emails the owner
@@ -81,10 +86,15 @@ The email SHALL name the kind of browser and the time with its offset from UTC. 
 - **WHEN** the User-Agent holds a sentence and a web address instead of a browser
 - **THEN** the email says "A browser we could not name" and shows none of that text
 
+#### Scenario: A User-Agent of a crawler or an AI agent
+
+- **WHEN** the User-Agent names a program that reads pages by itself
+- **THEN** the email says "A browser we could not name", so the owner does not take it for an app that they connected
+
 #### Scenario: An account with a passkey
 
 - **WHEN** the email goes to an account with a passkey or an authenticator app
-- **THEN** the second step says to remove every passkey and authenticator app that the owner does not know, before signing out everywhere
+- **THEN** the second step says to remove every passkey and authenticator app that the owner does not know and to replace the recovery code, before signing out everywhere
 
 #### Scenario: The sign-in changes the account's time zone
 
@@ -93,7 +103,7 @@ The email SHALL name the kind of browser and the time with its offset from UTC. 
 
 ### Requirement: The new-browser email never blocks a sign-in
 
-The email's row SHALL be stored in the transaction that creates the session. The sign-in MUST NOT wait for the mail provider. When the browser check or the row fails, the sign-in SHALL still succeed, and the browser SHALL stay a new one.
+The email's row SHALL be stored in the transaction that creates the session. The sign-in MUST NOT wait for the mail provider. When the browser check or the row fails, the sign-in SHALL still succeed, and the browser SHALL stay a new one. The event in the log SHALL hold the kind of error and nothing else of it.
 
 #### Scenario: The mail provider is down
 
@@ -103,7 +113,7 @@ The email's row SHALL be stored in the transaction that creates the session. The
 #### Scenario: The browser check fails
 
 - **WHEN** an error occurs while the system checks or records the browser
-- **THEN** the sign-in succeeds and an event without content is logged
+- **THEN** the sign-in succeeds, and the logged event holds the SQLSTATE or the name of the error
 - **AND** the next sign-in of that browser sends the email
 
 ### Requirement: The limit on new-browser emails hides no browser
@@ -121,6 +131,7 @@ For each account and address, the system SHALL send at most three new-browser em
 - **THEN** three emails are sent at once
 - **AND** one further email is sent when the first is 24 hours old
 - **AND** it names the fourth browser and says that more browsers may have signed in since
+- **AND** it says that there is nothing to do only if all of them were the owner
 
 #### Scenario: An email that failed
 
@@ -188,6 +199,21 @@ Settings in Home SHALL offer owners one action that ends every owner session of 
 - **WHEN** an error occurs while the action runs
 - **THEN** nothing has ended, and Home says that it did not finish
 
+#### Scenario: The asking session has ended already
+
+- **WHEN** an owner asks for it in a browser whose session has ended
+- **THEN** Home goes to the sign-in page
+
+#### Scenario: Somebody changed the address
+
+- **WHEN** the account's address is no longer the owner's and the owner presses "Sign out everywhere" in a browser that is still signed in
+- **THEN** the question names that address, which the next code goes to, before anything ends
+
+#### Scenario: A double click
+
+- **WHEN** an owner double-clicks "Sign out everywhere"
+- **THEN** Home asks the question and nothing ends
+
 #### Scenario: Wrong codes from a stranger
 
 - **WHEN** somebody uses up an account's wrong codes after the owner signed out everywhere
@@ -195,7 +221,7 @@ Settings in Home SHALL offer owners one action that ends every owner session of 
 
 ### Requirement: Signing out everywhere forgets the other browsers
 
-When an owner signs out everywhere, recovers the account with a code, or finishes a sign-in reset, the system SHALL forget every recorded browser of the account except the one that asks. A sign-in device cookie MUST NOT record a browser of that account in silence after that.
+When an owner signs out everywhere, recovers the account with a code, or finishes a sign-in reset, the system SHALL forget every recorded browser of the account except the one that asks. A sign-in device cookie MUST NOT record a browser of that account in silence after that. "Sign out everywhere" SHALL also give the asking browser a new token in place of the recorded one.
 
 #### Scenario: The stranger comes back
 
@@ -206,6 +232,11 @@ When an owner signs out everywhere, recovers the account with a code, or finishe
 
 - **WHEN** an owner signs out everywhere in a recorded browser and signs in again in it
 - **THEN** no new-browser email is sent
+
+#### Scenario: Somebody copied the token
+
+- **WHEN** another browser holds a copy of the asking browser's token, the owner signs out everywhere, and that other browser signs in
+- **THEN** the owner gets a new-browser email
 
 #### Scenario: A stranger finishes a reset
 
