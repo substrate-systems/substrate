@@ -135,6 +135,11 @@ it("the focus waits for a title that a part of Library draws some frames later",
       window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key, ...held }));
     await go("/exomem/home/library/sources");
     press("Control", { ctrlKey: true });
+    // What a browser sends when it fills in a field: no key, and nobody pressed anything.
+    const errors: string[] = [];
+    window.addEventListener("error", (event) => errors.push(event.message));
+    window.document.dispatchEvent(new window.Event("keydown"));
+    assert.deepEqual(errors, []);
     await drawn("/exomem/home/library/sources");
     assert.equal(window.document.activeElement?.textContent, "Entities", "a modifier alone");
 

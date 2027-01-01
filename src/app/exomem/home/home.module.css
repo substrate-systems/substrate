@@ -903,7 +903,7 @@ p.panelNote {
 
 .whatsNewList li + li,
 .whatsNewFold + .whatsNewFold,
-.whatsNewList + .whatsNewFolds:not(:empty) {
+.whatsNewList + .whatsNewFolds {
   border-top: 1px solid var(--exo-rule);
 }
 

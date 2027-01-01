@@ -123,9 +123,12 @@ export class HomeMove extends Component<Props> {
   /** Whoever goes on before the title is there keeps the focus where they put it. */
   private readonly goesOn = () => cancelAnimationFrame(this.looks);
 
-  /** Shift, Control or Alt alone moves nobody on: it also silences a screen reader. */
+  /**
+   * Shift, Control or Alt alone moves nobody on: it also silences a screen reader. A field that a
+   * browser fills in can send a plain event, without a key.
+   */
   private readonly typed = (event: KeyboardEvent) => {
-    if (!event.getModifierState(event.key)) this.goesOn();
+    if (event.key && !event.getModifierState(event.key)) this.goesOn();
   };
 
   private readonly pressed = (event: MouseEvent) => {

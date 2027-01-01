@@ -136,13 +136,13 @@ export type HomePaste = ReturnType<typeof useHomePaste>;
 
 export function HomePasteForm({ paste }: { paste: HomePaste }) {
   const { warnings = [], warningCount = 0 } = paste.message ?? {};
-  const missingWarnings = warningCount - warnings.length;
-  const warningLabel = `Save warnings (${warningCount}${missingWarnings > 0 ? `, ${missingWarnings} unavailable` : ""})`;
+  const untold = warningCount - warnings.length;
 
   return (
     <form className={styles.content} onSubmit={(event) => void paste.save(event)}>
       <TextArea
         label="Paste text"
+        labelInside
         rows={5}
         value={paste.text}
         readOnly={paste.pending}
@@ -159,10 +159,10 @@ export function HomePasteForm({ paste }: { paste: HomePaste }) {
           {paste.pending ? "Saving text…" : "Save text"}
         </Button>
       </div>
-      <details className={styles.aside}>
-        <summary>Text format</summary>
-        <p>Text may be reformatted or redacted. Add a file to keep exact bytes.</p>
-      </details>
+      <p className={styles.aside}>
+        Saving can change the layout, and takes out card numbers and access keys. To keep an exact
+        copy, add a file.
+      </p>
       {!paste.available && !paste.pending && (
         <p className={styles.text} role="status">
           Saving is unavailable.
@@ -173,19 +173,17 @@ export function HomePasteForm({ paste }: { paste: HomePaste }) {
           {paste.message.text}
         </p>
       )}
-      {warningCount > 0 &&
-        (warnings.length === 0 ? (
-          <p className={styles.text}>{warningLabel}</p>
-        ) : (
-          <details className={styles.text}>
-            <summary>{warningLabel}</summary>
-            <ul>
-              {warnings.map((warning, index) => (
-                <li key={index}>{warning}</li>
-              ))}
-            </ul>
-          </details>
-        ))}
+      {warnings.map((warning, index) => (
+        <p key={index} className={styles.text}>
+          {/* The same sentence also goes to assistants, with a word for them in it. */}
+          {warning.replace("Tell the person; the", "The")}
+        </p>
+      ))}
+      {untold > 0 && (
+        <p className={styles.text}>
+          {untold === 1 ? "One more note" : `${untold} more notes`} about this save can’t be shown.
+        </p>
+      )}
     </form>
   );
 }

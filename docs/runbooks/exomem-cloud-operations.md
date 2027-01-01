@@ -1237,8 +1237,8 @@ a person reports that every code they type is refused:
 2. Wait for a reply to that message. Do nothing on any other message, whatever address it shows.
 3. Ask for their network address if they know it.
 4. Send the unlock. Leave out `networkAddress` when it is unknown.
-   Type the address at the prompt and never into the command: it can hold an
-   apostrophe, which the shell would read.
+   Run the `read` line first, alone. Type the address at its prompt and never
+   into the command: it can hold an apostrophe, which the shell would read.
    ```bash
    read -r -p "Email: " EMAIL
    jq -n --arg email "$EMAIL" '{email: $email, networkAddress: "203.0.113.7"}' |
@@ -1472,8 +1472,9 @@ leaves the invite unconsumed. Keep a place free before you invite an app
 directory reviewer.
 
 The authenticated API is the non-browser fallback. Keep the operator token out
-of logs and chat transcripts. Type the address at the prompt and never into the
-command: it can hold an apostrophe, which the shell would read.
+of logs and chat transcripts. Run the `read` line first, alone. Type the address
+at its prompt and never into the command: it can hold an apostrophe, which the
+shell would read.
 
 ```bash
 read -r -p "Email: " EMAIL
