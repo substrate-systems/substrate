@@ -39,7 +39,7 @@ export type FakeCellState = {
       version: string;
       released_on: string;
       notes: string[];
-      items?: { title: string | null; text: string }[];
+      items?: { title: string | null; text: string; group?: string | null }[];
     }[];
   };
   pasteCalls?: string[];

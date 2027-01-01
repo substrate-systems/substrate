@@ -104,6 +104,7 @@ export class HomeMove extends Component<Props> {
 
   componentDidMount() {
     document.addEventListener("click", this.pressed, { capture: true });
+    document.addEventListener("keydown", this.goesOn, { capture: true });
     // Before the router's own listener, after which the new page is there.
     window.addEventListener("popstate", this.travel, { capture: true });
     window.addEventListener("hashchange", this.jumped);
@@ -112,15 +113,18 @@ export class HomeMove extends Component<Props> {
 
   componentWillUnmount() {
     document.removeEventListener("click", this.pressed, { capture: true });
+    document.removeEventListener("keydown", this.goesOn, { capture: true });
     window.removeEventListener("popstate", this.travel, { capture: true });
     window.removeEventListener("hashchange", this.jumped);
-    cancelAnimationFrame(this.looks);
+    this.goesOn();
     this.stop();
   }
 
+  /** Whoever goes on before the title is there keeps the focus where they put it. */
+  private readonly goesOn = () => cancelAnimationFrame(this.looks);
+
   private readonly pressed = (event: MouseEvent) => {
-    // Whoever goes on already keeps the focus where they put it.
-    cancelAnimationFrame(this.looks);
+    this.goesOn();
     this.fromBar = Boolean((event.target as Element).closest?.("[data-home-bar]"));
     // A link pressed before Back has shown its page goes on as a link.
     if ((event.target as Element).closest?.("a[href]")) this.travelled = null;
@@ -137,6 +141,7 @@ export class HomeMove extends Component<Props> {
   };
 
   private readonly travel = (event: PopStateEvent) => {
+    this.goesOn();
     this.fromBar = false;
     // A jump on the page itself is no way back to another one.
     if (window.location.pathname === this.props.path) return;
@@ -193,7 +198,7 @@ export class HomeMove extends Component<Props> {
    * can take some frames where the device is busy. So its title is waited for, about a second long.
    */
   private focusTitle(frames = 60) {
-    cancelAnimationFrame(this.looks);
+    this.goesOn();
     this.looks = requestAnimationFrame(() => {
       if (frames > 0 && !this.place.current!.querySelector("h1")) this.focusTitle(frames - 1);
       else this.moveFocus(null);

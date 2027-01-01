@@ -15,6 +15,7 @@ import {
   signedOutApp,
   statusCopy,
   storageView,
+  withoutLeftovers,
 } from "./home-view";
 
 type Home = ReturnType<typeof useHome>;
@@ -32,7 +33,8 @@ function homeFacts(home: Home, variant: HomeVariant) {
     variant === "ended" || (home.activityReadFailed && lostAt === null)
       ? null
       : liveLine(facts, home.apps ?? [], disconnected, clock);
-  const connected = home.apps?.filter((app) => !disconnected.has(app.id)) ?? null;
+  const connected =
+    home.apps && withoutLeftovers(home.apps).filter((app) => !disconnected.has(app.id));
   const status = statusCopy(
     variant,
     reviewer,

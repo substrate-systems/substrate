@@ -320,7 +320,7 @@ const SIDES = { status: "By status", priority: "By priority", horizon: "By horiz
 const ORDERS: Record<keyof typeof SIDES, readonly string[]> = {
   status: ["active", "planned", "blocked", "waiting", "candidate", "completed", "cancelled"],
   priority: PRIORITIES,
-  horizon: ["week", "month", "quarter", "year", "multi-year", "inbox"],
+  horizon: ["inbox", "week", "month", "quarter", "year", "multi-year"],
 };
 
 /** The items as cards, one column for each state. */

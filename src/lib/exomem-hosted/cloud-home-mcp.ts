@@ -129,8 +129,18 @@ const ActivityAnswer = z.union([z.object({ activity: ActivityPayload }), Activit
 // One titled note. A cell lists each release's sentences in `notes`; a newer one adds
 // `items`, the same notes with a short title each. Home reads `items` when present.
 const WhatsNewItem = z
-  .object({ title: z.string().nullable(), text: z.string() })
-  .transform(({ title, text }) => ({ title: title?.trim() ? title : null, text }));
+  // `group` says what the change is about. An older image has none, and a newer one may name a group
+  // that Home does not know; neither may cost the owner the notes.
+  .object({
+    title: z.string().nullable(),
+    text: z.string(),
+    group: z.string().nullish().catch(null),
+  })
+  .transform(({ title, text, group }) => ({
+    title: title?.trim() ? title : null,
+    text,
+    ...(group && { group }),
+  }));
 
 // The cell's release notes: the running version and the newest 20 releases that
 // have notes, newest first. The strings are text for a person; Home renders them

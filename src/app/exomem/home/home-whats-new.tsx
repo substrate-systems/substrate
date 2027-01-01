@@ -5,10 +5,8 @@ import { Button } from "@/components/exomem/Button";
 import { Modal } from "@/components/exomem/Modal";
 import { Collapse } from "@/components/exomem/Transitions";
 import { Chevron } from "./home-rows";
-import type { WhatsNewItem, WhatsNewSectionView } from "./home-view";
+import type { WhatsNewFold, WhatsNewItem, WhatsNewSectionView } from "./home-view";
 import styles from "./home.module.css";
-
-const OLDER_ID = "home-whats-new-older";
 
 /** One change: its title opens the full sentence underneath. A note with no title shows its sentence. */
 function Change({ item }: { item: WhatsNewItem }) {
@@ -52,7 +50,37 @@ function Changes({ items }: { items: WhatsNewItem[] }) {
   );
 }
 
-/** What the last releases changed: one title per change, newest days first, older days folded. */
+/** One row that opens the changes behind it: a group, or the older days. */
+function Fold({ fold }: { fold: WhatsNewFold }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <div className={styles.whatsNewFold}>
+      <button
+        type="button"
+        className={`${styles.row} ${styles.rowOpens} ${styles.rowUnfolds}`}
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span
+          className={`${styles.rowText} ${fold.count === null ? styles.rowMeta : styles.whatsNewGroup}`}
+        >
+          {fold.label}
+        </span>
+        {fold.count !== null && <span className={styles.rowMeta}>{fold.count}</span>}
+        <Chevron />
+      </button>
+      <Collapse open={open}>
+        <div id={id} className={fold.count === null ? undefined : styles.whatsNewInside}>
+          <Changes items={fold.items} />
+        </div>
+      </Collapse>
+    </div>
+  );
+}
+
+/** What the last releases changed: one title per change. The newest are open, the rest folded. */
 export function WhatsNewPane({
   view,
   unread,
@@ -71,29 +99,14 @@ export function WhatsNewPane({
   onRead: () => void;
   onClose: () => void;
 }) {
-  const [olderOpen, setOlderOpen] = useState(false);
   return (
     <Modal open onClose={onClose} title="What’s new" meta={view.days} placement="side">
       <Changes items={view.items} />
-      {view.older && (
-        <div className={styles.whatsNewOlder}>
-          <button
-            type="button"
-            className={`${styles.row} ${styles.rowOpens} ${styles.rowUnfolds}`}
-            aria-expanded={olderOpen}
-            aria-controls={OLDER_ID}
-            onClick={() => setOlderOpen((value) => !value)}
-          >
-            <span className={`${styles.rowText} ${styles.rowMeta}`}>{view.older.label}</span>
-            <Chevron />
-          </button>
-          <Collapse open={olderOpen}>
-            <div id={OLDER_ID}>
-              <Changes items={view.older.items} />
-            </div>
-          </Collapse>
-        </div>
-      )}
+      <div className={styles.whatsNewFolds}>
+        {view.folds.map((fold) => (
+          <Fold key={fold.key} fold={fold} />
+        ))}
+      </div>
       {failed && (
         <p className={styles.dialogText} role="alert">
           Couldn’t save. Try again.

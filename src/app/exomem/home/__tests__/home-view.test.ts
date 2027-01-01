@@ -34,6 +34,7 @@ import {
   storageView,
   subscribeView,
   whatsNewView,
+  withoutLeftovers,
   type HomeVariant,
 } from "../home-view";
 
@@ -511,6 +512,24 @@ describe("an app under its sign", () => {
     const known = app({ id: "new", displayNameSource: "client_metadata" });
     assert.equal(signedOutApp([out, known]), null);
     assert.equal(signedOutApp([app()]), null);
+  });
+
+  it("lists one entry for an app that is signed out more than once, and every one in use", () => {
+    const out = (id: string, connectedAt: string, more: Partial<HomeApp> = {}) =>
+      app({ id, connectedAt, session: { state: "signed_out", since: null }, ...more });
+    const old = out("a", "2026-09-01T10:00:00Z");
+    const newer = out("b", "2026-09-05T10:00:00Z");
+    const other = out("c", "2026-09-01T10:00:00Z", { displayName: "ChatGPT" });
+    assert.deepEqual(withoutLeftovers([old, newer, other]), [newer, other]);
+    // Two entries of the same moment leave one, not none.
+    assert.deepEqual(withoutLeftovers([old, { ...old, id: "z" }]), [{ ...old, id: "z" }]);
+    const [here, there] = [app({ id: "here" }), app({ id: "there" })];
+    assert.deepEqual(withoutLeftovers([here, newer, there]), [here, there]);
+    const unknown = app({ id: "u", session: { state: "unknown", since: null } });
+    assert.deepEqual(withoutLeftovers([unknown, newer]), [unknown]);
+    const itself = { platform: null, displayNameSource: "client_metadata" } as const;
+    const stranger = out("s", "2026-10-01T10:00:00Z", itself);
+    assert.deepEqual(withoutLeftovers([old, stranger]), [old, stranger]);
   });
 });
 
@@ -1191,7 +1210,7 @@ describe("a connected app's name", () => {
 });
 
 describe("what's new", () => {
-  type Note = { title: string | null; text: string };
+  type Note = { title: string | null; text: string; group?: string };
   const live = (releases: { version: string; released_on: string; notes: Note[] }[]) =>
     ({ state: "live", version: "1.3.0", releases }) as const;
   const note = (text: string, title: string | null = null): Note => ({ title, text });
@@ -1224,7 +1243,7 @@ describe("what's new", () => {
       ]
     );
     assert.equal(new Set(view?.items.map((item) => item.key)).size, 4);
-    assert.equal(view?.older, null);
+    assert.deepEqual(view?.folds, []);
   });
 
   it("folds every day after the newest two into one row that counts its changes", () => {
@@ -1242,9 +1261,9 @@ describe("what's new", () => {
       ["A", "B"]
     );
     // An older year names its year.
-    assert.equal(view?.older?.label, "3 more · 30 Dec 2025 – 1 Oct");
+    assert.equal(view?.folds[0]?.label, "3 more · 30 Dec 2025 – 1 Oct");
     assert.deepEqual(
-      view?.older?.items.map((item) => item.title),
+      view?.folds[0]?.items.map((item) => item.title),
       ["C", "D", "E"]
     );
   });
@@ -1258,6 +1277,93 @@ describe("what's new", () => {
       clock
     );
     assert.equal(view?.days, "5 – 9 Oct");
+  });
+
+  const of = (group: string, ...titles: string[]): Note[] =>
+    titles.map((title) => ({ title, text: `${title}.`, group }));
+
+  it("keeps the newest four changes open, puts the rest behind their groups, and the fixes last", () => {
+    const view = whatsNewView(
+      live([
+        {
+          version: "1.3.0",
+          released_on: "2026-10-09",
+          notes: [
+            ...of("fix", "Fix 1"),
+            ...of("save", "Save 1"),
+            ...of("find", "Find 1", "Find 2"),
+          ],
+        },
+        {
+          version: "1.2.0",
+          released_on: "2026-10-01",
+          notes: [
+            ...of("lists", "List 1"),
+            ...of("save", "Save 2"),
+            ...of("find", "Find 3", "Find 4"),
+            ...of("fix", "Fix 2"),
+            ...of("a group from later", "Later"),
+            note("Written before groups.", "Old"),
+          ],
+        },
+      ]),
+      clock
+    );
+    assert.deepEqual(
+      view?.items.map((item) => item.title),
+      ["Save 1", "Find 1", "Find 2", "List 1"]
+    );
+    assert.deepEqual(
+      view?.folds.map(({ label, count, items }) => [label, count, items.map((item) => item.title)]),
+      [
+        ["Finding things", "2", ["Find 3", "Find 4"]],
+        ["Saving and editing", "1", ["Save 2"]],
+        ["Other changes", "2", ["Later", "Old"]],
+        ["Smaller fixes", "2", ["Fix 1", "Fix 2"]],
+      ]
+    );
+    const keys = view && [view.items, ...view.folds.map(({ items }) => items)].flat();
+    assert.equal(new Set(keys?.map(({ key }) => key)).size, 11);
+  });
+
+  it("opens every change when there are six or fewer, and still folds the fixes", () => {
+    const view = whatsNewView(
+      live([
+        {
+          version: "1.3.0",
+          released_on: "2026-10-09",
+          notes: [...of("find", "A", "B", "C"), ...of("fix", "Fix"), ...of("save", "D", "E", "F")],
+        },
+      ]),
+      clock
+    );
+    assert.deepEqual(
+      view?.items.map((item) => item.title),
+      ["A", "B", "C", "D", "E", "F"]
+    );
+    assert.deepEqual(
+      view?.folds.map(({ label, count }) => [label, count]),
+      [["Smaller fixes", "1"]]
+    );
+  });
+
+  it("opens the fixes of an update that brings nothing else", () => {
+    const fixes = (...titles: string[]) => {
+      const notes = of("fix", ...titles);
+      const view = whatsNewView(
+        live([{ version: "1.3.0", released_on: "2026-10-09", notes }]),
+        clock
+      );
+      return [
+        view?.items.map((item) => item.title),
+        view?.folds.map(({ label, count }) => [label, count]),
+      ];
+    };
+    assert.deepEqual(fixes("A"), [["A"], []]);
+    assert.deepEqual(fixes("A", "B", "C", "D", "E", "F", "G"), [
+      ["A", "B", "C", "D"],
+      [["Smaller fixes", "3"]],
+    ]);
   });
 
   it("names a single day once", () => {

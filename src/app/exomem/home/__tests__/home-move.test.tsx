@@ -131,10 +131,16 @@ it("the focus waits for a title that a part of Library draws some frames later",
     await drawn("/exomem/home/library/entities");
     assert.equal(window.document.activeElement?.textContent, "Entities");
 
-    // A press in between is where the person goes on; the title does not take the focus back.
-    await go("/exomem/home/library/files");
-    window.document.querySelector("button")!.click();
-    await drawn("/exomem/home/library/files");
-    assert.equal(window.document.activeElement, window.document.body);
+    // A press or a key in between is where the person goes on; the title does not take the focus back.
+    for (const [part, goOn] of [
+      ["files", () => window.document.querySelector("button")!.click()],
+      ["topics", () => window.document.dispatchEvent(new window.KeyboardEvent("keydown"))],
+      ["people", () => window.dispatchEvent(new window.PopStateEvent("popstate"))],
+    ] as const) {
+      await go(`/exomem/home/library/${part}`);
+      goOn();
+      await drawn(`/exomem/home/library/${part}`);
+      assert.equal(window.document.activeElement, window.document.body, part);
+    }
   });
 });

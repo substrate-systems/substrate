@@ -418,6 +418,19 @@ test("a slow part keeps its place, and says after a second that it is loading", 
   expect(await entities.boundingBox()).toEqual(stood);
 });
 
+test("the focus stays at a title while its number comes in", async ({ page }) => {
+  const owner = await open(page, { libraryHeld: "entity-types" });
+  await page.goto("/exomem/home/library");
+  await page.getByRole("link", { name: /^Entities/ }).click();
+  const heading = title(page, "Entities");
+  await expect(heading).toBeFocused();
+  const number = heading.locator("xpath=following-sibling::*");
+  await expect(number).toHaveCount(0);
+  await setCell(owner, { libraryHeld: null });
+  await expect(number).toHaveText("3");
+  await expect(heading).toBeFocused();
+});
+
 test("an empty memory and a failed read are not the same", async ({ page }) => {
   const none = (entries: { count?: number }[]) => entries.map((entry) => ({ ...entry, count: 0 }));
   const owner = await open(page, {
