@@ -245,11 +245,11 @@ function Entries({ hits, look, folders }: { hits: Hit[]; look: Look; folders: Fo
 }
 
 /** Grey in the shape of a list. */
-export function ListPlaceholder({ look }: { look: Look }) {
+export function ListPlaceholder({ look, first }: { look: Look; first?: boolean }) {
   const widths = [64, 48, 58, 40, 52, 60, 44, 56];
   if (look === "cards" || look === "tiles" || look === "panels")
     return (
-      <Grey className={styles[look]}>
+      <Grey first={first} className={styles[look]}>
         {widths.map((width, entry) =>
           look === "cards" ? (
             <span key={entry} className={styles.card}>
@@ -288,7 +288,7 @@ export function ListPlaceholder({ look }: { look: Look }) {
       </Grey>
     );
   return (
-    <Grey className={styles.rows}>
+    <Grey first={first} className={styles.rows}>
       {widths.map((width, entry) => (
         <span key={entry} className={styles.row}>
           <span className={styles.rowText}>

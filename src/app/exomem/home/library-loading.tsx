@@ -52,7 +52,7 @@ export function LibraryLoading() {
     return (
       <>
         <PageHead page="library" title="Page" through={[library]} />
-        <ListPlaceholder look="rows" />
+        <ListPlaceholder first look="rows" />
       </>
     );
   const kind = segments.length > 1 ? kindAt(segments.slice(1).map(decodeURIComponent)) : null;
@@ -78,7 +78,7 @@ export function LibraryLoading() {
         ]}
       />
       <div className={styles.find} aria-hidden="true" />
-      <ListPlaceholder look={names ? "rows" : kind.look} />
+      <ListPlaceholder first look={names ? "rows" : kind.look} />
     </>
   );
 }

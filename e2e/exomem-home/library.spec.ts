@@ -2,7 +2,7 @@
 // while it loads or when a read fails. Every page here is invented.
 
 import { expect, type Page } from "@playwright/test";
-import { setCell, createOwner, signIn, test } from "./seed";
+import { connectApp, createOwner, setCell, signIn, test } from "./seed";
 
 const SHOTS = process.env.LIBRARY_SHOTS;
 const shot = async (page: Page, name: string) => {
@@ -96,6 +96,7 @@ const NOTE = {
 
 async function open(page: Page, state: Record<string, unknown> = {}) {
   const owner = await createOwner();
+  await connectApp(owner, { platform: "claude" });
   await setCell(owner, { library: LIBRARY, viewerNotes: { [id(0)]: NOTE }, ...state });
   await signIn(page.context(), owner);
   return owner;
