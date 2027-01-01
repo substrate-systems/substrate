@@ -25,7 +25,7 @@ import {
 } from "./service-credential-format";
 
 /**
- * The name that migration 0125's insert trigger gives its refusal: the tenant's
+ * The name that migration 0132's insert trigger gives its refusal: the tenant's
  * cell was deleted between this request's lookup and its insert (design D6).
  */
 const NO_LIVE_CELL_CONSTRAINT = "exomem_cloud_service_credentials_live_cell";

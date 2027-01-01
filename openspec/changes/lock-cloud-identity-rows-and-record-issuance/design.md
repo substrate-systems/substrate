@@ -354,7 +354,7 @@ The release that is already serving meets the new schema and the new grants duri
 
 The previous release runs under the new rights and guards. The proof runs the existing flows as the web app's role. The ticket table exists before the web app writes to it, and the gateway requires it last.
 
-Service credential issuance is an operator action. Migration 0125 can refuse an ineligible cell or detect the lock conflict described in D5. The previous release can report either as HTTP 500. The new release reports the ineligible cell as 409 and the lock conflict as a retryable 503. Keep issuance paused while the previous release serves against 0125, during both rollout and instant rollback.
+Service credential issuance is an operator action. Migration 0132 can refuse an ineligible cell or detect the lock conflict described in D5. The previous release can report either as HTTP 500. The new release reports the ineligible cell as 409 and the lock conflict as a retryable 503. Keep issuance paused while the previous release serves against 0125, during both rollout and instant rollback.
 
 ### D11. The schema-owner credential is removed, then rotated
 

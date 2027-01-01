@@ -986,7 +986,7 @@ redeploy, and confirm that the route returns `404`.
 
 ## Identity lock and issuance log
 
-Migrations `0124` and `0125` lock the rows that decide which tenant a credential reaches. They also record each
+Migrations `0131` and `0132` lock the rows that decide which tenant a credential reaches. They also record each
 credential that the web app issues. This section says what the lock refuses and which statement the schema owner runs in an emergency.
 It also says how to read the log and how download tickets use the database. The design is the OpenSpec change
 `lock-cloud-identity-rows-and-record-issuance`. Its section "What the claim does not cover" lists the limits of the
@@ -1110,7 +1110,7 @@ queries succeed.
 ##### Credential rows without an issuance record
 
 1. Read the migration time as the schema owner:
-   `SELECT applied_at FROM schema_migrations WHERE version = '0125_exomem_issuance_log_and_download_tickets.sql';`.
+   `SELECT applied_at FROM schema_migrations WHERE version = '0132_exomem_issuance_log_and_download_tickets.sql';`.
    Use it as `install`. For the first sweep, use the same value as `checked_through`.
 2. Read the settled time as the audit role: `SELECT clock_timestamp() - interval '1 hour';`. Use it as the fixed `credential_target`.
 3. If the target is no later than `checked_through`, let the next check cover new time. For a live mint check, use the tenant's log page below.

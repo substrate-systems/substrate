@@ -1,6 +1,6 @@
 Groups 1 to 6 are one implementation PR. Group 7 is the live rollout, and every
 step in it is the operator's. The change ships two migrations, which take the
-next free numbers: 0124 and 0125 at the time of writing. The first holds
+next free numbers: 0131 and 0132 at the time of writing. The first holds
 `schema_releases` and the guards. The second holds the log, the ticket table,
 the recording triggers and the records for existing rows (D5). `design.md`
 names each decision as D1 to D12.
