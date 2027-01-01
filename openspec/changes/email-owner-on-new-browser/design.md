@@ -2,7 +2,7 @@
 
 Seven places insert an owner session: the emailed code, the second step, a passkey, the end of a recovery, the end of a reset, and two invitation admissions. Each holds the account's row lock, or creates the account, in the transaction that inserts the session.
 
-The cookie `evermatter_sign_in_device` gives a returning browser its own budget of wrong codes. Sign-out clears it, each sign-in mints a new value, and the database holds no record of it. It is signed, and it holds the account and the time of its issue.
+The cookie `evermatter_sign_in_device` gives a returning browser its own budget of wrong codes. Sign-out clears it, each sign-in mints a new value, and the database holds no record of it. It holds the time of its issue, and its signature covers that time and the account.
 
 Terms: a *recorded browser* is one whose token the account has on record. A *new browser* is any other. A *factor* is a passkey or the authenticator app.
 
@@ -61,7 +61,7 @@ The time is shown in the time zone that the account had before this sign-in, wit
 >
 > 1. Change the password of this mailbox, because our sign-in codes come here.
 > 2. Open Home and sign in. In Settings, choose “Sign out everywhere”.
-> 3. Sign in again. Under Apps, disconnect every app, then connect yours again. A stranger’s Claude looks the same as yours.
+> 3. Sign in again. Under Apps, disconnect every app, then connect yours again. A stranger’s app can look the same as yours.
 >
 > Or reply to this email.
 >
@@ -69,11 +69,14 @@ The time is shown in the time zone that the account had before this sign-in, wit
 >
 > We send this when we don’t recognise a browser. That also happens after you clear cookies or use Sign out everywhere.
 
-An unknown browser is "A browser we could not name". The link opens Home's plain address and signs nobody in. An account with a factor gets one more line in step 3: "Remove every passkey and authenticator app that you don’t know."
+An unknown browser is "A browser we could not name". The link opens Home's plain address and signs nobody in. For an account with a factor, step 2 reads:
+
+> 2. Open Home and sign in. In Settings, remove every passkey and authenticator app that you don’t know, then choose “Sign out everywhere”.
 
 **Why this order.** Each step closes the way back that would undo the next one:
 
 - The mailbox comes first. A stranger who still reads it can sign in again right after step 2.
+- Unknown passkeys go before signing out. Removing one ends no session, so a stranger who signs in with it in between would stay signed in.
 - Signing out comes before the apps. Approving an app needs only a live session, so a stranger who is still signed in could connect one again.
 - Step 2 ends this browser's session too, so the person signs in a second time.
 
@@ -81,15 +84,17 @@ An unknown browser is "A browser we could not name". The link opens Home's plain
 
 ### 5. The limit
 
-An account address gets at most three of these emails in any 24 hours. Below that each email goes out at once.
+An account gets at most three of these emails in any 24 hours at one address. Below that each email goes out at once.
 
-The next new browser after the third queues one more email, due when the oldest of the three is 24 hours old:
+The next new browser after the third queues one further email, due when the oldest of the three is 24 hours old. It names the sign-in that queued it:
 
-> More new browsers signed in to your Evermatter since 14 October, 09:20 (GMT+3). We don’t recognise them.
+> Firefox on Android signed in to your Evermatter on 15 October, 02:10 (GMT+3). We don’t recognise this browser. More browsers may have signed in since then.
 
-The same steps follow. Every other new browser before that time adds nothing, because this email speaks of it too. One dedupe key per pause makes a second one impossible. This email counts towards the limit like the others.
+The same steps follow. Every other new browser before that time adds nothing, because the last sentence covers it. One dedupe key per pause makes a second one impossible. Once due, this email counts towards the limit like the others.
 
-The limit counts the emails in the outbox that wait, are under way or were sent. An email that failed, expired or was cancelled does not use it up. Forgetting the browsers does not reset it, because the outbox keeps its rows.
+The limit counts the emails in the outbox, by the time each was due, that are due, under way or sent. An email that failed, expired or was cancelled does not use it up. Forgetting the browsers does not reset it, because the outbox keeps its rows. For the same reason a further email that waits goes out after "Sign out everywhere" too.
+
+The limit belongs to an account and an address together. After a change of the address, the new one gets its own email at once, and the former one still gets the email that waits for it.
 
 Three covers a computer, a phone and a tablet on one day. The number is a judgement.
 
@@ -101,8 +106,9 @@ It is the last row of "Account" in Settings. "Sign out" itself stands at the foo
 
 | State | Title | Line | Buttons |
 | --- | --- | --- | --- |
-| At rest | Your browsers | Ends every sign-in, this browser’s too | Sign out everywhere |
-| Asking | Sign out everywhere? | You’ll need to sign in again. Your apps stay connected. If somebody else got in, disconnect every app under Apps, then connect yours again. A stranger’s Claude looks the same as yours. | Cancel, Sign out everywhere |
+| At rest | Your browsers | Signs out this browser too | Sign out everywhere |
+| Asking | Sign out everywhere? | You’ll need to sign in again. Your apps stay connected. If somebody else got in, disconnect every app under Apps, then connect yours again. A stranger’s app can look the same as yours. | Cancel, Sign out everywhere |
+| Working | Sign out everywhere? | The same line | Cancel (off), Signing out… |
 | Failed | Sign out everywhere? | That didn’t finish. Try again in a minute. | Cancel, Sign out everywhere |
 
 "Apps" in that line is a link. Afterwards Home goes to the sign-in page.
@@ -125,7 +131,7 @@ Connected apps stay, because each takes work to connect again and most people wh
 
 ### 7. Forgetting
 
-"Sign out everywhere", a recovery and a finished reset delete every recorded browser of the account except the one that asks. They also empty `device_cookie_counts_until`.
+"Sign out everywhere", a recovery and a finished reset delete every recorded browser of the account except the one that asks. They also empty `device_cookie_counts_until`, as does the end of an account deletion. A finished reset forgets before its own sign-in is checked, so a browser that only its device cookie vouched for sends the email there.
 
 - The stranger's browser was announced once and is recorded. If it stayed so, its return would be silent, just after the owner acted on the warning.
 - The asking browser keeps its row, so the owner's next sign-in there sends no email. If it has none, it gets none: otherwise a copied session cookie could record a stranger's browser.
@@ -139,7 +145,7 @@ A row is also deleted after 400 days without a sign-in, by the reconcile job in 
 
 One entry in "Data we process" goes live together with the email:
 
-> **Browsers that sign in:** when somebody signs in to your account from a browser that we don’t recognise, we email you: the time, the kind of browser, and what to do if it wasn’t you. To notice a new browser, we keep a random code in a cookie on it. With your account we keep a scrambled copy of that code and the time of the last sign-in there. We keep both for up to 400 days after that sign-in. Our legal basis is our legitimate interest in keeping your account safe (GDPR Article 6(1)(f)).
+> **Browsers that sign in:** when somebody signs in to your account from a browser that we don’t recognise, we email you: the time, the kind of browser, and what to do if it wasn’t you. To notice a new browser, we keep a random code in a cookie on it, which stays after you sign out. With your account we keep a scrambled copy of that code and the time of the last sign-in there. We keep both for up to 400 days after that sign-in. Our copy goes earlier if you delete your account. Our legal basis is our legitimate interest in keeping your account safe (GDPR Article 6(1)(f)).
 
 ## What stays uncovered
 
@@ -164,7 +170,7 @@ After "Sign out everywhere":
 
 The target is 10,000 accounts. With two browsers each and a seven-day session, that is about 20,000 sign-ins a week, or two a minute. The table holds at most 500,000 small rows, and each statement of a sign-in reads at most 50 of them through the account's index.
 
-A recorded browser adds three short statements to a sign-in, a new one about eight. The budget is 50 ms at the 95th percentile. "Sign out everywhere" runs about seven short statements on one account.
+A recorded browser adds three short statements to a sign-in, a new one about eight. The budget is 50 ms at the 95th percentile. "Sign out everywhere" runs about ten short statements on one account.
 
 ## Migration and undo
 

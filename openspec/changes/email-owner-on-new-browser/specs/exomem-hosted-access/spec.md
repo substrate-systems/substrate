@@ -84,7 +84,7 @@ The email SHALL name the kind of browser and the time with its offset from UTC. 
 #### Scenario: An account with a passkey
 
 - **WHEN** the email goes to an account with a passkey or an authenticator app
-- **THEN** the third step also says to remove every passkey and authenticator app that the owner does not know
+- **THEN** the second step says to remove every passkey and authenticator app that the owner does not know, before signing out everywhere
 
 #### Scenario: The sign-in changes the account's time zone
 
@@ -108,7 +108,7 @@ The email's row SHALL be stored in the transaction that creates the session. The
 
 ### Requirement: The limit on new-browser emails hides no browser
 
-The system SHALL send at most three new-browser emails to an account's address in any 24 hours. The next new browser after that SHALL queue one further email for the time when the limit allows it. That email SHALL say since when more new browsers signed in, and SHALL tell the same steps. An email that failed, expired or was cancelled MUST NOT count towards the limit. Forgetting a browser MUST NOT reset the limit.
+For each account and address, the system SHALL send at most three new-browser emails in any 24 hours. The next new browser after that SHALL queue one further email for the time when the limit allows it. That email SHALL name the sign-in that queued it, SHALL say that more browsers may have signed in since, and SHALL tell the same steps. An email that failed, expired or was cancelled MUST NOT count towards the limit. Forgetting a browser MUST NOT reset the limit.
 
 #### Scenario: The first strange sign-in
 
@@ -119,7 +119,8 @@ The system SHALL send at most three new-browser emails to an account's address i
 
 - **WHEN** six new browsers sign in to an account within 24 hours
 - **THEN** three emails are sent at once
-- **AND** one further email is sent when the first is 24 hours old, and it speaks of more new browsers
+- **AND** one further email is sent when the first is 24 hours old
+- **AND** it names the fourth browser and says that more browsers may have signed in since
 
 #### Scenario: An email that failed
 
@@ -130,6 +131,17 @@ The system SHALL send at most three new-browser emails to an account's address i
 
 - **WHEN** an account got three of these emails within 24 hours and its owner signs out everywhere
 - **THEN** a new browser in the same 24 hours is told of in the further email
+
+#### Scenario: A further email waits at a sign-out everywhere
+
+- **WHEN** a further email waits and the owner signs out everywhere
+- **THEN** that email is still sent at its time
+
+#### Scenario: The address changes in the pause
+
+- **WHEN** three emails were sent, a further one waits, and the owner changes the account's address
+- **THEN** the next new browser sends an email to the new address at once
+- **AND** the further email still goes to the former address
 
 ### Requirement: Owners can sign out everywhere
 

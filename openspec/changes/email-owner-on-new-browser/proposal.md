@@ -12,7 +12,7 @@ An email at every sign-in would teach people to ignore it. An email only when we
 - **The email.** A sign-in from a browser that is not recorded emails the owner, whatever the way in. The email names the kind of browser and the time, and says what to do if it was somebody else.
 - **Sign out everywhere.** Settings in Home gets one action that ends every session of the account, this browser's too. It also ends what could still open one: unused codes, second steps in progress, unused app approvals and a pending change of the email address. Connected apps stay, and the screen points to them.
 - **Few silent sign-ins.** The sign-in that opens an account sends no email. Nor does a browser that proves, with a cookie it already holds, that it signed in to this account before the release. An owner whose browser cannot prove it gets the email once.
-- **A limit that hides nobody.** An account gets at most three of these emails in 24 hours. A further new browser is told of in one more email as soon as that limit allows it.
+- **A limit that hides nobody.** An account gets at most three of these emails in 24 hours at one address. A further new browser is told of in one more email as soon as that limit allows it.
 - The sign-in never waits for the email and never fails because of it.
 - All of it is on for everyone from the release, without a switch.
 
