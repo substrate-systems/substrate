@@ -321,6 +321,7 @@ export function PageList({
   look,
   folders,
   total = null,
+  keep,
   what,
   empty = "None yet.",
 }: {
@@ -330,6 +331,8 @@ export function PageList({
   folders: Folders;
   /** The memory's own count of this view. */
   total?: number | null;
+  /** Which pages of the answer belong to this list, where the memory gives others too. */
+  keep?: (hit: Hit) => boolean;
   /** The list, in the sentence that says that it cannot be read. */
   what: string;
   empty?: string;
@@ -364,7 +367,7 @@ export function PageList({
     setTried(step);
     read.again();
   };
-  const page = read.state === "live" ? turned(step, read.value, { query, total }) : null;
+  const page = read.state === "live" ? turned(step, read.value, { query, total, keep }) : null;
   const next = page?.next ?? null;
   // React takes this up before it draws, so nobody sees a page without anything new.
   if (page?.skip && next) setSteps([...steps.slice(0, -1), next]);
@@ -390,6 +393,7 @@ export function PageList({
         <LivePart
           page={page!}
           partial={read.value.partial}
+          behind={read.value.behind ?? false}
           look={look}
           folders={folders}
           none={query ? "Nothing found." : steps.length > 0 ? "That was the last page." : empty}
@@ -429,12 +433,14 @@ export function PageList({
 function LivePart({
   page: { hits, lacks },
   partial,
+  behind,
   look,
   folders,
   none,
 }: {
   page: Turned;
   partial: boolean;
+  behind: boolean;
   look: Look;
   folders: Folders;
   none: string;
@@ -452,7 +458,9 @@ function LivePart({
               ? "More is saved than this list can show. Find reaches the rest."
               : lacks
                 ? `This list may not show everything that was changed ${onDay(lacks.day, clock)}. Find reaches the rest.`
-                : ""}
+                : behind
+                  ? "Your memory is still sorting what was saved last, so it may not be here yet."
+                  : ""}
       </p>
       {hits.length > 0 ? (
         <Entries hits={hits} look={look} folders={folders} />

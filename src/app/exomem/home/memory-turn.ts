@@ -1,8 +1,9 @@
 /**
  * The memory answers all of a person's Home through four places. Every part of Home that reads it
- * shares three, so that a change a person makes meanwhile finds the fourth free.
+ * shares two: a large memory answers several reads at once more slowly than one after the other, and
+ * a change a person makes meanwhile finds a place free.
  */
-const AT_ONCE = 3;
+const AT_ONCE = 2;
 /** Reads that never end would hold every place. The server itself stops sooner. */
 const DEADLINE_MS = 15_000;
 
@@ -12,7 +13,7 @@ const waiting: Turn[] = [];
 
 /**
  * What stands behind the page takes one place while the page has reads on their way, and two while
- * it has none, so that the page's first read always finds a place.
+ * it has none. The next free place goes to the page.
  */
 const free = ({ behind }: Turn) => {
   if (running.all >= AT_ONCE) return false;

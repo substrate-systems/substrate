@@ -62,7 +62,18 @@ const LIBRARY = {
     items: [
       { kind: "anchor", anchor_kind: "project", title: "River walk", ref: "project:river-walk" },
       { kind: "topic", title: "Paper craft", ref: "evermatter://map/topic/paper-craft" },
+      { kind: "topic", title: "Weather", ref: "evermatter://map/topic/weather" },
     ],
+  },
+  byTopic: {
+    "paper-craft": {
+      state: "ready",
+      stale: true,
+      items: [
+        { kind: "note", title: "Folding a lantern", ref: "evermatter://memory/folding" },
+        { kind: "collection", title: "Paper stock", ref: "evermatter://memory/stock" },
+      ],
+    },
   },
   pages: [
     ...insights,
@@ -320,7 +331,17 @@ test("entities and files have a page for each kind", async ({ page }) => {
   await page.goto("/exomem/home/library/topics");
   await page.getByRole("link", { name: "Paper craft" }).click();
   await expect(title(page, "Paper craft")).toBeVisible();
-  await expect(page.getByText("No page names this topic itself.")).toBeVisible();
+  await expect(page.getByRole("link", { name: /Folding a lantern/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Paper stock/ })).toBeVisible();
+  await expect(page.getByText(/Sources and files are not listed here\./)).toBeVisible();
+  await expect(page.getByText(/still sorting what was saved last/)).toBeVisible();
+  // The memory does not search inside a topic, so the page offers no Find there.
+  await expect(page.getByRole("searchbox")).toHaveCount(0);
+  await page.goBack();
+  await page.getByRole("link", { name: "Weather" }).click();
+  await expect(
+    page.getByText("Nothing that your apps wrote is under this topic yet.")
+  ).toBeVisible();
 
   await page.goto("/exomem/home/library/sources");
   await expect(page.getByRole("link", { name: /Kite plan/ })).toBeVisible();

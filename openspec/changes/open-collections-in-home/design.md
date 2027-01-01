@@ -11,7 +11,7 @@
 | One number | `query_records` with `count`, `sum`, `avg`, `min` or `max` | A chart of one number opens |
 
 The browser names a collection by its id, a field that the collection declares, and one of the listed operations. The route builds the call. It sends no SQL and takes none.
-The bridge keeps the rules of Library's reads: a strict body, session, Origin, CSRF and tenant binding before a token is minted, a five-second deadline and a bounded answer.
+The bridge keeps the rules of Library's reads: a strict body, session, Origin, CSRF and tenant binding before a token is minted, the twelve-second deadline and a bounded answer.
 It removes the server's own columns from each row, such as versions. The server finds one row by its record id or plan id, so that id is the word of a row's address, and a row's page filters by it. A row without such an id has no page.
 The route checks the form of a field's name. Whether the collection has the field is the server's answer. A grouped question refuses a name with a dot, which the server would read as a field of a linked collection.
 The plain question compares two values by the number that they begin with, so for "is" the route sends a text as the one member of a list, which the server compares as a whole.
@@ -90,14 +90,14 @@ A memory can have statuses of its own, and Home cannot know which of them are fi
 The server does not place an item in these groups, so the browser does, for the items that it read, and counts them. Home reads at most 600 items of a plan. A longer one says how many it shows, and the table has the rest.
 The server describes no fields for a plan, so Home knows the fixed ones and adds those that the items hold.
 Inside a group, what is to come stands by its start, or by its first last day where it has no start. Everything else stands by its first last day, what is done newest first. In every group, an item without that day stands last. The next step is the first late item, else the first under way that has a last day, else the first to come, else another one under way, waiting, without a date, or an idea. An item with a status of the memory's own can be finished already, so it is the next step only when no other item is left.
-The row of a plan in the list shows its next step, which needs a read of that plan. The list shows every name at once and reads the steps three at a time, for the plans that are on screen. The small chart on a collection's card follows the same rule.
+The row of a plan in the list shows its next step, which needs a read of that plan. The list shows every name at once and reads the steps two at a time, for the plans that are on screen. The small chart on a collection's card follows the same rule.
 A plan with more than 600 items shows its number of items there, because a part of it does not say what comes next.
 
 ## Speed
 
 The limits are those of Library: two seconds for a list or a table. The memory server has to filter and group, and the browser holds only the rows of one page.
 Nothing loads before a person opens it. Typing in Find starts no read; Enter does.
-The parts of Home share three reads at once. The levels, the live view and the news stand behind a page: they take one place while the page has reads of its own, and two otherwise, so that the page's first read starts at once.
+The parts of Home share two reads at once. The levels, the live view and the news stand behind a page: they take one place while the page has reads of its own, and two otherwise. A place that gets free goes to the page first.
 
 ## Addresses
 
