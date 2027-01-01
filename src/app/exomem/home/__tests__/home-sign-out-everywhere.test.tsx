@@ -26,7 +26,12 @@ it("asks before it signs out everywhere, and Cancel gives the focus back", async
   const { page, sent } = await settings();
   assert.match(page.text(), /Your browsersSigns out this browser too/);
   await page.click(LABEL);
+  await page.pressAgain(LABEL);
   assert.match(page.text(), /Sign out everywhere\?/);
+  // Somebody else may have changed the address: then the next code would go to them.
+  assert.ok(
+    page.text().includes(`You’ll need to sign in again with a code sent to ${OWNER.email}. Your`)
+  );
   assert.match(page.text(), /A stranger’s app can look the same as yours\./);
   const apps = [...document.querySelectorAll("a")].find((link) => link.textContent === "Apps");
   assert.match(apps?.getAttribute("href") ?? "", /\/apps$/);
@@ -42,20 +47,14 @@ it("asks before it signs out everywhere, and Cancel gives the focus back", async
   assert.deepEqual(sent, []);
 });
 
-for (const [what, answer] of [
-  ["an error", () => Response.json({}, { status: 500 })],
-  // Another tab signed out: the other browsers are still signed in, so this is no success.
-  ["a session that ended", () => Response.json({}, { status: 401 })],
-] as const) {
-  it(`says that it did not finish after ${what}`, async () => {
-    const { page, sent } = await settings(answer);
-    await page.click(LABEL);
-    await page.click(LABEL);
-    await page.until(() => /That didn’t finish\./.test(page.text()), "the failure");
-    assert.deepEqual(sent, ["POST"]);
-    assert.equal(page.button(LABEL)?.disabled, false);
-  });
-}
+it("says that it did not finish after an error", async () => {
+  const { page, sent } = await settings(() => Response.json({}, { status: 500 }));
+  await page.click(LABEL);
+  await page.click(LABEL);
+  await page.until(() => /That didn’t finish\./.test(page.text()), "the failure");
+  assert.deepEqual(sent, ["POST"]);
+  assert.equal(page.button(LABEL)?.disabled, false);
+});
 
 it("offers no Cancel for a request that is on its way", async () => {
   let answer: (response: Response) => void = () => {};
@@ -74,21 +73,27 @@ it("offers no Cancel for a request that is on its way", async () => {
   assert.equal(page.button("Cancel")?.disabled, false);
 });
 
-it("leaves for the sign-in page when it is done", async (t) => {
-  // JSDOM reports the navigation that it does not carry out.
-  const error = t.mock.method(console, "error", () => {});
-  const { page, sent } = await settings(() => Response.json({ success: true }));
-  await page.click(LABEL);
-  await page.click(LABEL);
-  await act(async () => {});
-  assert.deepEqual(sent, ["POST"]);
-  assert.doesNotMatch(page.text(), /That didn’t finish/);
-  const reports = error.mock.calls.map((call) => String(call.arguments[0]));
-  assert.ok(
-    reports.some((report) => /navigation/i.test(report)),
-    reports.join("\n")
-  );
-});
+for (const [when, answer] of [
+  ["it is done", () => Response.json({ success: true })],
+  // The session ended elsewhere, so only a new sign-in helps.
+  ["this browser is signed out already", () => Response.json({}, { status: 401 })],
+] as const) {
+  it(`leaves for the sign-in page when ${when}`, async (t) => {
+    // JSDOM reports the navigation that it does not carry out.
+    const error = t.mock.method(console, "error", () => {});
+    const { page, sent } = await settings(answer);
+    await page.click(LABEL);
+    await page.click(LABEL);
+    await act(async () => {});
+    assert.deepEqual(sent, ["POST"]);
+    assert.doesNotMatch(page.text(), /That didn’t finish/);
+    const reports = error.mock.calls.map((call) => String(call.arguments[0]));
+    assert.ok(
+      reports.some((report) => /navigation/i.test(report)),
+      reports.join("\n")
+    );
+  });
+}
 
 it("is not offered to a reviewer", async () => {
   const page = await home(NONE, undefined, undefined, undefined, {

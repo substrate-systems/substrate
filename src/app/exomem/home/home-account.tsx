@@ -240,14 +240,21 @@ export function YourData({
 }
 
 /** Ends every sign-in of the account, this browser's too: the second press does it. */
-export function SignOutEverywhere({ onSignOut }: { onSignOut: () => Promise<boolean> }) {
+export function SignOutEverywhere({
+  email,
+  onSignOut,
+}: {
+  /** Where the next sign-in code goes. An address that the person does not know stops them here. */
+  email: string | null;
+  onSignOut: () => Promise<boolean>;
+}) {
   const [step, setStep] = useState<"rest" | "confirm" | "working" | "failed">("rest");
   const press = useRef<HTMLButtonElement>(null);
   const asking = step !== "rest";
 
   async function signOut() {
     setStep("working");
-    // Done, Home leaves for the sign-in page, and the row goes on working until then.
+    // Home then leaves for the sign-in page, and the row goes on working until it does.
     if (!(await onSignOut())) setStep("failed");
   }
 
@@ -261,8 +268,14 @@ export function SignOutEverywhere({ onSignOut }: { onSignOut: () => Promise<bool
             "That didn’t finish. Try again in a minute."
           ) : asking ? (
             <>
-              You’ll need to sign in again. Your apps stay connected. If somebody else got in,
-              disconnect every app under{" "}
+              You’ll need to sign in again
+              {email && (
+                <>
+                  {" "}
+                  with a code sent to <strong>{email}</strong>
+                </>
+              )}
+              . Your apps stay connected. If somebody else got in, disconnect every app under{" "}
               <HomeLink to="apps" className={styles.inlineButton}>
                 Apps
               </HomeLink>
@@ -291,7 +304,11 @@ export function SignOutEverywhere({ onSignOut }: { onSignOut: () => Promise<bool
           size="row"
           variant={asking ? "primary" : "secondary"}
           working={step === "working"}
-          onClick={() => (asking ? void signOut() : setStep("confirm"))}
+          onClick={(event) => {
+            if (!asking) setStep("confirm");
+            // The second press of a double click answers no question.
+            else if (event.detail < 2) void signOut();
+          }}
         >
           {step === "working" ? "Signing out…" : "Sign out everywhere"}
         </Button>

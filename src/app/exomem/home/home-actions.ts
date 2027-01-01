@@ -96,8 +96,9 @@ export function useHomeActions(reads: ReturnType<typeof useHomeReads>, goToSignI
       const result = await disconnectApp(app.id);
       if (result === "failed") return false;
       setDisconnected((current) => new Set(current).add(app.id));
-      // Nothing was signed in there. One that fails shows up in the list and can be disconnected.
-      await Promise.allSettled(leftoversOf(app, apps ?? []).map(({ id }) => disconnectApp(id)));
+      // Nothing was signed in there, so nobody waits for these. One that fails shows up in the list
+      // and can be disconnected.
+      void Promise.allSettled(leftoversOf(app, apps ?? []).map(({ id }) => disconnectApp(id)));
       return true;
     } catch (error) {
       if (error instanceof SignedOutError) goToSignIn();
@@ -105,10 +106,15 @@ export function useHomeActions(reads: ReturnType<typeof useHomeReads>, goToSignI
     }
   }
 
+  /** True when Home leaves for the sign-in page: after the sign-out, or when this session ended. */
   async function onSignOutEverywhere(): Promise<boolean> {
-    const done = await signOutEverywhere().catch(() => false);
-    if (done) goToSignIn();
-    return done;
+    try {
+      if (!(await signOutEverywhere())) return false;
+    } catch (error) {
+      if (!(error instanceof SignedOutError)) return false;
+    }
+    goToSignIn();
+    return true;
   }
 
   async function onContext(app: HomeApp, context: LevelContext): Promise<boolean> {

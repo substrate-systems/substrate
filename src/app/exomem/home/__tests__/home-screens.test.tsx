@@ -414,6 +414,7 @@ it("Disconnect asks once more in the app's pane and then keeps the app in view",
   await page.click("Connection");
   assert.equal(openDialog()?.querySelector("h2")?.textContent, "Claude");
   await page.click("Disconnect Claude");
+  await page.pressAgain("Disconnect Claude now");
   assert.match(page.text(), /It loses access until you connect it again\./);
   assert.ok(!page.requests.some((path) => path.endsWith("/disconnect")));
   await page.click("Cancel");
@@ -428,6 +429,7 @@ it("Disconnect asks once more in the app's pane and then keeps the app in view",
 
 it("Disconnect also takes the signed-out entries of the same app that Home hides", async () => {
   const signedOut = { state: "signed_out", since: null } as const;
+  const hidden = Promise.withResolvers<Response>();
   const page = await home(NONE, undefined, undefined, undefined, {
     page: "apps",
     apps: [
@@ -436,7 +438,11 @@ it("Disconnect also takes the signed-out entries of the same app that Home hides
       { ...CLAUDE, id: "other", displayName: "Harbor", session: signedOut },
     ],
     intercept: (path) =>
-      path.endsWith("/disconnect") ? Promise.resolve(Response.json({})) : undefined,
+      path.endsWith("/claude-before/disconnect")
+        ? hidden.promise
+        : path.endsWith("/disconnect")
+          ? Promise.resolve(Response.json({}))
+          : undefined,
   });
   await page.click("Connection");
   await page.click("Disconnect Claude");
@@ -445,4 +451,9 @@ it("Disconnect also takes the signed-out entries of the same app that Home hides
     page.requests.filter((path) => path.endsWith("/disconnect")),
     ["claude", "claude-before"].map((id) => `/api/evermatter/apps/${id}/disconnect`)
   );
+  // The person goes on without the hidden entry's answer, and its failure disturbs nobody.
+  assert.equal(openDialog(), undefined);
+  assert.equal(document.activeElement?.textContent, "Connection");
+  await act(async () => hidden.reject(new Error("offline")));
+  assert.match(page.text(), /disconnected · to use it again, connect from Claude/);
 });

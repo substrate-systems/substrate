@@ -151,7 +151,7 @@ function Account() {
       )}
       {/* A reviewer's sessions belong to the review, not to one person's browsers. */}
       {staying && account?.kind === "owner" && (
-        <SignOutEverywhere onSignOut={onSignOutEverywhere} />
+        <SignOutEverywhere email={shownEmail} onSignOut={onSignOutEverywhere} />
       )}
     </Section>
   );
