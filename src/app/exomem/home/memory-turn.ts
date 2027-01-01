@@ -1,8 +1,9 @@
 /**
  * The memory answers all of a person's Home through four places. Every part of Home that reads it
- * shares three, so that a change a person makes meanwhile finds the fourth free.
+ * shares two: a large memory answers several reads at once more slowly than one after the other, and
+ * a change a person makes meanwhile finds a place free.
  */
-const AT_ONCE = 3;
+const AT_ONCE = 2;
 /** Reads that never end would hold every place. The server itself stops sooner. */
 const DEADLINE_MS = 15_000;
 

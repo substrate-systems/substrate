@@ -319,6 +319,7 @@ export function PageList({
   look,
   folders,
   total = null,
+  keep,
   what,
   empty = "None yet.",
 }: {
@@ -328,6 +329,8 @@ export function PageList({
   folders: Folders;
   /** The memory's own count of this view. */
   total?: number | null;
+  /** Which pages of the answer belong to this list, where the memory gives others too. */
+  keep?: (hit: Hit) => boolean;
   /** The list, in the sentence that says that it cannot be read. */
   what: string;
   empty?: string;
@@ -362,7 +365,7 @@ export function PageList({
     setTried(step);
     read.again();
   };
-  const page = read.state === "live" ? turned(step, read.value, { query, total }) : null;
+  const page = read.state === "live" ? turned(step, read.value, { query, total, keep }) : null;
   const next = page?.next ?? null;
   // React takes this up before it draws, so nobody sees a page without anything new.
   if (page?.skip && next) setSteps([...steps.slice(0, -1), next]);

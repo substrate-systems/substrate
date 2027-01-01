@@ -11,7 +11,7 @@ export type Body = Record<string, unknown>;
 
 export const LOADING = { state: "loading" } as const;
 /** The memory answers a person's apps through the same few places, so Library takes few. */
-const AT_ONCE = 3;
+const AT_ONCE = 2;
 
 export const keyOf = (operation: Operation, body: Body) => `${operation} ${JSON.stringify(body)}`;
 

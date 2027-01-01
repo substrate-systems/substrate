@@ -2335,14 +2335,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         [{ of: "newest" }, { filters: { $not: { "page.type": { $eq: "source" } } } }, "full"],
         [{ of: "type", type: "research-note" }, { types: ["research-note"] }, "compact"],
         [{ of: "entities" }, { types: ["entity"] }, "full"],
-        [
-          { of: "entities", kind: "person" },
-          {
-            types: ["entity"],
-            filters: { "page.frontmatter:/entity_type": { $eq: "person" } },
-          },
-          "full",
-        ],
+        [{ of: "entities", kind: "person" }, { types: ["entity"] }, "full", 100],
         [{ of: "files", file: "pdf" }, { types: ["source"], file_types: ["pdf"] }, "full"],
         [
           { of: "sources" },
@@ -2355,25 +2348,99 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
           "full",
         ],
         [{ of: "project", key: "example" }, { projects: ["example"] }, "full"],
-        [
-          { of: "topic", key: "gardening" },
-          { filters: { "page.frontmatter:/topics": { $contains: "gardening" } } },
-          "full",
-        ],
       ] as const;
-      for (const [view, filter, detail] of cases) {
+      for (const [view, filter, detail, limit = 25] of cases) {
         const pages = await read(alice, "pages", { view }, noPages);
         assert.equal(pages.status, 200);
         assert.equal(pages.calls[0]!.tool, "search_memory");
         assert.deepEqual(pages.calls[0]!.arguments, {
           query: "",
           ...filter,
-          limit: 25,
+          limit,
           detail,
           deep: false,
           options: { graph_enrich: false },
         });
       }
+    });
+
+    // A served memory answers only the fields that it indexes. Another one it refuses, or reads every
+    // page for, which a large memory does not do in time.
+    it("asks for no field that the memory has to open every page for", async () => {
+      const alice = await owner();
+      for (const view of [
+        { of: "everything" },
+        { of: "newest" },
+        { of: "type", type: "insight" },
+        { of: "entities" },
+        { of: "entities", kind: "person" },
+        { of: "files", file: "pdf" },
+        { of: "sources", file: "pdf" },
+        { of: "evidence", file: "pdf" },
+        { of: "project", key: "example" },
+      ]) {
+        const { calls } = await read(alice, "pages", { view, until: "2026-10-12" }, noPages);
+        const named = JSON.stringify(calls[0]!.arguments).match(/page\.[^"]+/g);
+        for (const field of named ?? [])
+          assert.ok(["page.type", "page.tags", "page.updated"].includes(field), field);
+      }
+    });
+
+    it("lists a topic from the memory's own view of it", async () => {
+      const alice = await owner();
+      const view = { of: "topic", key: "gardening" };
+      const { body, calls } = await read(
+        alice,
+        "pages",
+        { view, continuation: "previous" },
+        {
+          ref: "evermatter://map/topic/gardening",
+          state: "ready",
+          stale: true,
+          items: [
+            {
+              kind: "note",
+              title: "Example",
+              description: "A line.",
+              ref: "evermatter://memory/example",
+              activity: "2026-10-15",
+              path: "Private/path.md",
+            },
+          ],
+          continuation: "next",
+        }
+      );
+      assert.equal(calls[0]!.tool, "read_page");
+      assert.deepEqual(calls[0]!.arguments, {
+        page: "evermatter://map/topic/gardening",
+        more: "previous",
+      });
+      assert.deepEqual(body.value, {
+        hits: [
+          {
+            ref: "evermatter://memory/example",
+            title: "Example",
+            type: "note",
+            updated: "2026-10-15",
+            media: null,
+            folder: null,
+            excerpt: "A line.",
+          },
+        ],
+        continuation: "next",
+        partial: false,
+        cutOff: false,
+      });
+      const refused = (code: string) => ({ error: { code } });
+      const none = await read(alice, "pages", { view }, refused("NOT_FOUND"));
+      assert.deepEqual([none.status, (none.body.value as { hits: unknown }).hits], [200, []]);
+      assert.equal((await read(alice, "pages", { view }, refused("BUSY"))).status, 503);
+      const nested = { result: refused("UNSUPPORTED_FILTER_FIELD") };
+      const everything = { view: { of: "everything" } };
+      assert.equal((await read(alice, "pages", everything, nested)).status, 503);
+      const people = { view: { of: "entities", kind: "person" } };
+      assert.equal((await read(alice, "pages", people, refused("NOT_FOUND"))).status, 503);
+      assert.equal((await read(alice, "pages", { view, query: "x" }, noPages)).status, 400);
     });
 
     it("opens one page with what it is, and no vault path", async () => {
@@ -2451,12 +2518,11 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
     it("carries a list on from a day, beside the view's own filter", async () => {
       const alice = await owner();
       const day = { "page.updated": { $lte: "2026-10-12" } };
+      const notEvidence = { $not: { "page.tags": { $contains: "evidence" } } };
       for (const [view, filters] of [
         [{ of: "type", type: "insight" }, day],
-        [
-          { of: "entities", kind: "person" },
-          { $and: [{ "page.frontmatter:/entity_type": { $eq: "person" } }, day] },
-        ],
+        [{ of: "entities", kind: "person" }, day],
+        [{ of: "sources" }, { $and: [notEvidence, day] }],
       ]) {
         const { calls } = await read(alice, "pages", { view, until: "2026-10-12" }, noPages);
         assert.deepEqual((calls[0]!.arguments as { filters: unknown }).filters, filters);

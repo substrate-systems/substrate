@@ -17,17 +17,20 @@ The browser names a view, not a tool or an argument. The route turns it into the
 | Everything, which Library's own search uses | None |
 | A page type, such as insights, profiles or skills | `types` |
 | Newest | Every page type but sources |
-| Entities, or one kind of entity | `types` and the page's `entity_type` field |
+| Entities | `types` |
+| One kind of entity | `types` entity, and the browser keeps the folder of that kind |
 | Files, or one kind of file | `types` source and `file_types` |
 | Evidence | `types` source and the tag `evidence` |
 | Sources | `types` source without the tag `evidence` |
 | A project | `projects` |
-| A topic | The page's `topics` field |
+| A topic | None: the server's own view of the topic, `evermatter://map/topic/` and its key |
 
 The server stores evidence as a source page with the tag, so the tag separates the two.
 A key that the memory does not know gives an empty list. The list of one page type uses the short answer. All others use the full answer, because only the full answer holds an entity's folder, which names its kind, and the kind of a file. The browser gets the folder's name. It gets a page's path only when the server names the page by nothing else.
-The server also joins a page to a topic through its project, its folder, its tags or a page that it links to. The filter finds only pages that name the topic themselves, so an empty list of a topic says exactly that.
-The bridge keeps the viewer's rules: a strict body, session, Origin, CSRF and tenant binding before a token is minted, a five-second deadline and a bounded answer.
+The server filters by the fields that it keeps an index for. By any other field of a page, such as `entity_type` or `topics`, it refuses the question or opens every page for it, which a large memory does not do in time. So no view asks by one.
+A list of one kind asks for 100 entities at a time and leaves out the other kinds. It goes on by itself past an answer that holds none of its own.
+The view of a topic holds what the server joins to it, through its project, its folder, its tags or the page's own word. It takes no phrase, so the page of a topic has no Find.
+The bridge keeps the viewer's rules: a strict body, session, Origin, CSRF and tenant binding before a token is minted, a deadline and a bounded answer. The deadline is twelve seconds, because a slow answer serves a person better than none.
 A page is read by a memory address, a short id or a path. The server gives other addresses to views that are no page, and reading one of those can write a small mark, so the route refuses them. The server strips white space from the ends of an address, so the route refuses an address that has any there, or a control character.
 
 ## What the owner's reading leaves behind
@@ -38,12 +41,12 @@ The server also counts an opened page as recently read, as it does for an app.
 
 ## Speed
 
-A page or a list may take two seconds and a search five. The time on a large memory is not measured.
-So Library shows its shape at once, sends at most three reads at the same time, and says after one second that it is still loading.
+A page or a list may take two seconds and a search five. A large memory can take longer, and it answers several reads at once more slowly than one after the other.
+So Library shows its shape at once, sends at most two reads at the same time, and says after one second that it is still loading.
 Each part appears when its own read arrives. One failed part does not empty the others.
 Nothing of Library loads before the person opens it. There is no timer; a return to the tab after a minute or more reads once again the counts and the first page of a list. A later page of a list, and the full list of topics or projects, are not read again, because their place belongs to the first answer.
 What was read stays in the open tab until Home is left, so the way back is immediate. A read that nobody waits for any more is not sent.
-Each read logs its name, its outcome and its duration. It logs no query, title, reference or account.
+Each read logs its name, its outcome and its duration. The outcome of a refused read is the server's own fixed word for it. It logs no query, title, reference or account.
 
 ## What a number means
 

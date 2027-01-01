@@ -61,6 +61,26 @@ it("a list goes past the 100 pages of one question, with each page once", () => 
   }
 });
 
+it("a list of one kind keeps its own pages, and goes on until it has them all", () => {
+  const days = numbered(430).map((_, number) => day(Math.floor(number / 7)));
+  const answer = server(days);
+  const mine = ({ ref }: { ref: string }) => Number(ref.slice(5)) % 50 === 49;
+  const seen: string[] = [];
+  let step: Step | null = FIRST_STEP;
+  for (let turns = 0; step; turns += 1) {
+    assert.ok(turns < 60, "the list comes to an end");
+    const page: Turned = turned(step, answer(step), { query: "", total: 8, keep: mine });
+    assert.equal(page.skip, page.hits.length === 0 && page.next !== null);
+    assert.equal(page.lacks, null);
+    seen.push(...page.hits.map(({ ref }) => ref));
+    step = page.next;
+  }
+  assert.deepEqual(
+    seen,
+    numbered(430).filter((ref) => mine({ ref }))
+  );
+});
+
 it("a day that began before the end of an answer is not shown twice", () => {
   const spread = (length: number, from: number) => numbered(length).map((_, n) => day(from + n));
   const days = [...spread(60, 0), ...Array(60).fill(day(60)), ...spread(50, 61)];

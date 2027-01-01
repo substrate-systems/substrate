@@ -67,6 +67,8 @@ const TURN_WAITS_MS = [200, 300, 400, 500, 600, 700];
 // A Source save answers after its files commit, which takes longer than a read on a large vault.
 // Only the paste save waits this long; a slower answer is still "unknown" and is never retried.
 const CELL_SAVE_TIMEOUT_MS = 15_000;
+// A person waits for a list or a search of their own memory, and a large one takes longer.
+const CELL_VIEW_TIMEOUT_MS = 12_000;
 const MAX_CELL_ANSWER_BYTES = 256 * 1024;
 // MCP 2026-07-28 carries the protocol metadata in each request, so a stateless
 // call needs no `initialize` round trip first.
@@ -283,7 +285,7 @@ export type CloudViewerToolCall =
       name: "search_memory";
       arguments: LibraryFilters & {
         query: string;
-        limit: 20 | 25;
+        limit: 20 | 25 | 100;
         detail: "compact" | "full";
         deep: false;
         more?: string;
@@ -294,7 +296,7 @@ export type CloudViewerToolCall =
       name: "read_page";
       arguments:
         | { page: string; part: "text"; options: { include_raw: false } }
-        | { page: "evermatter://map"; more?: string };
+        | { page: "evermatter://map" | `evermatter://map/topic/${string}`; more?: string };
     };
 
 export type CellAnswer =
@@ -681,6 +683,7 @@ async function callHomeTool(
     // Viewer content needs more room; an oversized answer remains unavailable, never truncated JSON.
     const maxBytes =
       call.name === "read_page" ||
+      call.name === "search_memory" ||
       (call.name === "inspect_memory" && call.arguments.operation === "graph.map")
         ? 1024 * 1024
         : MAX_CELL_ANSWER_BYTES;
@@ -716,9 +719,11 @@ async function callHomeTool(
     return { kind: "unavailable", view: unavailable("CELL_OUTDATED") };
   }
   const value = answer.data.result.structuredContent;
-  const refusal = CellRefusal.safeParse(value);
-  if (refusal.success) return { kind: "refused", code: refusal.data.error.code };
-  return { kind: "result", value };
+  // A search puts its refusal where its answer stands, under `result`.
+  const refusal = z.union([CellRefusal, z.object({ result: CellRefusal })]).safeParse(value);
+  if (!refusal.success) return { kind: "result", value };
+  const { error } = "result" in refusal.data ? refusal.data.result : refusal.data;
+  return { kind: "refused", code: error.code };
 }
 
 // The connection and its schedule are stored. Every other outcome, such as `retry_later` from a cell
@@ -785,7 +790,7 @@ export async function callCloudViewerTool(
 ): Promise<CellAnswer> {
   const cell = await servingCell(principal);
   if (cell.state !== "serving") return { kind: "unavailable", view: cell };
-  return callHomeTool(principal, call, dependencies);
+  return callHomeTool(principal, call, dependencies, CELL_VIEW_TIMEOUT_MS);
 }
 
 /** Both levels from a `memory_settings` reply, or null when it holds no readable involvement setting. */

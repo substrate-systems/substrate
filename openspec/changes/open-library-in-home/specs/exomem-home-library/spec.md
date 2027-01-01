@@ -74,8 +74,8 @@ It SHALL say when it cannot show every page. It SHALL tell an empty list from a 
 
 #### Scenario: A topic's pages belong to it only through something else
 
-- **WHEN** no page names the topic itself
-- **THEN** the list says that, and does not say that the topic has no pages
+- **WHEN** the memory joins a page to a topic by its project, its folder or a tag
+- **THEN** the topic's list shows that page too
 
 #### Scenario: A list fails
 
@@ -85,7 +85,7 @@ It SHALL say when it cannot show every page. It SHALL tell an empty list from a 
 ### Requirement: Library reads only on the person's action
 
 Library SHALL load nothing before the person opens it. A search SHALL start only when the person submits it.
-Library SHALL NOT repeat a read on a timer. It SHALL send at most three reads at the same time.
+Library SHALL NOT repeat a read on a timer. It SHALL send at most two reads at the same time.
 
 #### Scenario: The person opens another page of Home
 

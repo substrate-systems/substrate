@@ -90,6 +90,8 @@ function OneKind({ address, kind }: { address: readonly string[]; kind: Kind }) 
           ? countOf(entities, view.kind)
           : countOf(notes, "entity")
         : null;
+  const oneKind = view.of === "entities" && view.kind !== undefined;
+  const folders = foldersOf(entities);
   // The name that the memory gives, over the one that the address spells.
   const names =
     map.state === "live" && (view.of === "topic" || view.of === "project")
@@ -118,7 +120,8 @@ function OneKind({ address, kind }: { address: readonly string[]; kind: Kind }) 
       >
         {total ? <span className={styles.total}>{count(total)}</span> : null}
       </PageHead>
-      <Find label={`Find in ${title}`} asked={asked} onFind={setAsked} />
+      {/* The memory gives a topic as a whole and does not search inside it. */}
+      {view.of !== "topic" && <Find label={`Find in ${title}`} asked={asked} onFind={setAsked} />}
       {view.of === "entities" && entities.state === "live" && (
         <Tabs
           all={libraryHref("entities")}
@@ -146,16 +149,29 @@ function OneKind({ address, kind }: { address: readonly string[]; kind: Kind }) 
           }))}
         />
       )}
-      <PageList
-        key={asked}
-        view={view}
-        query={asked}
-        look={kind.look}
-        folders={foldersOf(entities)}
-        total={total}
-        what={title}
-        empty={view.of === "topic" ? "No page names this topic itself." : undefined}
-      />
+      {/* Only the memory's list of kinds says which folder holds this one. */}
+      {oneKind && entities.state === "loading" ? (
+        <>
+          <StillLoading />
+          <ListPlaceholder look={kind.look} />
+        </>
+      ) : oneKind && entities.state === "failed" ? (
+        <OutOfReach what={title} again={entities.again} />
+      ) : (
+        <PageList
+          key={asked}
+          view={view}
+          query={asked}
+          look={kind.look}
+          folders={folders}
+          total={total}
+          keep={
+            oneKind ? ({ folder }) => folder !== null && folders.get(folder) === key : undefined
+          }
+          what={title}
+          empty={view.of === "topic" ? "Nothing is saved under this topic yet." : undefined}
+        />
+      )}
     </>
   );
 }
