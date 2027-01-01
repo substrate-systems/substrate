@@ -2,18 +2,20 @@
 
 Each customer can use up to half of the shared slots in a gateway process across all their apps.
 
-A page or an assistant often sends five or six calls at once. The gateway refused the fifth at once, and an assistant that does not repeat a refused call lost that answer. Most calls end soon, so a short wait answers all of them.
+A page or an assistant often sends several calls at once. The gateway refused the fifth call of an app at once. The AI apps that were measured do not repeat a refused call, so the person lost that answer. Most calls end soon, so a call that waits for a short time usually gets its slot. A call beside four calls that each outlast the wait is still refused.
 
 ## What Changes
 
-- Let a call that finds no free slot wait for three seconds at most. A waiting call gives its place in the server back, and the gateway has not read a new call's body yet, so the wait costs little. Calls of one app start in order of arrival, and customers take turns. At most eight calls per customer and 32 per process wait.
-- Count refused calls by the limit that they met, and show the counts on the readiness answer. An operator can then see which limit to change.
-- Give the server 32 more places than the pool has slots. With as many places as slots, running calls filled the server. It then refused the calls of other customers at the door, before they could wait.
-- Keep the number of sign-in lookups at once as it was, one for each slot of the pool. More places would otherwise start more lookups at the database. The other requests wait for their turn, and that wait counts towards the same three seconds.
-- Let one setting name the number of calls per process, from 16 to 64. It sizes the pool, the places in the server and the sign-in lookups together. Below 16, one customer's eight slots would be more than half. Above 64, request bodies would take too much of the gateway's memory. The default stays 16.
-- Keep four slots per app and sixteen per process. Eight slots per customer let two apps use all four slots each and leave half the shared pool free for other customers. The places in the server are for all customers together, because the server counts a request before the gateway knows whose it is.
+- Let a call that finds no free slot wait for ten seconds at most, the time of its login lookup included. Import recipient requests keep their three seconds for the whole answer. The shortest time limit among the measured apps is 60 seconds. A hold of 40 seconds, a wait of ten seconds and the cell's own answer still fit in it.
+- Start the calls of one app in order of arrival. Give a freed slot to the waiting customer with the fewest running calls, and among equals to the one whose turn is next. At most eight calls per customer and 32 per process wait.
+- Keep four slots per app, eight per customer and sixteen per process. One person often has two apps at work, and the second must get a slot at once while the first sends many calls.
+- Give the server 64 places for requests whose customer it does not know yet, for all customers together. A request gives its place back for good when a pool counts it, or when it ends. A request whose caller left keeps its place until its lookup has ended. So the places also limit the lookups, and callers who connect and leave cannot start lookups without end.
+- Keep the slot of a call, as of a download today, until a lookup that runs in it has ended, also when the caller leaves. The lookups after the login then stay within the slots.
+- Tell the caller of a refused call, in `message`, that the memory is busy, that the call did not run and that it can be sent again.
+- Count refused calls by the limit that they met, and show the counts on the readiness answer. An operator can then see which limit to change. The platform publishes no route to that answer.
+- Let `EXOMEM_GATEWAY_MAX_INFLIGHT` name the number of calls per process, from 16 to 64. The default stays 16. Any other value now stops the gateway at start. Below 16, one customer's eight slots would be more than half. At 64, the gateway keeps at most 64 bodies of running calls and 32 of waiting calls in memory, each of at most 1 MiB.
+- Send each call of Home to the gateway once. Home repeated a refused call itself before. Its time limits for a call now include the gateway's wait, and the limits of the browser and of the routes are longer than those. Home then does not report a change as failed while the cell makes it.
 - Give clients 120 seconds in total to send an MCP request body. Ordinary calls are well below the 1 MiB inspection limit. The gateway streams larger bodies, and files use the upload route. At about 70 kbit/s, 1 MiB takes 120 seconds. Leave the time for tool calls and replies unchanged.
-- Give a place in the server back when its caller leaves, and count the calls whose work still runs. New calls stop while four such leftovers run for each slot of the pool. The count is one for all customers, as the places are, because most leftovers wait in the lookup that says whose they are. While it is full, everybody's new calls get 503. Without the count, callers who connect and leave can start lookups without end and slow the database for all.
 
 ## Capabilities
 
@@ -23,8 +25,16 @@ A page or an assistant often sends five or six calls at once. The gateway refuse
 
 ## Impact
 
-The shared pool returns HTTP 429 with `RATE_LIMITED` when a call gets no slot within three seconds, or at once when too many calls wait. The server returns HTTP 503 when it has no free place, when it is at its limit of leftovers, or when a request gets no turn for its sign-in lookup within three seconds. Both replies include `Retry-After: 1`. A 429 from a rate limit stays as it is.
+The shared pool returns HTTP 429 with `RATE_LIMITED` and a `message` when a call gets no slot in time, or at once when too many calls wait. The server returns HTTP 503 when it has no free place or drains. These replies include `Retry-After: 1`. A 429 from a rate limit stays as it is, without `message`. The server's 503 has no `Retry-After` when the request waited behind an earlier reply on its connection, or when the gateway itself failed.
 
-A call can take up to three seconds longer than before, where it was refused before. For MCP, discovery and import recipients, the gateway looks up the login before the wait. A login that ends during the wait can therefore still start that one call. An MCP call that is held for its cell already has the same window, and it lasts longer. Uploads and downloads look up the login again after the wait.
+A call can take up to ten seconds longer than before, where it was refused before. For MCP, discovery and import recipients, the gateway looks up the login before the wait. A login that ends during the wait can therefore still start that one call. An MCP call that is held for its cell already has the same window, and it lasts longer. Uploads and downloads look up the login again after the wait.
+
+A held call keeps its place among the held calls until it has a slot. A drain gives calls 25 seconds to end. Then the gateway closes every connection, also those of calls that wait or run.
+
+Every limit holds in one process. During a release two processes run side by side for a moment, so a customer can have twice as many slots then.
+
+Two customers with eight long calls each can still fill the pool of sixteen. Calls of other customers are then refused after the wait. A setting of eight times the number of customer servers, up to 64, rules this out.
 
 The gateway returns HTTP 408 if the MCP body deadline expires. Ticket downloads and upload sessions keep their own pools, where a customer's browser has four download slots and all of the customer's agents share four more.
+
+Known gap, not changed here: an MCP reply that its client does not read keeps its slot. The gateway cannot tell it from a stream on which nothing happens.

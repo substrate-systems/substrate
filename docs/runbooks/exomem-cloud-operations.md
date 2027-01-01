@@ -1896,13 +1896,25 @@ Those actions remain outside this capability.
 
 One gateway process serves a limited number of calls at once. A customer has
 eight slots, and each of their apps has four. A call that finds no free slot
-waits for up to three seconds. A call that gets none receives `429 RATE_LIMITED`
-with `Retry-After: 1`.
+waits. Ten seconds after it arrived, a call without a slot receives `429
+RATE_LIMITED` with `Retry-After: 1` and a `message`, which says that the call did
+not run and can be sent again. A `429` without a `message` is a rate limit.
+Import recipient requests have three seconds for their whole answer.
 
-The server has a place for each slot and 32 more, for requests that come to wait.
-It looks up as many logins at once as there are slots, and other requests wait
-for their turn. It answers `503` with `Retry-After: 1` when it has no free place,
-or when a request gets no turn within three seconds.
+A freed slot goes to the waiting customer with the fewest running calls. Two
+customers with eight long calls each can still fill the default of 16. Others are
+then refused after the wait.
+
+The server has 64 places for requests whose customer it does not know yet. A
+request gives its place back when it has a slot or starts to wait for one. When
+its caller leaves, it keeps the place until its login lookup has ended. The server
+answers `503` with `Retry-After: 1` when no place is free, and during a drain. A
+`503` with no body and no `Retry-After` is for a request that waited behind an
+earlier reply on its connection, or for an error in the gateway.
+
+After the 25 seconds of a drain, the gateway closes every connection, also of
+calls that wait or run. The limits hold in each process. During a release two
+processes run side by side for a moment, and each has its own slots and counts.
 
 To see whether and why calls were refused, read the readiness answer. No public
 route leads to it, so forward a local port to the gateway:
@@ -1918,21 +1930,27 @@ starts them again.
 - `refused.app` and `refused.tenant`: the app's four or the customer's eight
   slots stayed taken.
 - `refused.pool`: the slots of the whole process stayed taken.
-- `refused.server`: the `503` answers of the server. It had no free place, a
-  login lookup did not start in time, or too many lookups of callers who left
-  still ran.
-- `refused.queue`: eight calls of the customer, or 32 in the process, already
-  waited.
-- `waited` and `longest_wait_ms`: how many calls waited for a slot, answered or
-  not, and the longest of these waits.
+- `refused.tenant_waiting`: eight calls of the customer already waited.
+- `refused.process_waiting`: 32 calls of the process already waited.
+- `refused.places`: the server had no free place.
+- `waited`: how many calls waited for a slot, answered or not.
+- `started_after_wait`: how many of them then got a slot.
+
+The counts leave out ticket downloads, upload sessions, the gateway hold and the
+`503` answers of a drain.
 
 `EXOMEM_GATEWAY_MAX_INFLIGHT` sets the number of slots per process, from 16 to 64.
-The places in the server and the login lookups at once follow it. The default is
-16. Any other value stops the gateway at start. Raise it when `pool` grows. When
-only `server` grows, look for slow login lookups first. Watch the gateway's
+The default is 16. Any other value stops the gateway at start. Raise it when
+`pool` grows. Eight times the number of customer servers, up to 64, leaves slots
+for every customer. When `places` grows, look for slow login lookups: this
+setting does not change the places. At 64, the gateway keeps at most 64 bodies of
+running calls and 32 of waiting calls in memory, each of at most 1 MiB. Watch its
 memory and its database connections after the change. The platform chart does not
 render this variable yet, so the change starts there. To undo it, remove the
 variable.
+
+Known gap: an MCP reply that its client does not read keeps its slot, because the
+gateway cannot tell it from a stream on which nothing happens.
 
 ## The gateway hold
 
@@ -1948,8 +1966,9 @@ CELL_NOT_READY` with `Retry-After: EXOMEM_CLOUD_HOLD_RETRY_AFTER_SECONDS`.
   again after the cell could read it.
 - A held request counts against `EXOMEM_CLOUD_HOLD_MAX` and
   `EXOMEM_CLOUD_HOLD_MAX_PER_TENANT`, not against the in-flight caps. When the
-  cell accepts, the request waits for a free in-flight slot as a new request does
-  (see "Gateway slots").
+  cell accepts, the request waits for a free slot and keeps its place among the
+  held requests until it has one. Its waits before and after the hold last ten
+  seconds together at most (see "Gateway slots").
 - `EXOMEM_CLOUD_CONNECT_TIMEOUT_MS` bounds each connection attempt to a cell.
 - A cell that sends no response headers within
   `EXOMEM_CLOUD_UPSTREAM_TIMEOUT_SECONDS` gets `504 CELL_TIMEOUT`.
