@@ -5,7 +5,7 @@ import { expect } from "@playwright/test";
 import { createOwner, setCell, signIn, test } from "./seed";
 import { storeTheme, switchTheme } from "../exomem-design/accessibility";
 
-const sourceRef = "exomem://memory/12345678-1234-4234-8234-123456789012";
+const sourceRef = "evermatter://memory/12345678-1234-4234-8234-123456789012";
 const identity = { instance: "test-registry", definition_key: "vault.checks" };
 const graph = {
   state: "complete",
@@ -71,8 +71,10 @@ const graph = {
 };
 const sourceNote = {
   path: "source.md",
+  title: "First observation",
+  id: "abcdefg.hjkm",
   ref: sourceRef,
-  frontmatter: { title: "First observation", type: "insight" },
+  frontmatter: { type: "insight" },
   content_hash: "a".repeat(64),
   mtime: 1_792_022_400,
   body: "# First observation\n\nA **visible finding**.\n\n[Unsafe link](javascript:alert(1))\n\n![Chart](https://image.example.test/tracker)\n\n<script>window.noteScriptRuns = true</script>",
@@ -88,13 +90,13 @@ test("the read-only viewer filters source relations, searches and safely reads a
     viewerSearch: {
       hits: [
         {
-          result_type: "semantic_unit",
-          parent_title: "First observation",
-          parent_path: "source.md",
-          parent_ref: sourceRef,
+          id: "abcdefg.hjkm",
+          ref: sourceRef,
+          title: "First observation",
           excerpt: "A visible finding.",
         },
       ],
+      more_may_match: true,
       continuation: "next-page",
     },
     viewerNotes: { [sourceRef]: sourceNote },
@@ -138,12 +140,26 @@ test("the read-only viewer filters source relations, searches and safely reads a
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
   }
 
-  await page.getByRole("searchbox", { name: "Search notes" }).fill("observation");
+  const field = page.getByRole("searchbox", { name: "Search notes" });
+  let searches = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/viewer/search")) searches += 1;
+  });
+  await field.pressSequentially("observation");
+  await expect(page.getByRole("button", { name: "Search your notes", exact: true })).toBeVisible();
+  expect(searches).toBe(0);
+  await field.press("Enter");
   await expect(page.getByRole("button", { name: "More results", exact: true })).toBeVisible();
-  await setCell(owner, { viewerSearch: [{ path: "target.md", title: "Lab result" }] });
+  expect(searches).toBe(1);
+  await setCell(owner, {
+    viewerSearch: { hits: [{ id: "bcdefgh.jkmn", title: "Lab result" }], more_may_match: true },
+  });
   await page.getByRole("button", { name: "More results", exact: true }).click();
   await expect(page.getByRole("button", { name: "Lab result", exact: true }).first()).toBeVisible();
   await expect(page.getByRole("button", { name: "More results", exact: true })).toHaveCount(0);
+  await expect(
+    page.getByText("More notes may match. Try a narrower phrase.", { exact: true })
+  ).toBeVisible();
   await page
     .getByRole("button", { name: "First observation A visible finding.", exact: true })
     .click();
@@ -171,6 +187,41 @@ test("the read-only viewer filters source relations, searches and safely reads a
     await context.storageState({ path });
     chmodSync(path, 0o600);
   }
+});
+
+test("the first part of a long text opens without its path and says what is missing", async ({
+  page,
+  context,
+}) => {
+  const owner = await createOwner();
+  const id = "cdefghj.kmnp";
+  await setCell(owner, {
+    viewerMap: graph,
+    viewerSearch: { hits: [{ id, title: "Long report" }] },
+    viewerNotes: {
+      [id]: {
+        title: "Long report",
+        id,
+        frontmatter: {},
+        body: "The report begins.",
+        body_truncated: true,
+        window: { offset: 0, next_offset: 18, total_chars: 40, part: 1, parts: 1 },
+        notes: "A short description.",
+      },
+    },
+  });
+  await signIn(context, owner);
+  await page.goto("/exomem/viewer");
+  const field = page.getByRole("searchbox", { name: "Search notes" });
+  await field.fill("report");
+  await page.getByRole("button", { name: "Search your notes", exact: true }).click();
+  await page.getByRole("button", { name: "Long report", exact: true }).click();
+  const reader = page.getByRole("region", { name: "Note reader" });
+  await expect(reader.getByRole("heading", { name: "Long report" })).toBeFocused();
+  await expect(reader.getByText("A short description.", { exact: true })).toBeVisible();
+  await expect(reader.getByText("The report begins.", { exact: true })).toBeVisible();
+  await expect(reader.getByText("This is the first part of a longer text.")).toBeVisible();
+  await expect(reader.getByRole("button", { name: "Copy path" })).toHaveCount(0);
 });
 
 test("an account change clears the previous owner's cached graph before reading a note", async ({

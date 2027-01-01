@@ -263,7 +263,6 @@ export default function ViewerClient() {
   const noteRequest = useRef(0);
   const previewRequest = useRef(0);
   const searchRequest = useRef(0);
-  const [retryAttempt, setRetryAttempt] = useState(0);
   const searchField = useRef<HTMLInputElement>(null);
   const readerHeading = useRef<HTMLHeadingElement>(null);
   const binding = useRef<string | null>(null);
@@ -296,7 +295,6 @@ export default function ViewerClient() {
         return;
       }
       binding.current = result.tenantId;
-      setRetryAttempt(0);
       setTenant(result.tenantId);
       setMap(result.value);
       setReach("live");
@@ -308,10 +306,7 @@ export default function ViewerClient() {
     } catch (error) {
       if (request !== mapRequest.current) return;
       if (accountChanged(error)) signedOut();
-      else {
-        setRetryAttempt((attempt) => attempt + 1);
-        setReach("lost");
-      }
+      else setReach("lost");
     }
   }, [signedOut]);
   // This callback publishes only after an awaited server read, never synchronously in this effect.
@@ -329,14 +324,6 @@ export default function ViewerClient() {
     document.addEventListener("visibilitychange", visible);
     return () => document.removeEventListener("visibilitychange", visible);
   }, [refreshMap]);
-  useEffect(() => {
-    if (reach !== "lost") return;
-    const timer = window.setTimeout(
-      () => void refreshMap(),
-      Math.min(60_000, 8000 * 2 ** Math.max(0, retryAttempt - 1))
-    );
-    return () => window.clearTimeout(timer);
-  }, [reach, refreshMap, retryAttempt]);
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === "k") {
@@ -377,8 +364,8 @@ export default function ViewerClient() {
             ...(continuation ? (current?.hits ?? []) : []),
             ...result.value.hits,
           ].filter((hit) => {
-            if (seen.has(hit.path)) return false;
-            seen.add(hit.path);
+            if (seen.has(hit.ref)) return false;
+            seen.add(hit.ref);
             return true;
           });
           return {
@@ -399,14 +386,6 @@ export default function ViewerClient() {
     },
     [signedOut]
   );
-  useEffect(() => {
-    if (!query.trim() || !tenant) return;
-    const timer = window.setTimeout(() => void searchNotes(query.trim()), 250);
-    return () => {
-      searchRequest.current += 1;
-      window.clearTimeout(timer);
-    };
-  }, [query, tenant, searchNotes]);
   const loadPreview = useCallback(
     async (note: MapNote) => {
       const owner = binding.current;
@@ -449,7 +428,14 @@ export default function ViewerClient() {
           signedOut();
           return;
         }
-        setSelected(map?.nodes.find((note) => note.path === result.value.path) ?? null);
+        setSelected(
+          // A corrected source answers with its newer page, so the asked name counts only without a path.
+          map?.nodes.find((note) =>
+            result.value.path
+              ? note.path === result.value.path
+              : note.path === ref || note.memory_ref === ref
+          ) ?? null
+        );
         setPreview({ note: result.value, lost: false });
         setReader({ ref, note: result.value, lost: false });
         requestAnimationFrame(() => readerHeading.current?.focus());
@@ -479,21 +465,16 @@ export default function ViewerClient() {
   );
   const previewSummary = useMemo(
     () =>
-      preview?.note
-        ? typeof preview.note.frontmatter.summary === "string"
-          ? preview.note.frontmatter.summary
-          : describeNote(preview.note.body).summary
-        : null,
+      preview?.note ? (preview.note.summary ?? describeNote(preview.note.body).summary) : null,
     [preview]
   );
   const title =
-    reader?.note && typeof reader.note.frontmatter.title === "string"
-      ? reader.note.frontmatter.title
-      : (description?.heading ??
-        map?.nodes.find((node) => node.path === reader?.note?.path)?.title ??
-        reader?.note?.path ??
-        selected?.title ??
-        "Your knowledge");
+    reader?.note?.title ??
+    description?.heading ??
+    map?.nodes.find((node) => node.path === reader?.note?.path)?.title ??
+    reader?.note?.path ??
+    selected?.title ??
+    "Your knowledge";
   const emptyVault = map?.state === "complete" && map.counts.eligible_nodes === 0;
   const held = reach !== "live";
   const closeReader = () => {
@@ -545,19 +526,29 @@ export default function ViewerClient() {
         >
           <Mark size={26} state={reach === "lost" ? "off" : "rest"} />
         </a>
-        <div className={styles.search}>
+        <form
+          role="search"
+          className={styles.search}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (query.trim() && searchState !== "loading") void searchNotes(query.trim());
+          }}
+        >
           <span aria-hidden>/</span>
           <input
             ref={searchField}
             type="search"
+            enterKeyHint="search"
             aria-label="Search notes"
             placeholder="Search your notes…"
             disabled={!tenant}
             value={query}
             onChange={(event) => {
+              // A changed phrase drops the answer to the earlier one.
+              searchRequest.current += 1;
               setQuery(event.target.value);
               setSearch(null);
-              setSearchState("loading");
+              setSearchState("idle");
             }}
           />
           <span className={styles.shortcut} aria-hidden>
@@ -565,24 +556,29 @@ export default function ViewerClient() {
           </span>
           {query.trim() && (
             <div className={styles.results}>
-              <p>
-                {searchState === "loading"
-                  ? "Searching your notes…"
-                  : searchState === "lost"
-                    ? "Search is out of reach. Try again."
-                    : `Results for “${query}”`}
-              </p>
-              {search?.partial && <p>Some search results are unavailable. Try again later.</p>}
-              {searchState === "done" && search?.hits.length === 0 && !search.partial && (
-                <p>No notes found. Try a different word or phrase.</p>
+              {searchState === "idle" ? (
+                <Button type="submit" variant="ghost">
+                  Search your notes
+                </Button>
+              ) : (
+                <p>
+                  {searchState === "loading"
+                    ? "Searching your notes…"
+                    : searchState === "lost"
+                      ? "Search is out of reach. Try again."
+                      : `Results for “${query}”`}
+                </p>
               )}
+              {search?.partial && <p>Some search results are unavailable.</p>}
+              {search?.cutOff && <p>More notes may match. Try a narrower phrase.</p>}
+              {searchState === "done" &&
+                search?.hits.length === 0 &&
+                !search.continuation &&
+                !search.partial &&
+                !search.cutOff && <p>No notes found. Try a different word or phrase.</p>}
               {search?.hits.map((hit) => (
-                <button
-                  key={hit.ref ?? hit.path}
-                  type="button"
-                  onClick={() => openNote(hit.ref ?? hit.path)}
-                >
-                  {hit.title || hit.path}
+                <button key={hit.ref} type="button" onClick={() => openNote(hit.ref)}>
+                  {hit.title ?? "Untitled note"}
                   <span>{hit.excerpt}</span>
                 </button>
               ))}
@@ -597,7 +593,7 @@ export default function ViewerClient() {
               )}
             </div>
           )}
-        </div>
+        </form>
         {map && map.vocabulary.length > 0 && !reader && (
           <nav className={styles.filters} aria-label="Relation types">
             {topRelations.map(chip)}
@@ -642,7 +638,7 @@ export default function ViewerClient() {
           <h1>{reach === "loading" ? "Opening your knowledge" : "Can’t reach Evermatter."}</h1>
           {reach === "lost" && (
             <>
-              <p>Your memories are safe. We’ll try again.</p>
+              <p>Your memories are safe.</p>
               <Button onClick={() => void refreshMap()}>Try now</Button>
             </>
           )}
@@ -667,12 +663,12 @@ export default function ViewerClient() {
                     ← map
                   </Button>
                   <span>{reader.note?.path}</span>
-                  {reader.note && (
+                  {reader.note?.path && (
                     <Button
                       variant="ghost"
                       onClick={() => {
                         void navigator.clipboard
-                          .writeText(reader.note!.path)
+                          .writeText(reader.note!.path!)
                           .then(() => setCopied(true))
                           .catch(() => setCopied(false));
                       }}
@@ -690,7 +686,23 @@ export default function ViewerClient() {
                         <h1 ref={readerHeading} tabIndex={-1}>
                           {title}
                         </h1>
+                        {reader.note.notes && (
+                          <NoteMarkdown body={reader.note.notes} title={title} onRead={openNote} />
+                        )}
+                        {reader.note.notesCut && <p>These notes are longer than shown.</p>}
                         <NoteMarkdown body={reader.note.body} title={title} onRead={openNote} />
+                        {reader.note.leftOut === "later_parts" && (
+                          <p>This is the first part of a longer text.</p>
+                        )}
+                        {reader.note.leftOut === "all_but_excerpt" && (
+                          <p>Only an excerpt of this page is available here.</p>
+                        )}
+                        {reader.note.leftOut === "readings" && (
+                          <p>
+                            The page also has details of how this picture was read, and any
+                            corrections. They are not shown here.
+                          </p>
+                        )}
                       </>
                     ) : reader.lost ? (
                       <>
@@ -873,9 +885,13 @@ export default function ViewerClient() {
           ? "Can’t reach Evermatter."
           : reader?.lost
             ? "The note is unavailable."
-            : searchState === "done" && query
-              ? `${search?.hits.length ?? 0} search results in this answer.`
-              : ""}
+            : searchState === "lost" && query
+              ? "Search is out of reach."
+              : searchState === "done" && query
+                ? `${search?.hits.length ?? 0} search results in this answer.${
+                    search?.partial || search?.cutOff ? " There may be more." : ""
+                  }`
+                : ""}
       </div>
     </main>
   );

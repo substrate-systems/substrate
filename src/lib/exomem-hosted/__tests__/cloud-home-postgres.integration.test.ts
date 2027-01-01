@@ -1775,7 +1775,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
           drawn_edges: 1,
         },
       };
-      const cell = fakeCell(() => populatedMap);
+      const cell = fakeCell(() => ({ result: populatedMap }));
       const response = await handleCloudViewerRequest(
         browserRequest(alice, "POST", "/api/exomem/cloud/viewer/map", {}),
         "map",
@@ -1792,14 +1792,17 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.equal(cell.calls[0]!.routedTenantId, alice.tenantId);
       assert.notEqual(cell.calls[0]!.routedTenantId, bob.tenantId);
       assert.equal(cell.calls[0]!.firstParty, true);
-      assert.equal(cell.calls[0]!.tool, "viewer_map");
-      assert.deepEqual(cell.calls[0]!.arguments, { max_nodes: 200, max_edges: 400 });
+      assert.equal(cell.calls[0]!.tool, "inspect_memory");
+      assert.deepEqual(cell.calls[0]!.arguments, {
+        operation: "graph.map",
+        arguments: { max_nodes: 200, max_edges: 400 },
+      });
     });
 
     it("refuses a changed tenant binding before minting a token or contacting a cell", async () => {
       const alice = await owner();
       const bob = await owner();
-      const cell = fakeCell(() => emptyMap);
+      const cell = fakeCell(() => ({ result: emptyMap }));
       const response = await handleCloudViewerRequest(
         browserRequest(alice, "POST", "/api/exomem/cloud/viewer/map", { tenantId: bob.tenantId }),
         "map",
@@ -1816,7 +1819,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
 
     it("retains Origin and CSRF checks and refuses browser-selected tools", async () => {
       const alice = await owner();
-      const cell = fakeCell(() => emptyMap);
+      const cell = fakeCell(() => ({ result: emptyMap }));
       for (const kind of ["origin", "csrf", "tool"] as const) {
         const request = browserRequest(
           alice,
@@ -1835,19 +1838,23 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.equal(cell.calls.length, 0);
     });
 
-    it("uses assistant retrieval and returns only the declared search fields", async () => {
+    it("searches with the listed tool and returns only the declared search fields", async () => {
       const alice = await owner();
-      const hit = {
-        path: "Knowledge Base/Notes/example.md",
-        title: "Example",
-        ref: "exomem://memory/00000000-0000-4000-8000-000000000001",
-      };
+      const ref = "evermatter://memory/00000000-0000-4000-8000-000000000001";
+      // The compact answer of the memory server's public search, with invented notes.
       const cell = fakeCell(() => ({
         result: {
-          hits: [hit],
+          user_summary: "Found 3 matches; more may match.",
+          hits: [
+            { id: "abcdefg.hjkm", type: "insight", title: "Example", updated: "", ref },
+            { id: "bcdefgh.jkmn", type: "note", title: "Short name only", excerpt: "A line." },
+            { path: "Notes/unreadable.md", title: "", updated: "" },
+          ],
+          more_may_match: true,
           continuation: "next-page",
-          warming: { components: ["vector"], since_s: null },
-          due_state: { unrelated: "not a search result" },
+          notice: "Not everything was searched.",
+          next_action: { state: "more_results", say: "Call again." },
+          store: { kind: "cloud", name: "Example", vault_id: "example" },
         },
       }));
       const response = await handleCloudViewerRequest(
@@ -1861,86 +1868,170 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       );
       assert.equal(response.status, 200);
       assert.deepEqual((await json(response)).value, {
-        hits: [hit],
+        hits: [
+          { ref, title: "Example", excerpt: null },
+          { ref: "bcdefgh.jkmn", title: "Short name only", excerpt: "A line." },
+          { ref: "Notes/unreadable.md", title: null, excerpt: null },
+        ],
         continuation: "next-page",
         partial: true,
+        cutOff: false,
       });
-      assert.equal(cell.calls[0]!.tool, "ask_memory");
+      assert.equal(cell.calls[0]!.tool, "search_memory");
       assert.deepEqual(cell.calls[0]!.arguments, {
         query: "release plan",
         limit: 20,
         detail: "compact",
         deep: false,
-        graph_enrich: false,
-        continuation: "previous-page",
+        more: "previous-page",
+        options: { graph_enrich: false },
       });
     });
 
-    it("opens page and semantic-unit results from the actual MCP list shape", async () => {
+    it("tells a complete search from one that changed or was cut off", async () => {
       const alice = await owner();
-      const cell = fakeCell(() => ({
-        result: [
-          { path: "Notes/example.md", title: "Example" },
-          {
-            result_type: "semantic_unit",
-            parent_path: "Notes/other.md",
-            parent_title: "Other note",
-            parent_ref: "exomem://memory/00000000-0000-4000-8000-000000000002",
-            excerpt: "A specific finding.",
-          },
+      const answers = [
+        [
+          { hits: [{ withheld: true, level: 1 }] },
+          { continuation: null, partial: true, cutOff: false },
         ],
-      }));
-      const response = await handleCloudViewerRequest(
-        browserRequest(alice, "POST", "/api/exomem/cloud/viewer/search", {
-          tenantId: alice.tenantId,
-          query: "finding",
-        }),
-        "search",
-        { fetchCell: cell.fetchCell, env: viewerEnv }
-      );
-      assert.equal(response.status, 200);
-      assert.deepEqual((await json(response)).value, {
-        hits: [
-          { path: "Notes/example.md", title: "Example" },
-          {
-            path: "Notes/other.md",
-            title: "Other note",
-            ref: "exomem://memory/00000000-0000-4000-8000-000000000002",
-            excerpt: "A specific finding.",
-          },
+        [{ hits: [] }, { continuation: null, partial: false, cutOff: false }],
+        [
+          { hits: [], more_may_match: false },
+          { continuation: null, partial: false, cutOff: false },
         ],
-        continuation: null,
-        partial: false,
-      });
+        [
+          { hits: [], more_may_match: true, continuation: "next" },
+          { continuation: "next", partial: false, cutOff: false },
+        ],
+        // The ranking's end: more may match, but no further page exists.
+        [
+          { hits: [], more_may_match: true, offset: 80 },
+          { continuation: null, partial: false, cutOff: true },
+        ],
+        [
+          { hits: [], more_may_match: false, list_changed: true },
+          { continuation: null, partial: true, cutOff: false },
+        ],
+      ] as const;
+      for (const [result, shown] of answers) {
+        const response = await handleCloudViewerRequest(
+          browserRequest(alice, "POST", "/api/exomem/cloud/viewer/search", {
+            tenantId: alice.tenantId,
+            query: "finding",
+          }),
+          "search",
+          { fetchCell: fakeCell(() => ({ result })).fetchCell, env: viewerEnv }
+        );
+        assert.equal(response.status, 200);
+        assert.deepEqual((await json(response)).value, { hits: [], ...shown });
+      }
     });
 
-    it("reads the chosen reference through the same owner-bound channel", async () => {
+    it("reports a refused search, or a result without a page, as unavailable", async () => {
       const alice = await owner();
-      const note = {
+      for (const result of [
+        { error: { code: "INVALID_CONTINUATION", message: "Start again." } },
+        { hits: [{ title: "No page" }] },
+      ]) {
+        const response = await handleCloudViewerRequest(
+          browserRequest(alice, "POST", "/api/exomem/cloud/viewer/search", {
+            tenantId: alice.tenantId,
+            query: "finding",
+          }),
+          "search",
+          { fetchCell: fakeCell(() => ({ result })).fetchCell, env: viewerEnv }
+        );
+        assert.equal(response.status, 503);
+        assert.deepEqual(await json(response), { tenantId: alice.tenantId, state: "unavailable" });
+      }
+    });
+
+    it("reads the chosen page through the same owner-bound channel, in full or its first part", async () => {
+      const alice = await owner();
+      const page = {
+        title: "Example",
+        id: "abcdefg.hjkm",
         path: "Knowledge Base/Notes/example.md",
         body: "# Example\n\nA note.",
-        frontmatter: { title: "Example" },
+        frontmatter: { summary: "In short.", private_field: "not for the page" },
         content_hash: "example-hash",
-        ref: null,
       };
-      const cell = fakeCell(() => note);
-      const response = await handleCloudViewerRequest(
-        browserRequest(alice, "POST", "/api/exomem/cloud/viewer/read", {
-          tenantId: alice.tenantId,
-          ref: note.path,
-        }),
-        "read",
-        { fetchCell: cell.fetchCell, env: viewerEnv }
-      );
-      assert.equal(response.status, 200);
-      assert.deepEqual((await json(response)).value, note);
+      let answer: Record<string, unknown> = page;
+      const cell = fakeCell(() => answer);
+      const read = async () => {
+        const response = await handleCloudViewerRequest(
+          browserRequest(alice, "POST", "/api/exomem/cloud/viewer/read", {
+            tenantId: alice.tenantId,
+            ref: page.id,
+          }),
+          "read",
+          { fetchCell: cell.fetchCell, env: viewerEnv }
+        );
+        return { status: response.status, body: await json(response) };
+      };
+      const shown = {
+        path: page.path,
+        title: "Example",
+        summary: "In short.",
+        notes: null,
+        notesCut: false,
+        body: page.body,
+        leftOut: null,
+      };
+      const whole = await read();
+      assert.equal(whole.status, 200);
+      assert.deepEqual(whole.body.value, shown);
       assert.equal(cell.calls[0]!.routedTenantId, alice.tenantId);
-      assert.equal(cell.calls[0]!.tool, "read_memory");
+      assert.equal(cell.calls[0]!.tool, "read_page");
       assert.deepEqual(cell.calls[0]!.arguments, {
-        path: note.path,
-        links: true,
-        include_raw: false,
+        page: page.id,
+        part: "text",
+        options: { include_raw: false },
       });
+
+      // A long extracted text comes in parts, without the page's path and hash.
+      const part = { ...page, path: undefined, content_hash: undefined };
+      answer = {
+        ...part,
+        body_truncated: true,
+        window: { offset: 0, next_offset: 19, total_chars: 40, part: 1, parts: 1 },
+        notes: "A description.",
+        notes_cut: "Longer than shown.",
+      };
+      assert.deepEqual((await read()).body.value, {
+        ...shown,
+        path: null,
+        notes: "A description.",
+        notesCut: true,
+        leftOut: "later_parts",
+      });
+
+      // A rule can release an excerpt only, cut or whole: no path, frontmatter or further part.
+      for (const body_truncated of [true, false]) {
+        answer = {
+          title: "Example",
+          id: page.id,
+          body: "An excerpt.",
+          body_truncated,
+          release_level: 5,
+        };
+        assert.deepEqual((await read()).body.value, {
+          ...shown,
+          path: null,
+          summary: null,
+          body: "An excerpt.",
+          leftOut: "all_but_excerpt",
+        });
+      }
+
+      // A picture's page keeps its recognised text and leaves out the details of the reading.
+      answer = { ...part, id: undefined, readings_note: "Left out." };
+      assert.deepEqual((await read()).body.value, { ...shown, path: null, leftOut: "readings" });
+
+      // A reply that leaves the text out is not an empty note.
+      answer = { ...page, body: undefined };
+      assert.equal((await read()).status, 503);
     });
 
     it("preserves partial totals and never reports an unavailable map as empty", async () => {
@@ -1951,7 +2042,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         ranking_complete: false,
         counts: { ...emptyMap.counts, eligible_nodes: null, eligible_edges: null },
       };
-      const cell = fakeCell(() => answer);
+      const cell = fakeCell(() => ({ result: answer }));
       const call = () =>
         handleCloudViewerRequest(
           browserRequest(alice, "POST", "/api/exomem/cloud/viewer/map", {}),
@@ -1970,18 +2061,20 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
     it("rejects a dangling edge before it can crash graph placement", async () => {
       const alice = await owner();
       const cell = fakeCell(() => ({
-        ...emptyMap,
-        edges: [
-          {
-            edge_key: "edge-a",
-            src_key: "file:missing.md",
-            dst_key: "file:other.md",
-            relation_type: "links_to",
-            source_path: "missing.md",
-            relation_identity: { instance: "core", definition_key: "links_to" },
-          },
-        ],
-        counts: { ...emptyMap.counts, eligible_edges: 1, observed_edges: 1, drawn_edges: 1 },
+        result: {
+          ...emptyMap,
+          edges: [
+            {
+              edge_key: "edge-a",
+              src_key: "file:missing.md",
+              dst_key: "file:other.md",
+              relation_type: "links_to",
+              source_path: "missing.md",
+              relation_identity: { instance: "core", definition_key: "links_to" },
+            },
+          ],
+          counts: { ...emptyMap.counts, eligible_edges: 1, observed_edges: 1, drawn_edges: 1 },
+        },
       }));
       const response = await handleCloudViewerRequest(
         browserRequest(alice, "POST", "/api/exomem/cloud/viewer/map", {}),

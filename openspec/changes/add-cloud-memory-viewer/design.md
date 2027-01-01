@@ -8,7 +8,8 @@ Do not add the offered but undrawn neighbourhood strip. This delivery is read-on
 ## Cell bridge
 
 Reuse the first-party browser grant and short-lived token mint in `cloud-home-mcp.ts`.
-Keep Home's existing operations unchanged. Add a narrow viewer wrapper for exactly `viewer_map`, `ask_memory` and `read_memory`.
+Keep Home's existing operations unchanged. Add a narrow viewer wrapper for exactly three calls: `inspect_memory` with `graph.map`, `search_memory` and `read_page`.
+The memory server refuses a name that it does not list, and it keeps no earlier names.
 Routes select the operation and all fixed arguments. A browser never selects a tool, gateway, tenant or cell.
 
 All three routes use POST, strict bodies, the existing session resolver, Origin checks and CSRF validation.
@@ -18,11 +19,24 @@ Reject a changed binding before minting a token or calling the cell. Clear cache
 
 The map requests the protocol's 200-node and 400-edge drawing limits.
 Search uses ordinary assistant retrieval with bounded results, without a deep or graph-enriched request.
-FastMCP places the search list or envelope under `result`. Semantic-unit matches open their source-provided parent note.
-The browser follows opaque continuation pages and preserves partial-search markers. It never reports a warming search as a complete empty result.
+The memory server places the map and the search answer under `result`, and a page at the top level.
+A compact search result names its page by a short id, and by a reference when the page has a stored one. It carries a path only when the server cannot name the page. The call asks for no passages, so a match is a page or a small data file.
+An entry for a page that a rule withholds names no page. The viewer leaves it out and marks the answer as incomplete.
+The browser follows opaque continuation pages. Three marks show that an answer may not be everything, and the viewer passes each on:
+`notice` for a search that did not cover everything, `list_changed` for a ranking that changed between pages,
+and `more_may_match` without a continuation for a ranking that ended before the matches did.
+For a person whose access a rule limits, the server can cut a full page without a mark, so the viewer never calls a list complete.
+Search runs on submit, not on each typed letter, because one search can take seconds and shares the customer's call limit with the assistants.
+A failed read waits for the person's retry instead of a timer, for the same reason.
 Read uses the existing governed note operation. Preserve canonical memory references and source paths without title-based resolution.
+The route returns only the note's title, its path when the source gives one, its summary and text, and what is left out.
+A long extracted text arrives in parts, without the page's path. Its first part carries the page's own notes separately, and the reader shows both.
+A picture's page arrives without its readings block and without its path. The block holds the places of the recognised words and any attached readings.
+The recognised text itself stays on the page. The reader says that these details are not shown.
+A rule can release only an excerpt of a page. That reply has no frontmatter and no further part, and the reader says that it is an excerpt.
+An answer in an unexpected shape becomes unavailable. The log then names the operation and the fields, never their content.
 Selecting a note reads its actual preview through that same owner-bound route. Opening the reader makes a fresh authorization check.
-Use the existing five-second timeout. Viewer answers have a one-mebibyte transport ceiling; Home keeps its existing ceiling.
+Use the existing five-second timeout. Map and note answers have a one-mebibyte transport ceiling; search and Home keep the existing one.
 A false size refusal costs an unavailable browser view and prevents an unbounded response from exhausting the web process.
 
 ## Honest data
