@@ -84,6 +84,8 @@ export function turned(
   return on({ until: last, from: null });
 }
 
+const questionOf = ({ continuation, until }: Step) => JSON.stringify([continuation, until]);
+
 /**
  * The page of a list that begins at a step: past every answer that shows nothing of it, as far as
  * the answers are here. `page` is null where the next answer still has to be read.
@@ -93,10 +95,15 @@ export function pageFrom(
   answerOf: (step: Step) => LibraryPages | null,
   list: List
 ): { step: Step; page: Turned | null } {
+  const passed = new Set<string>();
   for (let at = step; ; ) {
     const answer = answerOf(at);
     const page = answer && turned(at, answer, list);
     if (!page?.skip || !page.next) return { step: at, page };
+    passed.add(questionOf(at));
+    // A memory that leads back to an answer of before would keep the browser here for good.
+    if (passed.has(questionOf(page.next)))
+      return { step: at, page: { ...page, next: null, lacks: "rest", skip: false } };
     at = page.next;
   }
 }
