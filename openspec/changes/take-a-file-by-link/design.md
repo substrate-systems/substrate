@@ -23,7 +23,7 @@ The pass ends 8,700 seconds after it was made: the contract's least of 8,400, an
 
 The gateway opens a pass before it asks the database. A pass that was changed, ended or made with another key costs no query. Then it reads the login by grant and family, and compares the origin: tenant, cell, app, grant, family and resource. So a login that was ended, or a memory that moved to another cell, gives `ended`.
 
-A cell gets a pass with each attempt of an MCP request, when `EXOMEM_CLOUD_UPLOAD_PAGE_PASS` names it, uploads are on for it and the caller is a person's app, by the same rule as the route capsule today. The setting only decides who gets a pass: the gateway opens every genuine pass, whatever the setting says. A service credential gets none. The gateway removes `Evermatter-Upload-Page` from everything that a client sends.
+A cell gets a pass with each attempt of an MCP request, when `EXOMEM_CLOUD_UPLOAD_PAGE_PASS` names it, uploads are on for it and the caller is a person's app, by the same rule as the route capsule today. The list is a JSON array, as in `EXOMEM_CLOUD_UPLOAD_CELL_IDS`. A value that cannot be read counts as `off` and is logged by the setting's name; it never throws, because the gateway reads its configuration on every request. The setting only decides who gets a pass: the gateway opens every genuine pass, whatever the setting says. A service credential gets none. The gateway removes `Evermatter-Upload-Page` from everything that a client sends.
 
 Alternatives:
 
@@ -39,14 +39,14 @@ Alternatives:
 In this order, each with the contract's answer:
 
 1. no usable pass, or its login has ended: `ended`
-2. a declared size above the gateway's limit for one request: `too_large`, with 104,857,600 bytes as the limit, which leaves room for the form around the file
+2. a declared size above the gateway's limit for one request: `too_large`, with 104,857,600 bytes as the limit, which leaves room for the form around the file (a row that the contract is to gain)
 3. the rate limit, a cell that takes no write now, or no free place for a send: `busy`
 4. no connection to the cell: `busy`
 5. any other failure before the first byte, such as a failed lookup, or a server that is full or draining: `busy`
 
 Uploads that are off for the cell give `ended`. A read answers `ended` for the same reasons as a send, and otherwise `unknown` with 503. A read still asks a cell that takes no write now, because the cell can answer it. `server.ts` knows a page request by its path and its bearer's prefix before it checks its own places, so these answers have the contract's form too.
 
-Page sends have places of their own: 64 in the process and 4 for one customer. They do not use the slots of calls, because a send may hold its place for an hour. Status reads have a second small pool, 32 and 4, and end after 60 seconds with `unknown` and 503. Both count against a rate limit of their own, 60 requests a minute for one login. So somebody who holds a link uses up neither the slots nor the limit of the person's apps. The gateway logs when the places for sends are full, without a name.
+Page sends have places of their own: 64 in the process and 4 for one customer. They do not use the slots of calls, because a send may hold its place for an hour. Status reads have a second small pool, 32 and 4, and end after 60 seconds with `unknown` and 503. Both count against a rate limit of their own, 60 requests a minute for one login. So somebody who holds a link uses up neither the slots nor the limit of the person's apps. The gateway logs when the places for sends are full, with the ids of the cells that hold four.
 
 ### D4. After the first byte
 
@@ -71,9 +71,9 @@ The repository keeps a copy of the contract file. The drift check that compares 
 ## Risks
 
 - A link works for who holds it: one file in, nothing out. That is the contract's decision.
-- Somebody with 16 accounts can hold all 64 places with slow sends, and others then read `busy`. The log line shows it, and the operator can end those logins.
+- Somebody with 16 accounts can hold all 64 places with slow sends, and others then read `busy`. The log line names the cells. Ending those logins stops new sends; running ones end within the hour, or with a restart.
 - The edge has one time for every route. The gateway's timers bound only requests that reach it. A client that sends its headers slowly can hold an edge connection for an hour instead of 15 minutes. This extends the risk that the edge's runbook accepts.
 
 ## Outcome check
 
-On the test memory, from a phone: a photo by one link is saved with the assistant's title, the page says "Saved", and the assistant's status read agrees. Then the same with a file whose send is cut in the middle, and with a link that has ended.
+On the test memory, from a phone: a photo by one link is saved with the assistant's title, the page says "Saved", and the assistant's status read agrees. Then the same with a file whose send is cut in the middle, and with a link that has ended. From each chat app's own browser: whether the file list opens, and that "Copy link" leads to the phone's browser where it does not.

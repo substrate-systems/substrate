@@ -10,7 +10,7 @@ It SHALL write neither a pass nor a page secret to a log.
 
 #### Scenario: A person's app calls its memory
 
-- **WHEN** an app with a person's login calls a cell that has uploads
+- **WHEN** an app with a person's login calls a cell that has uploads and that the setting names
 - **THEN** the cell receives a pass that this gateway can open and that shows no id
 
 #### Scenario: A client sends the header itself
@@ -145,7 +145,7 @@ Every other request that carries a body SHALL keep its limit of at most 900 seco
 
 #### Scenario: A release cuts a send
 
-- **WHEN** the gateway stops while a send runs
+- **WHEN** the gateway stops while the bytes of a send still come
 - **THEN** the cell keeps nothing, and the page's next read offers a second send
 
 #### Scenario: Many sends at once

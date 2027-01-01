@@ -19,7 +19,7 @@ Nothing is removed. An app that sends a file itself keeps its ticket, and Home k
 ## Impact
 
 - Code: `src/exomem-gateway`, its container image, the contract copy and its drift check.
-- Setting `EXOMEM_CLOUD_UPLOAD_PAGE_PASS`: `all`, `off` or a list of cell ids. Without it the gateway sends no pass. The platform chart renders it together with the edge's two new routes, so no link is given out before the edge can open it. The first release names one test cell.
+- Setting `EXOMEM_CLOUD_UPLOAD_PAGE_PASS`: `all`, `off` or a JSON array of cell ids. Without it the gateway sends no pass. The platform chart renders it together with the edge's two new routes, so no link is given out before the edge can open it. The first release names one test cell.
 - The edge must let a request take 3,720 seconds, which is above the gateway's own 3,660. The Evermatter change raises the chart's check from 900 to 3,720 and corrects its runbook. Setting the value restarts the edge, which is a short outage.
 - Undo: set `EXOMEM_CLOUD_UPLOAD_PAGE_PASS` to `off`. Replies then give the Home link, and links that are out still work. The gateway's previous image may run 8,700 seconds later, when the last pass has ended.
 - Not in this change: a link for several files, files above the size of one request, and a page in a second language.

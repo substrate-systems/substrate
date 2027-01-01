@@ -8,13 +8,13 @@
 
 - [ ] 2.1 Make and open the pass; test a changed byte, an ended pass, another key and another origin
 - [ ] 2.2 Send it beside the route capsule; remove the header from what clients send, on every route
-- [ ] 2.3 The setting: absent, `off`, cell ids and `all`; a pass from before still opens
+- [ ] 2.3 The setting: absent, `off`, cell ids, `all` and a value that cannot be read; a pass from before still opens
 
 ## 3. Send and read
 
 - [ ] 3.1 Take the page token on `POST /upload` and `GET /upload/send/status`
 - [ ] 3.2 Answer in the contract's form before and after the first byte, also when the server is full or draining
-- [ ] 3.3 Places, read pool and rate limit of their own
+- [ ] 3.3 Places, read pool and rate limit of their own; a page request gives the server's own place back after admission (test with more than 16 sends)
 - [ ] 3.4 Times: 60 silent seconds, one hour in all, no 408, and today's limits for every other route
 
 ## 4. Page
