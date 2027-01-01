@@ -1753,27 +1753,44 @@ Control `/healthz/alarms` holds no proof. It says whether an alarm is active, fo
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 200 `{"ok":true}`                   | No alarm is active, and no alarm email is overdue.                                                                                                            |
 | 503 `{"ok":false,"since":"<time>"}` | An alarm is active, or an alarm email waited an hour or failed within the last day. The newest began at that time; a later time than before is a new alarm. |
-| 503 `{"ok":false}`                  | The alarms cannot be read, no sender reported for 36 hours, or the receiver's token digest is missing or malformed.                                         |
+| 503 `{"ok":false}`                  | The alarms cannot be read, or the receiver's token digest is missing or malformed.                                                                          |
 
 It is public because its watcher holds no credential, and it names no alarm. Anyone who polls it learns when an alarm
-begins and ends. A 200 does not prove that each sender works: a sender whose reports fail is silent here. Alarms such
-as `backup-stale` and `cell-disk-low` cover all cells with one name, so a second cell that joins one adds no new time.
-The two alarms of every deletion, `CELL_DELETION_PENDING` and `CELL_DELETION_HIDDEN`, do not count.
+begins and ends. Its limits:
 
-To see which alarms are active and since when they were last reported:
+- A 200 does not prove that the senders work. A sender whose reports do not arrive is silent here. The daily
+  `KEY_WATCHER_STALE` check covers the key watcher; nothing here covers the cluster's own sender.
+- Alarms such as `backup-stale` and `cell-disk-low` cover all cells with one name, so a second cell that joins one
+  adds no new time.
+- The key watcher reports "ended" once per UTC day. When an alarm of that watcher ends later on the same day, it stays
+  active here until the first run of the next day, and when it starts again on that day, the time does not change.
+- `CELL_DELETION_PENDING` and `CELL_DELETION_HIDDEN` do not count: every deletion raises them, and they ask for nothing.
+
+This query lists what the page counts, the newest first. Its first row holds the page's `since`. A row with
+`email_late` is a report whose email did not go out, also the report that an alarm ended; see `last_error_code` there.
 
 ```sql
-SELECT job, alert, received_at FROM (
-  SELECT DISTINCT ON (job, alert) job, alert, active, received_at
-  FROM exomem_hosted_alert_transitions
-  ORDER BY job, alert, received_at DESC, transition_id DESC
-) AS latest
-WHERE active ORDER BY received_at DESC;
+WITH ended AS (
+  SELECT job, alert, max(received_at) AS at
+  FROM exomem_hosted_alert_transitions WHERE NOT active GROUP BY job, alert
+)
+SELECT job, alert, min(received_at) AS since, false AS email_late
+FROM exomem_hosted_alert_transitions LEFT JOIN ended USING (job, alert)
+WHERE active AND (ended.at IS NULL OR received_at > ended.at)
+  AND NOT (job = 'b2-key-watcher'
+           AND split_part(alert, ':', 1) IN ('CELL_DELETION_PENDING', 'CELL_DELETION_HIDDEN'))
+GROUP BY job, alert
+UNION ALL
+SELECT job, alert, received_at, true FROM exomem_hosted_alert_transitions
+WHERE (notification_state = 'pending' AND received_at < now() - interval '1 hour')
+   OR (notification_state = 'failed' AND received_at > now() - interval '1 day')
+ORDER BY since DESC;
 ```
 
 Follow the alarm's own runbook. An alarm that lasts hides no later one, because only the newest start counts. Some
-alarms have no sender that ends them. Leave such an alarm until its cause is gone, and then end it with one report
-with `"active":false` for the same job and alert, sent with that job's own alert capability.
+alarms have no sender that ends them. Leave such an alarm until its cause is gone, and then end it with one report to
+`/api/exomem/alerts/<that job's alert capability>`. The body holds `"schema_version":1`, the same `job` and `alert`,
+`"active":false`, and as `transition_id` 64 new random hexadecimal digits, which the `X-Exomem-Alert-Transition` header repeats.
 
 The email proof starts a sign-in the way a person does, and checks that the
 email arrives. Every 30 minutes it requests a start for

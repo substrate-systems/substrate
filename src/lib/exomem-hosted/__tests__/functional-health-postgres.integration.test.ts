@@ -155,12 +155,8 @@ describe("functional health PostgreSQL boundary", { skip: !databaseUrl }, () => 
     await expectPublic(alarms.GET, true);
   });
 
-  it("gives no time when alarms cannot be read or cannot arrive", async () => {
-    await expectPublic(alarms.GET, false); // no sender has ever reported
-    await alarm("server-down", true, 37 * 60);
-    await expectPublic(alarms.GET, false); // the last report is too old
-    const since = await alarm("backup-old", true, 5);
-    await expectAlarmSince(since);
+  it("gives no time when alarms cannot be read or the receiver refuses them", async () => {
+    await expectAlarmSince(await alarm("server-down", true, 5));
     const digest = process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256;
     try {
       for (const unusable of [undefined, "", "a".repeat(63)]) {

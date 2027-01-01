@@ -95,14 +95,11 @@ export async function readHealthProof(component: HealthComponent): Promise<Healt
  * A repeated report does not move the start of an alarm, so the time changes only when another alarm begins or ends.
  * Two alarms of a cell's deletion are left out: they are active for weeks in every deletion and ask for nothing. An
  * alarm email counts from its report once it has waited for an hour, or for a day after its last attempt failed.
- * Throws when no sender has reported for 36 hours, because then no alarm could arrive either.
  */
 export async function newestActiveAlarm(): Promise<Date | null> {
   return withHealthClient(async (client) => {
-    const { rows } = await client.query<{ began: Date | null; heard: boolean | null }>(
-      `SELECT (SELECT max(received_at) > now() - interval '36 hours'
-               FROM exomem_hosted_alert_transitions) AS heard,
-              max(began) AS began
+    const { rows } = await client.query<{ began: Date | null }>(
+      `SELECT max(began) AS began
        FROM (
          SELECT min(report.received_at) AS began
          FROM exomem_hosted_alert_transitions AS report
@@ -121,7 +118,6 @@ export async function newestActiveAlarm(): Promise<Date | null> {
             OR (notification_state = 'failed' AND received_at > now() - interval '1 day')
        ) AS alarms`
     );
-    if (!rows[0].heard) throw new Error("NO_ALARM_REPORTS");
     return rows[0].began;
   });
 }

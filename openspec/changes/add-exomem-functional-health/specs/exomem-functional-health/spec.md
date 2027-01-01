@@ -48,9 +48,9 @@ Existing direct gateway and cell liveness and readiness probes SHALL retain thei
 
 ### Requirement: A public reader tells whether an alarm is active and since when
 
-The control plane SHALL serve a public GET reader for its alarms. It holds no proof of a component, so the rules for component proofs do not apply to it.
-It SHALL return 200 with `{"ok":true}` only when no alarm is active, no alarm email is overdue and alarms can arrive. Otherwise it SHALL return 503 with `{"ok":false}`.
-While an alarm is active or an alarm email is overdue, it SHALL add `since`, the time at which the newest of them began. It SHALL name no alarm.
+The control plane SHALL serve a public GET reader for its alarms. It holds no proof of a component and so has no freshness limit. The one-second limit and the rules against caching, sends and writes of the other public readers apply to it.
+It SHALL return 200 with `{"ok":true}` only when no alarm is active, no alarm email is overdue and the alarm receiver is configured. Otherwise it SHALL return 503 with `{"ok":false}`.
+While an alarm is active or an alarm email is overdue, and the reader can tell, it SHALL add `since`, the time at which the newest of them began. It SHALL name no alarm.
 
 #### Scenario: A second alarm joins one that lasts
 
@@ -74,10 +74,11 @@ While an alarm is active or an alarm email is overdue, it SHALL add `since`, the
 
 ### Requirement: The alarm reader never calls unreadable alarms healthy
 
-The alarm reader SHALL return 503 without `since` when the database does not answer within its deadline, when no sender has reported for 36 hours, or when the alarm receiver's own token digest is missing or malformed.
+The alarm reader SHALL return 503 without `since` when the database does not answer within one second or when the alarm receiver's own token digest is missing or malformed, also while an alarm is active.
+It reads only what the receiver stored. A sender that cannot deliver its reports stays unnoticed here, and the runbook SHALL say so.
 An alarm email SHALL count as overdue when it has waited for an hour, or when its last attempt failed within the last day.
 
-#### Scenario: Alarms cannot arrive
+#### Scenario: The receiver refuses alarms
 
 - **WHEN** the receiver's token digest is malformed, so that it refuses every cluster alarm
 - **THEN** the reader returns 503 without `since`, which a watcher can tell from an active alarm
