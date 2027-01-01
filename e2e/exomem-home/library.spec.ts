@@ -419,7 +419,7 @@ test("a slow part keeps its place, and says after a second that it is loading", 
 });
 
 test("the focus stays at a title while its number comes in", async ({ page }) => {
-  const owner = await open(page, { libraryHeld: "entity-types" });
+  const owner = await open(page, { libraryHeld: "note-types" });
   await page.goto("/exomem/home/library");
   await page.getByRole("link", { name: /^Entities/ }).click();
   const heading = title(page, "Entities");
