@@ -77,6 +77,11 @@ it("an excerpt becomes one plain line without the title above it", () => {
     plainExcerpt("Serve at 20 ^C with #lemon - [x] Buy tea #shop", null),
     "Serve at 20 ^C with lemon - [x] Buy tea shop"
   );
+  // A plain line after a line with a label keeps its last word.
+  assert.equal(
+    plainExcerpt("- [fact] The wick is dry #wax\n- We sailed to #Berlin", null),
+    "fact: The wick is dry - We sailed to Berlin"
+  );
   // A title that is only the start of a word stays.
   assert.equal(plainExcerpt("Teapots keep warm", "Tea"), "Teapots keep warm");
   assert.equal(plainExcerpt(null, null), null);
