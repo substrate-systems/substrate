@@ -202,6 +202,8 @@ export function plainExcerpt(excerpt: string | null, title: string | null): stri
       !/^[\p{L}\p{N}]/u.test(text.slice(known.length))
     )
       text = text.slice(known.length).trim();
+  // What the memory wrote about a file, such as its path and checksum, says nothing of its words.
+  if (/^(?:> )?Copied from `|^(?:#+ )?Capture\s+- Original filename: /.test(text)) return null;
   text = text
     // The name of the first section says less than its words.
     .replace(/^#+\s+[\p{Lu}][\w ]{2,22}?\s+(?=[\p{Lu}"“])/u, "")

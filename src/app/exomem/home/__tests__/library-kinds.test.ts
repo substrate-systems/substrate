@@ -72,6 +72,12 @@ it("an excerpt becomes one plain line without the title above it", () => {
   // A title that is only the start of a word stays.
   assert.equal(plainExcerpt("Teapots keep warm", "Tea"), "Teapots keep warm");
   assert.equal(plainExcerpt(null, null), null);
+  // A path and a checksum are not the words of a file.
+  for (const about of [
+    "# Kite chat > Copied from `in/kite.md` by Evermatter adoption. The or",
+    "# Kite chat ## Capture - Original filename: `kite.pdf` - SHA-256: `0a1b`",
+  ])
+    assert.equal(plainExcerpt(about, "Kite chat"), null, about);
 });
 
 it("a bare date is that day, and another year is named", () => {

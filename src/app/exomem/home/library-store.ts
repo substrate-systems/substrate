@@ -1,4 +1,5 @@
 import { HostedBrowserError, postPrivateJson } from "@/lib/exomem-hosted/hosted-browser";
+import { inMemoryTurn } from "./memory-turn";
 
 export type Read<T> =
   | { state: "loading" }
@@ -11,7 +12,6 @@ export type Body = Record<string, unknown>;
 export const LOADING = { state: "loading" } as const;
 /** The memory answers a person's apps through the same few places, so Library takes few. */
 const AT_ONCE = 3;
-const DEADLINE_MS = 15_000;
 
 export const keyOf = (operation: Operation, body: Body) => `${operation} ${JSON.stringify(body)}`;
 
@@ -24,7 +24,7 @@ export class LibraryStore {
   private readonly watchers = new Map<string, number>();
   private readonly listeners = new Set<() => void>();
   private readonly pending = new Set<string>();
-  private readonly waiting: { key: string; send: () => Promise<void> }[] = [];
+  private readonly waiting: { key: string; send: (deadline: AbortSignal) => Promise<void> }[] = [];
   private running = 0;
   private tenantId: string | null = null;
   /** What the reader had turned to and searched for, by the place in the history. */
@@ -52,7 +52,7 @@ export class LibraryStore {
     if (this.lost || this.pending.has(key) || (held?.state === "live" && !again)) return;
     this.pending.add(key);
     if (held?.state !== "live") this.set(key, LOADING);
-    this.waiting.push({ key, send: () => this.send(key, operation, body) });
+    this.waiting.push({ key, send: (deadline) => this.send(key, operation, body, deadline) });
     this.next();
   }
 
@@ -84,7 +84,7 @@ export class LibraryStore {
         continue;
       }
       this.running += 1;
-      void turn.send().finally(() => {
+      void inMemoryTurn(turn.send).finally(() => {
         this.running -= 1;
         this.pending.delete(turn.key);
         this.next();
@@ -101,14 +101,15 @@ export class LibraryStore {
     for (const listener of this.listeners) listener();
   }
 
-  private async send(key: string, operation: Operation, body: Body) {
+  private async send(key: string, operation: Operation, body: Body, deadline: AbortSignal) {
+    // It can have waited for its turn since the session ended.
+    if (this.lost) return;
     try {
       const answer = await postPrivateJson(
         `/api/evermatter/cloud/library/${operation}`,
         { ...body, ...(this.tenantId ? { tenantId: this.tenantId } : {}) },
         "POST",
-        // Three reads that never end would hold every place. The server itself stops at five seconds.
-        { signal: AbortSignal.timeout(DEADLINE_MS) }
+        { signal: deadline }
       );
       if (this.lost) return;
       if (answer.state !== "live" || typeof answer.tenantId !== "string") throw new Error();
