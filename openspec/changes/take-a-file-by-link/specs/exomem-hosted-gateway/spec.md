@@ -82,6 +82,7 @@ It SHALL pass the cell only `evermatter-upload-page:<secret>`, with a proof whos
 
 Before it has passed on a byte, the gateway SHALL answer a send that cannot run now with `busy` and 503, and a read with `unknown` and 503.
 After it has passed on a byte, it SHALL give the cell's answer, and `unknown` with 202 when it has no readable one.
+It SHALL show only sentences that the contract has for the state and `again`, and replace any other text of a cell by the contract's own sentence without a change of the state.
 It SHALL pass on only the fields of the contract, the HTTP status that the contract gives the state, and `Retry-After` with `busy`. It SHALL never answer a send with 408.
 
 #### Scenario: The cell cannot be reached
@@ -101,8 +102,13 @@ It SHALL pass on only the fields of the contract, the HTTP status that the contr
 
 #### Scenario: A cell's answer breaks the contract
 
-- **WHEN** the cell answers with an unknown state, a longer text or a status that the contract does not give the state
+- **WHEN** the cell answers with an unknown state, a missing field or a status that the contract does not give the state
 - **THEN** a send answers `unknown` with 202, a read answers `unknown` with 503, and nothing of the cell's answer is shown
+
+#### Scenario: A cell words its answer in its own way
+
+- **WHEN** the cell answers `saved` with a sentence that is not the contract's, or with another `again` than the contract's row
+- **THEN** the answer is `saved` with the contract's sentence and `again`, and nothing of the cell's sentence is shown
 
 #### Scenario: The cell's answer is lost
 
@@ -113,6 +119,26 @@ It SHALL pass on only the fields of the contract, the HTTP status that the contr
 
 - **WHEN** the login is ended while the bytes stream and the cell then says `saved`
 - **THEN** the send answers `saved`
+
+### Requirement: One link does not stop the person's other links
+
+Sends and reads with one pass SHALL be limited to 20 requests a minute, counted before the limit of the login, and to two sends at once.
+The gateway SHALL count them by a digest of the pass, whatever secret comes with it, and SHALL store the pass itself nowhere.
+
+#### Scenario: A used link holds sends open
+
+- **WHEN** somebody opens four sends with one pass and sends no byte of a file
+- **THEN** two of them answer `busy`, and a send with another pass of the same login starts
+
+#### Scenario: A used link reads without a pause
+
+- **WHEN** somebody sends 60 status reads in a minute with one pass
+- **THEN** 20 of them are asked, and reads with another pass of the same login are answered
+
+#### Scenario: An honest send
+
+- **WHEN** a person sends one file by the only link in use of its pass, and the page reads its status as often as the contract says
+- **THEN** no request of that page is refused by these limits
 
 ### Requirement: A send has an hour and a place of its own
 
@@ -153,5 +179,5 @@ Every other request that carries a body SHALL keep its limit of at most 900 seco
 
 #### Scenario: Many sends at once
 
-- **WHEN** one tenant has four sends running
+- **WHEN** one tenant has four sends running, with two passes or more
 - **THEN** its fifth answers `busy`, and another tenant's send starts

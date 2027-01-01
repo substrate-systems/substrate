@@ -330,11 +330,12 @@ function noteAppUse(grantId: string, record: typeof recordCloudAppUse): void {
 export function acquirePoolSlot(
   key: string,
   pool: ConcurrencyPool,
-  limit: number
+  limit: number,
+  limitForIdentity = MAX_IDENTITY_STREAMS
 ): (() => void) | null {
   if (pool.active >= limit) return null;
   const activeForIdentity = pool.byIdentity.get(key) ?? 0;
-  if (activeForIdentity >= MAX_IDENTITY_STREAMS) return null;
+  if (activeForIdentity >= limitForIdentity) return null;
   pool.active += 1;
   pool.byIdentity.set(key, activeForIdentity + 1);
   let released = false;

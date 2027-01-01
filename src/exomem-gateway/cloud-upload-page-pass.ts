@@ -115,6 +115,11 @@ export function openUploadPagePass(
   };
 }
 
+/** What limits and places count a genuine pass by. The pass itself is never a key. */
+export function uploadPagePassDigest(pass: string): string {
+  return createHash("sha256").update(pass).digest("hex");
+}
+
 /** Whether the login is the one that the pass was made for, with the same cell, app and resource. */
 export function uploadPagePassNames(pass: UploadPagePass, login: ActiveCloudOAuthLogin): boolean {
   return timingSafeEqual(pass.origin, originDigest(login));

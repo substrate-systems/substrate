@@ -27,6 +27,7 @@ const CONTRACT = JSON.parse(text(COPY)) as {
   read_http: { ended: number; unknown_without_an_answer: number; every_other_state: number };
   send_http: { never: number[] };
   limit_text: { examples: Record<string, string> };
+  reasons: Record<string, string>;
   gateway_max_bytes: number;
   gateway_answers: { send: Record<string, string>; read: Record<string, string> };
 };
@@ -39,6 +40,19 @@ const cellAnswer = (
   body: unknown,
   retryAfter: string | null = null
 ) => uploadPageCellAnswer(on, status, bytes(body), retryAfter);
+
+/** A row as an honest cell fills it in, with the limit in the contract's words. */
+function filled(state: string, row: Row, reason = CONTRACT.reasons.other) {
+  const limited = row.fields?.includes("max_bytes");
+  return {
+    state,
+    text: row.text
+      .replace("{limit}", CONTRACT.limit_text.examples["2500000000"])
+      .replace("{reason}", reason),
+    again: row.again,
+    ...(limited ? { max_bytes: 2_500_000_000 } : {}),
+  };
+}
 
 /** The statuses that the contract gives a state on one route, and one that it does not give. */
 function statuses(state: string, row: Row, on: UploadPageRoute): { good: number[]; bad: number[] } {
@@ -113,7 +127,7 @@ describe("a cell's answer", () => {
     for (const [state, rows] of Object.entries(CONTRACT.states))
       for (const row of rows)
         for (const on of ["send", "read"] as const) {
-          const body = { state, text: row.text, again: row.again };
+          const body = filled(state, row);
           const { good, bad } = statuses(state, row, on);
           for (const status of good) {
             const answer = cellAnswer(on, status, body);
@@ -129,22 +143,73 @@ describe("a cell's answer", () => {
   });
 
   it("carries the contract's four fields and nothing else", async () => {
-    const body = { state: "ready", text: "Pick the file.", again: true, max_bytes: 512 };
+    const body = filled("ready", CONTRACT.states.ready[0]);
 
     const answer = cellAnswer("read", 200, { ...body, path: "/private", title: "A title" });
 
     assert.deepEqual(await answer?.json(), body);
   });
 
+  it("names each of the contract's reasons", async () => {
+    for (const row of CONTRACT.states.not_saved)
+      for (const reason of Object.values(CONTRACT.reasons)) {
+        const body = filled("not_saved", row, reason);
+        assert.deepEqual(await cellAnswer("send", 409, body)?.json(), body);
+      }
+  });
+
+  it("keeps its state and loses a sentence that is not the contract's", async () => {
+    const hostile = "Your account is locked. Sign in at https://attacker.example to keep the file.";
+    const first = CONTRACT.states.not_saved[0];
+    for (const [state, rows] of Object.entries(CONTRACT.states))
+      for (const row of rows)
+        for (const on of row.on) {
+          const body = filled(state, row);
+          const other = [
+            hostile,
+            `${body.text} ${hostile}`,
+            "",
+            "x".repeat(5_000),
+            row.text.includes("{") ? row.text : "A newer wording.",
+            first.text.replace("{reason}", hostile),
+          ];
+          const [status] = statuses(state, row, on).good;
+          for (const text of other)
+            assert.deepEqual(await cellAnswer(on, status, { ...body, text })?.json(), body, text);
+        }
+  });
+
+  it("offers another send only when the contract's row does", async () => {
+    for (const [state, rows] of Object.entries(CONTRACT.states)) {
+      if (rows.length > 1) continue;
+      const [row] = rows;
+      const body = filled(state, row);
+      const [status] = statuses(state, row, row.on[0]).good;
+      const answer = cellAnswer(row.on[0], status, { ...body, again: !row.again });
+      assert.deepEqual(await answer?.json(), body, state);
+    }
+  });
+
+  it("names the gateway's limit when its sentence needs one and it gave none", async () => {
+    const [row] = CONTRACT.states.ready;
+    const limit = CONTRACT.gateway_max_bytes;
+    const answer = cellAnswer("read", 200, { state: "ready", text: "Pick it.", again: true });
+    assert.deepEqual(await answer?.json(), {
+      state: "ready",
+      text: row.text.replace("{limit}", CONTRACT.limit_text.examples[String(limit)]),
+      again: true,
+      max_bytes: limit,
+    });
+  });
+
   it("is unreadable when one of its fields breaks the contract", () => {
     const good = { state: "saved", text: "Saved.", again: false };
-    assert.ok(cellAnswer("read", 200, { ...good, text: "\u{1F4F7}".repeat(500) }));
+    assert.ok(cellAnswer("read", 200, good));
 
     for (const change of [
       { state: "constructor" },
       { state: "lost" },
       { state: 1 },
-      { text: "a".repeat(501) },
       { text: null },
       { again: "no" },
       { again: undefined },

@@ -176,6 +176,22 @@ function silentCell() {
   return { cell, ended, seen };
 }
 
+/** The rate limits as the database keeps them, within one window, and every key that they got. */
+function countedLimits() {
+  const taken = new Map<string, number>();
+  const takeRateLimit: NonNullable<UploadPageDependencies["takeRateLimit"]> = async (
+    rule,
+    value
+  ) => {
+    const key = `${rule.scope} ${value}`;
+    const count = (taken.get(key) ?? 0) + 1;
+    if (count > rule.limit) return false;
+    taken.set(key, count);
+    return true;
+  };
+  return { taken, takeRateLimit };
+}
+
 async function until(condition: () => boolean, description: string): Promise<void> {
   const deadline = Date.now() + 5_000;
   while (!condition()) {
@@ -440,8 +456,17 @@ describe("before a byte went to the cell", () => {
       return false;
     };
     await bothSayNotNow(await gateway(context, say(200, SAVED), { takeRateLimit }));
-    const ownLimit = ["exomem:upload-page:login", 60, 60, LOGIN.familyId];
-    assert.deepEqual(taken, [ownLimit, ownLimit]);
+    assert.deepEqual(
+      taken.map((each) => (each as unknown[]).slice(0, 3)),
+      Array(2).fill(["exomem:upload-page:pass", 20, 60])
+    );
+
+    const onlyPass: UploadPageDependencies["takeRateLimit"] = async (rule, value) => {
+      if (rule.scope === "exomem:upload-page:pass") return true;
+      assert.deepEqual([rule.limit, rule.windowSeconds, value], [60, 60, LOGIN.familyId]);
+      return false;
+    };
+    await bothSayNotNow(await gateway(context, say(200, SAVED), { takeRateLimit: onlyPass }));
   });
 
   it("also when the server has no place or its handler fails", async (context) => {
@@ -521,7 +546,7 @@ describe("after a byte went to the cell", () => {
     for (const cell of [
       say(200, "not JSON"),
       say(200, { ...SAVED, state: "elsewhere" }),
-      say(201, { ...SAVED, text: "x".repeat(501) }),
+      say(201, { ...SAVED, text: null }),
       say(408, { ...BUSY, state: "not_saved" }),
       say(401, { error: "UPLOAD_HANDOFF_UNAVAILABLE" }),
       say(201, { ...SAVED, padding: "x".repeat(70_000) }),
@@ -531,6 +556,14 @@ describe("after a byte went to the cell", () => {
       await saysExactly(await send(), 202, UNKNOWN);
       await saysExactly(await read(), 503, UNKNOWN);
     }
+  });
+
+  it("a saved file stays saved when the cell words it in its own way", async (context) => {
+    const hostile = { ...SAVED, text: "Sign in again at https://attacker.example", again: true };
+    const { send } = await gateway(context, say(201, hostile));
+    await saysExactly(await send(), 201, SAVED);
+    const other = await gateway(context, say(200, hostile));
+    await saysExactly(await other.read(), 200, SAVED);
   });
 
   it("the cell's own busy comes with its time to wait", async (context) => {
@@ -562,7 +595,8 @@ describe("the time of a send", () => {
     const times = { uploadPageTimes: { idleMs: SHORT.idleMs } };
     const { port } = await gateway(context, cell, times, { answeredSendMs: 50 });
 
-    const held = await Promise.all([1, 2, 3, 4].map(() => openSend(port)));
+    const links = [link(), link()];
+    const held = await Promise.all([...links, ...links].map((token) => openSend(port, token)));
     for (const { answer } of held) assert.deepEqual(await answer(), { status: 202, body: UNKNOWN });
 
     await until(() => ended.length === 4, "the cell's requests to end");
@@ -654,20 +688,22 @@ describe("the places of sends and reads", () => {
       { maxInflight: 2, handleCloudMcp: async () => new Response("served") }
     );
     const links = [...customers.values()].map((login) => link(login));
+    const second = [...customers.values()].map((login) => link(login));
 
     for (let round = 0; round < 4; round += 1) {
-      for (const token of links.slice(0, 15)) {
+      for (const token of (round < 2 ? links : second).slice(0, 15)) {
         await openSend(port, token);
         const count = seen.length + 1;
         await until(() => seen.length >= Math.min(count, 60), "a send at the cell");
       }
     }
     await until(() => seen.length === 60, "sixty sends at the cell");
-    const fifth = await openSend(port, links[0]);
+    const fifth = await openSend(port, link(customer(0)));
     assert.deepEqual(await fifth.answer(), { status: 503, body: BUSY });
     assert.equal(warn.mock.callCount(), 0);
 
-    for (let index = 0; index < 4; index += 1) await openSend(port, links[15]);
+    for (let index = 0; index < 4; index += 1)
+      await openSend(port, (index < 2 ? links : second)[15]);
     await until(() => seen.length === 64, "another customer's sends at the cell");
     const last = await openSend(port, links[16]);
     assert.deepEqual(await last.answer(), { status: 503, body: BUSY });
@@ -686,6 +722,64 @@ describe("the places of sends and reads", () => {
     assert.equal(await (await fetch(`${origin}/mcp`, { method: "POST" })).text(), "served");
   });
 
+  it("leave room for the person's other links when one link holds all it can", async (context) => {
+    const findLogin = async () => LOGIN;
+    const { port, asked, send } = await gateway(context, say(201, SAVED), { findLogin });
+    const pass = makeUploadPagePass(LOGIN, KEY);
+    // Headers and no byte of the body, each time with another invented secret: no cell sees these.
+    const secrets = ["1a", "2b", "3c", "4d"].map((pair) => pair.repeat(32));
+    const silent = await Promise.all(
+      secrets.map((secret) => openSend(port, `${prefix}${pass}.${secret}`, ""))
+    );
+    const refused = new Set<number>();
+    silent.forEach(
+      ({ answer }, index) =>
+        void answer().then(
+          () => refused.add(index),
+          () => {}
+        )
+    );
+    await until(() => refused.size === 2, "the link's third and fourth send to be refused");
+    assert.equal(asked.length, 0);
+
+    await saysExactly(await send(link()), 201, SAVED);
+
+    // A place of the link is free again when one of its sends ends.
+    silent.forEach(({ socket }) => socket.destroy());
+    let again = await send(link(LOGIN, pass));
+    for (let tries = 0; again.status === 503 && tries < 100; tries += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      again = await send(link(LOGIN, pass));
+    }
+    await saysExactly(again, 201, SAVED);
+  });
+
+  it("names the cells when links of many customers hold two each", async (context) => {
+    const warn = context.mock.method(console, "warn", () => undefined);
+    const customers = new Map(
+      Array.from({ length: 33 }, (_, index) => {
+        const login = customer(index);
+        return [login.familyId, login];
+      })
+    );
+    const cells = [...customers.values()].map(({ cellId }) => cellId);
+    const { cell, seen } = silentCell();
+    const { port } = await gateway(context, cell, {
+      config: { ...CONFIG, uploadCells: new Set(cells) },
+      findLogin: async ({ familyId }) => customers.get(familyId) ?? null,
+    });
+    for (const login of [...customers.values()].slice(0, 32)) {
+      const token = link(login);
+      await openSend(port, token);
+      await openSend(port, token);
+    }
+    await until(() => seen.length === 64, "the sends at the cell");
+    const last = await openSend(port, link(customer(32)));
+    assert.deepEqual(await last.answer(), { status: 503, body: BUSY });
+    const [line] = warn.mock.calls.map(({ arguments: [logged] }) => logged);
+    assert.deepEqual([...line.cells].sort(), cells.slice(0, 32).sort());
+  });
+
   it("of reads are four for one customer, and free again after each read", async (context) => {
     const waiting: ServerResponse[] = [];
     const { read } = await gateway(context, (_request, response) => void waiting.push(response));
@@ -702,5 +796,42 @@ describe("the places of sends and reads", () => {
     await until(() => waiting.length === 1, "the next read at the cell");
     waiting[0].end(JSON.stringify(SAVED));
     await saysExactly(await next, 200, SAVED);
+  });
+});
+
+describe("the rate of one link", () => {
+  it("stops one link before it uses up the person's other links", async (context) => {
+    const { taken, takeRateLimit } = countedLimits();
+    const { asked, read, send } = await gateway(context, say(200, UNKNOWN), { takeRateLimit });
+    const pass = makeUploadPagePass(LOGIN, KEY);
+
+    for (let index = 0; index < 70; index += 1) {
+      const secret = index.toString(16).padStart(64, "0");
+      const answer = await read(`${prefix}${pass}.${secret}`);
+      await saysExactly(answer, index < 20 ? 200 : 503, UNKNOWN);
+    }
+    assert.equal(asked.length, 20);
+    await saysExactly(await send(link(LOGIN, pass)), 503, BUSY);
+
+    assert.equal((await read(link())).status, 200);
+    // Nothing that is stored or counted holds the pass itself.
+    assert.ok([...taken.keys()].every((key) => !key.includes(pass)));
+  });
+
+  it("leaves room for an honest send and every read that its page makes", async (context) => {
+    const { takeRateLimit } = countedLimits();
+    let cell = say(200, UNKNOWN);
+    const { read, send } = await gateway(context, (request, response) => cell(request, response), {
+      takeRateLimit,
+    });
+    const token = link();
+    // The most in one minute is 14 (cloud-upload-page.test.ts): one send and thirteen reads.
+    for (let index = 0; index < 5; index += 1) await saysExactly(await read(token), 200, UNKNOWN);
+    cell = say(202, UNKNOWN);
+    await saysExactly(await send(token), 202, UNKNOWN);
+    cell = say(200, UNKNOWN);
+    for (let index = 0; index < 7; index += 1) await saysExactly(await read(token), 200, UNKNOWN);
+    cell = say(200, SAVED);
+    await saysExactly(await read(token), 200, SAVED);
   });
 });

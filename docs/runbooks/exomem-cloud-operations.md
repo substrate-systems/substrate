@@ -541,6 +541,7 @@ endpoint's `400` or `401`. Every value lives in
 | `oauthTokenFamily`              | live refresh tokens presented for one token family | 200 in 10 minutes                  |
 | `oauthRevokeIp`                 | every revocation request, before the body is read  | 6,000 a minute per network address |
 | `mcpIdentity` (gateway)         | every call of one tenant and client                | 300 a minute                       |
+| `uploadPagePass` (gateway)      | sends and status reads by one pass, counted first  | 20 a minute                        |
 | `uploadPageLogin` (gateway)     | sends and status reads of one login's upload links | 60 a minute                        |
 | `signInCodeFailureAccount`      | wrong codes for one owner's account                | 20 a day                           |
 | `signInCodeFailureEmail`        | wrong codes for one new person's email address     | 20 a day                           |
@@ -1959,13 +1960,14 @@ not check for unsent bytes yet.
 ### Upload links
 
 The page of an upload link uses none of these slots. One process runs 64 sends and
-32 status reads at once, and one customer has four of each. A send ends after 60
+32 status reads at once, and one customer has four of each. One link has at most
+two of the sends, and so do all links of one call together. A send ends after 60
 seconds without a byte, or after an hour. Without a place, a send answers `busy`
 and a read `unknown`, both with `503`.
 
 - `exomem_cloud_gateway_upload_page_sends_full`: a send was refused because all 64
   places were taken (logged on the 1st, 2nd, 4th, 8th... refusal). `cells` names the
-  cells that had four sends running. To stop new sends from one of them, end the
+  cells that had two or more sends running. To stop new sends from one of them, end the
   login that made the links. Its running sends end within the hour, or with a restart.
 - `exomem_cloud_gateway_upload_page_failed`: a request failed before the cell was
   asked. `code` is the database's error code, when there is one.

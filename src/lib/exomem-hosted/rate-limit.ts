@@ -257,6 +257,14 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 600,
     windowSeconds: 60,
   },
+  // Sends and status reads with one pass of an upload link, taken before the login's own limit
+  // (take-a-file-by-link D3), so the holder of one link cannot use up the limit of the person's other
+  // links. The page of one send asks at most 14 times in a minute.
+  uploadPagePass: {
+    scope: "exomem:upload-page:pass",
+    limit: 20,
+    windowSeconds: 60,
+  },
   // Sends and status reads of upload links, per login (take-a-file-by-link D3). Whoever holds a link
   // spends only this bucket, never the one of the person's apps.
   uploadPageLogin: {

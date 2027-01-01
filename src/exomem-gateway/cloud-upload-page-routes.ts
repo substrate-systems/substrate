@@ -18,7 +18,6 @@ import {
   forwardContentLength,
   idleBounded,
   MAX_CLOUD_UPLOAD_BODY_BYTES,
-  MAX_IDENTITY_STREAMS,
   readCellUploadAnswerBytes,
   refuseUnaddressableCell,
   refuseUploadWrite,
@@ -33,16 +32,24 @@ import {
   uploadPageTokenIn,
   type UploadPageRoute,
 } from "./cloud-upload-page-contract";
-import { openUploadPagePass, uploadPagePassNames } from "./cloud-upload-page-pass";
+import {
+  openUploadPagePass,
+  uploadPagePassDigest,
+  uploadPagePassNames,
+} from "./cloud-upload-page-pass";
 import { setRenamed } from "./renamed-headers";
 
 const MAX_SENDS = 64;
+// Fewer than a customer has, so the holder of one link cannot stop the customer's other links.
+const MAX_PASS_SENDS = 2;
 const MAX_READS = 32;
 const READ_MS = 60_000;
 
 // A send may hold its place for an hour, so sends and reads count apart from calls and sessions.
 const sends: ConcurrencyPool = { active: 0, byIdentity: new Map() };
 const reads: ConcurrencyPool = { active: 0, byIdentity: new Map() };
+/** The same sends, counted by the digest of their pass. */
+const sendsByPass: ConcurrencyPool = { active: 0, byIdentity: new Map() };
 /** The cell of each tenant that has sends running, for the log line about full places. */
 const sendingCells = new Map<string, string>();
 let sendsRefusedWhenFull = 0;
@@ -61,7 +68,7 @@ export type UploadPageDependencies = CloudGatewayDependencies & {
 
 /** Test-only: clears the module-level state between tests. */
 export function resetUploadPageRoutesForTests(): void {
-  for (const pool of [sends, reads]) {
+  for (const pool of [sends, reads, sendsByPass]) {
     pool.active = 0;
     pool.byIdentity.clear();
   }
@@ -128,7 +135,12 @@ async function serve(
     if (on === "send" && !(declared <= MAX_CLOUD_UPLOAD_BODY_BYTES)) {
       return uploadPageOwnAnswer("too_large", on);
     }
+    // By the pass and not by the whole token: a caller can invent secrets, but no pass.
+    const passDigest = uploadPagePassDigest(token.pass);
     const takeRateLimit = dependencies.takeRateLimit ?? takeExomemRateLimit;
+    if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.uploadPagePass, passDigest))) {
+      return uploadPageNotNow(on);
+    }
     if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.uploadPageLogin, login.familyId))) {
       return uploadPageNotNow(on);
     }
@@ -137,7 +149,9 @@ async function serve(
       return uploadPageNotNow(on);
     }
     release =
-      on === "send" ? takeSendPlace(login) : acquirePoolSlot(login.tenantId, reads, MAX_READS);
+      on === "send"
+        ? takeSendPlace(login, passDigest)
+        : acquirePoolSlot(login.tenantId, reads, MAX_READS);
     if (!release) return uploadPageNotNow(on);
     // This request's own pool counts it from here, so it gives back its place in the server.
     dependencies.serverSlot?.release();
@@ -163,8 +177,8 @@ async function serve(
   }
 }
 
-/** One of the places for sends. A refusal because all are taken logs the cells that hold the most. */
-function takeSendPlace(login: ActiveCloudOAuthLogin): (() => void) | null {
+/** One of the places for sends. A refusal because all are taken logs the cells with two or more. */
+function takeSendPlace(login: ActiveCloudOAuthLogin, passDigest: string): (() => void) | null {
   const { tenantId, cellId } = login;
   const release = acquirePoolSlot(tenantId, sends, MAX_SENDS);
   if (!release) {
@@ -173,15 +187,21 @@ function takeSendPlace(login: ActiveCloudOAuthLogin): (() => void) | null {
         event: "exomem_cloud_gateway_upload_page_sends_full",
         count: sendsRefusedWhenFull,
         cells: [...sendingCells]
-          .filter(([tenant]) => sends.byIdentity.get(tenant) === MAX_IDENTITY_STREAMS)
+          .filter(([tenant]) => (sends.byIdentity.get(tenant) ?? 0) >= MAX_PASS_SENDS)
           .map(([, cell]) => cell),
       });
     }
     return null;
   }
+  const releasePass = acquirePoolSlot(passDigest, sendsByPass, MAX_SENDS, MAX_PASS_SENDS);
+  if (!releasePass) {
+    release();
+    return null;
+  }
   sendingCells.set(tenantId, cellId);
   return () => {
     release();
+    releasePass();
     if (!sends.byIdentity.has(tenantId)) sendingCells.delete(tenantId);
   };
 }

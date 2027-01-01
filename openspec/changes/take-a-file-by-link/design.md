@@ -40,19 +40,23 @@ In this order, each with the contract's answer:
 
 1. no usable pass, or its login has ended: `ended`
 2. a declared size above the gateway's limit for one request: `too_large`, with 104,857,600 bytes as the limit, which leaves room for the form around the file
-3. the rate limit, a cell that takes no write now, or no free place for a send: `busy`
+3. the rate limit of the pass, then that of the login, a cell that takes no write now, or no free place for a send: `busy`
 4. no connection to the cell: `busy`
 5. any other failure before the first byte, such as a failed lookup, or a server that is full or draining: `busy`
 
 Uploads that are off for the cell give `ended`. A read answers `ended` for the same reasons as a send, and otherwise `unknown` with 503. A read still asks a cell that takes no write now, because the cell can answer it. `server.ts` knows a page request by its path and its bearer's prefix before it checks its own places, so these answers have the contract's form too.
 
-Page sends have places of their own: 64 in the process and 4 for one customer. They do not use the slots of calls, because a send may hold its place for an hour. Status reads have a second small pool, 32 and 4, and end after 60 seconds with `unknown` and 503. Both count against a rate limit of their own, 60 requests a minute for one login. So somebody who holds a link uses up neither the slots nor the limit of the person's apps. The gateway logs when the places for sends are full, with the ids of the cells that hold four.
+Page sends have places of their own: 64 in the process and 4 for one customer. They do not use the slots of calls, because a send may hold its place for an hour. Status reads have a second small pool, 32 and 4, and end after 60 seconds with `unknown` and 503. Both count against a rate limit of their own, 60 requests a minute for one login. So somebody who holds a link uses up neither the slots nor the limit of the person's apps. The gateway logs when the places for sends are full, with the ids of the cells that hold two or more.
+
+One pass has less than its customer: 20 requests a minute, counted before the login's limit, and two sends at once. A pass lives longer than its link, and a send that brings headers and no byte holds a place without reaching the cell, which alone knows that a link is used or has ended. So without these limits one old link could stop every other link of its person. The gateway counts by a digest of the pass and not by the secret, because a caller can invent secrets but no pass. For one send the page asks at most 14 times in a minute: the send, and thirteen reads when its waits start again twice. The links that one call of an assistant makes share a pass, and so these limits.
 
 ### D4. After the first byte
 
-The gateway notes when the first byte of the body goes to the cell. From then on it gives the cell's answer. It reads at most 64 KiB. It takes the answer only when it is JSON, its `state` is one that the contract allows on this route, `text` has at most 500 characters, `again` is a boolean and `max_bytes`, if present, is a positive whole number.
+The gateway notes when the first byte of the body goes to the cell. From then on it gives the cell's answer. It reads at most 64 KiB. It takes the answer only when it is JSON, its `state` is one that the contract allows on this route, `text` is a string, `again` is a boolean and `max_bytes`, if present, is a positive whole number.
 
-It passes on these four fields and the cell's HTTP status, when the contract gives that status to the state: for a read 200, 410 or 503; for a send the table's; for `not_saved` on a send any from 400 to 599 except 408. The page needs the status: `unknown` with 503 means that nothing was found out, and `unknown` with 200 is about a file that was sent. With `busy` it also passes on `Retry-After`. Everything else makes the answer unreadable. Then a send says `unknown` with 202, and a read `unknown` with 503.
+The page shows the text as Evermatter's own, and a cell can be hostile. So no sentence of a cell goes out. The gateway builds the sentences that the contract allows for the state and `again`, with the limit from `max_bytes` and each of the contract's reasons. A text that is none of them is replaced by the contract's sentence, with the reason `other` where one is needed, and with the gateway's limit where the cell gave none. An `again` that no row of the state has becomes the row's. The state stays in each case, so a newer cell's wording never hides a saved file. A hostile cell can still give a false state, limit or reason about its own file.
+
+It passes on the four fields and the cell's HTTP status, when the contract gives that status to the state: for a read 200, 410 or 503; for a send the table's; for `not_saved` on a send any from 400 to 599 except 408. The page needs the status: `unknown` with 503 means that nothing was found out, and `unknown` with 200 is about a file that was sent. With `busy` it also passes on `Retry-After`. Everything else makes the answer unreadable. Then a send says `unknown` with 202, and a read `unknown` with 503.
 
 It does not look at the login again after the send. The cell decides, and an answer "ended" about a file that was saved would be false.
 
@@ -71,7 +75,9 @@ The repository keeps a copy of the contract file. The drift check that compares 
 ## Risks
 
 - A link works for who holds it: one file in, nothing out. That is the contract's decision.
-- Somebody with 16 accounts can hold all 64 places with slow sends, and others then read `busy`. The log line names the cells. Ending those logins stops new sends; running ones end within the hour, or with a restart.
+- Two links from different calls for each of 16 customers, or one for each of 32, are enough to hold all 64 places, also without a byte of a file. Others then read `busy`. A send without a byte frees its place after 60 seconds, but a link can take it again until its pass ends. The log line names the cells. Ending those logins stops new sends; running ones end within the hour, or with a restart.
+- One link can still hold two of its customer's four places. Two links from different calls can hold all four, and three can use up the login's 60 requests a minute. Then the person's other links answer `busy`, and nothing is lost. Ending the login ends its links.
+- A person who sends several files at once by links from one call can reach that pass's limits. The page then says `busy`, and the same link takes the file later.
 - The edge has one time for every route. The gateway's timers bound only requests that reach it. A client that sends its headers slowly can hold an edge connection for an hour instead of 15 minutes. This extends the risk that the edge's runbook accepts.
 
 ## Outcome check

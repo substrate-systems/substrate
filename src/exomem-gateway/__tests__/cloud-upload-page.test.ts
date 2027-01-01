@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
 import { runInNewContext } from "node:vm";
+import { EXOMEM_RATE_LIMITS } from "../../lib/exomem-hosted/rate-limit";
 import { UPLOAD_PAGE, UPLOAD_PAGE_HEADERS, UPLOAD_PAGE_PATH } from "../cloud-upload-page";
 
 type Row = { text: string; again: boolean; on: string[]; fields?: string[] };
@@ -461,6 +462,32 @@ describe("the script of the upload page", () => {
     });
 
     assert.deepEqual(page.shown, [UNKNOWN.text, SAVED.text]);
+  });
+
+  it("asks at most 14 times in a minute for one send, within the limit of its link", async () => {
+    let most = 0;
+    // The waits start again when a server answers, at a send, and when the last byte has arrived.
+    for (let away = 0; away <= 6; away += 1)
+      for (let arriving = 0; arriving <= 6; arriving += 1)
+        for (let saving = 0; saving <= 5; saving += 1) {
+          const { times } = await open(
+            [
+              ...Array<Reply>(away).fill({ away: UNKNOWN }),
+              READY,
+              ...Array<Reply>(arriving).fill(ARRIVING),
+              ...Array<Reply>(saving).fill(SAVING),
+              SAVED,
+            ],
+            { steps: [{ pick: PHOTO }, "send"] }
+          );
+          for (const start of times as number[])
+            most = Math.max(
+              most,
+              (times as number[]).filter((at) => at >= start && at <= start + 60).length
+            );
+        }
+    assert.equal(most, 14);
+    assert.ok(most < EXOMEM_RATE_LIMITS.uploadPagePass.limit);
   });
 
   it("counts a reply that never comes as lost", async () => {

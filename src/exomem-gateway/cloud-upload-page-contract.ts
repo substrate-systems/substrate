@@ -23,7 +23,6 @@ export const UPLOAD_PAGE_STATUS_PATH = contract.routes.status.path;
 const PREFIX = contract.token.prefix;
 const PASS_SHAPE = /^[a-z0-9]{1,320}$/;
 const SECRET_SHAPE = /^[0-9a-f]{64}$/;
-const CELL_TEXT_MAX_CHARS = 500;
 /** The sentence of `busy` says "in a minute". */
 const BUSY_RETRY_AFTER_SECONDS = "60";
 
@@ -39,6 +38,11 @@ export function uploadPageLimitText(bytes: number): string {
   return `${bytes} bytes`;
 }
 
+/** The row's own sentence, with the limit and the reason that it names. */
+function sentence(row: Row, limit: number, reason = contract.reasons.other): string {
+  return row.text.replace("{limit}", uploadPageLimitText(limit)).replace("{reason}", reason);
+}
+
 function respond(body: AnswerBody, status: number, retryAfter: string | null): Response {
   const headers = new Headers({ "cache-control": "no-store" });
   if (retryAfter !== null) headers.set("retry-after", retryAfter);
@@ -52,7 +56,7 @@ export function uploadPageOwnAnswer(
 ): Response {
   const [row] = rows(state, on);
   if (!row) throw new Error(`The upload page contract has no ${state} answer to a ${on}`);
-  const limit = row.fields?.includes("max_bytes") ? contract.gateway_max_bytes : undefined;
+  const limit = contract.gateway_max_bytes;
   const status =
     on === "send"
       ? Number(row.http)
@@ -62,10 +66,9 @@ export function uploadPageOwnAnswer(
   return respond(
     {
       state,
-      text:
-        limit === undefined ? row.text : row.text.replace("{limit}", uploadPageLimitText(limit)),
+      text: sentence(row, limit),
       again: row.again,
-      ...(limit === undefined ? {} : { max_bytes: limit }),
+      ...(row.fields?.includes("max_bytes") ? { max_bytes: limit } : {}),
     },
     status,
     row.header === "Retry-After" ? BUSY_RETRY_AFTER_SECONDS : null
@@ -93,7 +96,9 @@ function statusFits(state: string, on: UploadPageRoute, status: number): boolean
 
 /**
  * A cell's answer with the contract's fields and nothing else, or null when it breaks the contract.
- * The holder of a link may be anyone, so nothing else that a cell says goes out.
+ * The holder of a link may be anyone, and a cell may be hostile, so no sentence of a cell goes out:
+ * its text only chooses the reason that the contract's own sentence names. A text that is not the
+ * contract's changes nothing about the state, so a newer cell's wording never hides a saved file.
  */
 export function uploadPageCellAnswer(
   on: UploadPageRoute,
@@ -111,13 +116,21 @@ export function uploadPageCellAnswer(
   const { state, text, again, max_bytes } = value as Record<string, unknown>;
   if (typeof state !== "string" || typeof text !== "string" || typeof again !== "boolean")
     return null;
-  const [row] = rows(state, on);
-  if (!row || [...text].length > CELL_TEXT_MAX_CHARS || !statusFits(state, on, status)) return null;
-  const limited = max_bytes !== undefined;
-  if (limited && !(Number.isSafeInteger(max_bytes) && (max_bytes as number) > 0)) return null;
+  const allowed = rows(state, on);
+  const row = allowed.find((each) => each.again === again) ?? allowed[0];
+  if (!row || !statusFits(state, on, status)) return null;
+  const given = max_bytes !== undefined;
+  if (given && !(Number.isSafeInteger(max_bytes) && (max_bytes as number) > 0)) return null;
+  // A sentence that names a limit gets the gateway's own when the cell gave none.
+  const limit = given ? (max_bytes as number) : contract.gateway_max_bytes;
+  const own =
+    Object.values(contract.reasons)
+      .map((reason) => sentence(row, limit, reason))
+      .find((each) => each === text) ?? sentence(row, limit);
+  const limited = given || row.text.includes("{limit}");
   const wait = retryAfter !== null && /^\d{1,5}$/.test(retryAfter) ? retryAfter : null;
   return respond(
-    { state, text, again, ...(limited ? { max_bytes: max_bytes as number } : {}) },
+    { state, text: own, again: row.again, ...(limited ? { max_bytes: limit } : {}) },
     status,
     row.header === "Retry-After" ? (wait ?? BUSY_RETRY_AFTER_SECONDS) : null
   );
