@@ -69,7 +69,7 @@ When an owner session starts in a browser that the account does not know, the sy
 
 ### Requirement: The new-browser email says what happened and what to do
 
-The email SHALL name the kind of browser, the time with its offset from UTC, and the steps to take if it was somebody else. The steps SHALL be ones that the product offers to that account. The email MUST NOT contain a network address, a place, anything from the memory, a sign-in code or a link that signs in.
+The email SHALL name the kind of browser and the time with its offset from UTC. It SHALL tell every account the same steps, in this order: change the password of the mailbox, sign in and sign out everywhere, then sign in again and disconnect unknown apps. It SHALL offer a reply for help. The email MUST NOT contain a network address, a place, anything from the memory, a sign-in code or a link that signs in.
 
 #### Scenario: A browser with a known name
 
@@ -81,20 +81,10 @@ The email SHALL name the kind of browser, the time with its offset from UTC, and
 - **WHEN** the User-Agent holds a sentence and a web address instead of a browser
 - **THEN** the email says "a browser we could not name" and shows none of that text
 
-#### Scenario: An account without a passkey or an authenticator app
+#### Scenario: An account with a passkey
 
-- **WHEN** the email goes to an account without a factor
-- **THEN** it says to secure the mailbox, to add a passkey or an authenticator app, which signs out every other browser, and to disconnect unknown apps
-
-#### Scenario: An account with a recovery code
-
-- **WHEN** the email goes to an account with a factor and a recovery code
-- **THEN** it says to secure the mailbox and to recover with the recovery code, which signs out every browser and disconnects every app
-
-#### Scenario: An account with a factor and no recovery code
-
-- **WHEN** the email goes to an account with a factor and no recovery code
-- **THEN** it says to secure the mailbox, to remove every factor and add a new one, which signs out every other browser, and to disconnect unknown apps
+- **WHEN** the email goes to an account with a passkey or an authenticator app
+- **THEN** it holds the same steps as for every other account
 
 #### Scenario: The sign-in changes the account's time zone
 
@@ -118,7 +108,7 @@ The email's row SHALL be stored in the transaction that creates the session. The
 
 ### Requirement: New-browser emails are limited per account
 
-The system SHALL send an account at most three new-browser emails in any 24 hours and ten in any 30 days. The email that reaches a limit SHALL say so and name when the next one can come. The next email after that SHALL state how many other new browsers signed in since the last one.
+The system SHALL send an account at most three new-browser emails in any 24 hours and ten in any 30 days. The email that reaches a limit SHALL say so and name when the next one can come. The next email after that SHALL state how many other new browsers signed in since the last one. Forgetting a browser MUST NOT reset a limit.
 
 #### Scenario: The first strange sign-in
 
@@ -131,14 +121,64 @@ The system SHALL send an account at most three new-browser emails in any 24 hour
 - **THEN** three emails are sent, and the third names when the next one can come
 - **AND** the next email after that time counts the fourth browser
 
-### Requirement: A recovery or a finished reset forgets the other browsers
+#### Scenario: A limit after a sign-out everywhere
 
-When an owner recovers the account with a code, or finishes a sign-in reset, the system SHALL forget every known browser of the account except the one that does it. That browser SHALL get the new-browser email at the start of its owner session if the account did not know it.
+- **WHEN** an account got three of these emails within 24 hours and its owner signs out everywhere
+- **THEN** a new browser in the same 24 hours sends no fourth email
 
-#### Scenario: A stranger returns after a recovery
+### Requirement: Owners can sign out everywhere
 
-- **WHEN** a stranger's browser was known, the owner recovers the account, and that browser signs in again
+Settings in Home SHALL offer owners one action that ends every owner session of the account, the asking browser's included. In the same transaction it SHALL end every app approval that no app has used, every unused sign-in code, every second step in progress and a pending change of the email address. It SHALL ask for a confirmation first. Connected apps SHALL stay connected, and the screen SHALL say so and link to Apps.
+
+#### Scenario: A stranger is signed in
+
+- **WHEN** an owner signs out everywhere while a stranger's browser is signed in
+- **THEN** the stranger's next request gets no access
+- **AND** the owner's browser goes to the sign-in page
+
+#### Scenario: A stranger holds an unused code
+
+- **WHEN** a code was emailed before the owner signs out everywhere, and somebody enters it afterwards
+- **THEN** the code is refused
+
+#### Scenario: A sign-in at the same moment
+
+- **WHEN** a sign-in with an emailed code runs while the owner signs out everywhere
+- **THEN** the account has no live session from that code afterwards
+
+#### Scenario: A stranger asked to change the address
+
+- **WHEN** a change of the email address is pending and the owner signs out everywhere
+- **THEN** its confirmation link changes nothing
+
+#### Scenario: Connected apps
+
+- **WHEN** an owner signs out everywhere
+- **THEN** every connected app keeps its access until the owner disconnects it
+
+#### Scenario: The request is not the owner's
+
+- **WHEN** the request lacks the session's CSRF value, comes from another origin, or comes from a reviewer
+- **THEN** it is refused and no session ends
+
+#### Scenario: The action fails
+
+- **WHEN** an error occurs while the action runs
+- **THEN** nothing has ended, and Home says that it did not finish
+
+### Requirement: Signing out everywhere forgets the other browsers
+
+When an owner signs out everywhere, recovers the account with a code, or finishes a sign-in reset, the system SHALL forget every known browser of the account except the one that asks. An account without a known browser MUST NOT get a silent first one after that.
+
+#### Scenario: The stranger comes back
+
+- **WHEN** a stranger's browser was known, the owner signs out everywhere, and that browser signs in again below the limits
 - **THEN** the owner gets a new-browser email
+
+#### Scenario: The owner comes back
+
+- **WHEN** an owner signs out everywhere in a known browser and signs in again in it
+- **THEN** no new-browser email is sent
 
 #### Scenario: A stranger finishes a reset
 

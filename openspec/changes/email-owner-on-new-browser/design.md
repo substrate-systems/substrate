@@ -1,59 +1,55 @@
 ## Context
 
-Seven places insert an owner session: the emailed code, the second step, a passkey, the end of a recovery, the end of a reset, and two invitation admissions. Each one holds the account's row lock, or creates the account, in the transaction that inserts the session. Each of their routes already sets the session cookies.
+Seven places insert an owner session: the emailed code, the second step, a passkey, the end of a recovery, the end of a reset, and two invitation admissions. Each holds the account's row lock, or creates the account, in the transaction that inserts the session.
 
-The site has a sign-in device cookie, `evermatter_sign_in_device`. It gives a returning browser its own budget of wrong codes. It cannot mark a known browser: sign-out clears it, each sign-in mints a new value, it names one account, and the database holds no record of it. Keeping it after sign-out would change who gets a budget. A second cookie leaves that protection alone.
+The cookie `evermatter_sign_in_device` gives a returning browser its own budget of wrong codes. It cannot mark a known browser: sign-out clears it, each sign-in mints a new value, and the database holds no record of it.
 
-Terms: a *known browser* is a browser whose token the account has on record. A *new browser* is any other. A *factor* is a passkey or the authenticator app.
+Terms: a *known browser* is one whose token the account has on record. A *new browser* is any other. A *factor* is a passkey or the authenticator app.
 
 ## Goals / Non-goals
 
-Goals: the owner learns of a stranger's first sign-in within minutes, from an email that tells them what to do. A person who signs in as usual gets nothing.
+Goals: the owner learns of a stranger's first sign-in within minutes and can end it from Home. A person who signs in as usual gets nothing.
 
-Non-goals: to recognise a browser without its cookie, to name a place, to judge whether a sign-in is suspicious, or to stop a sign-in.
+Non-goals: to recognise a browser without its cookie, to name a place, to judge whether a sign-in is suspicious, or to stop one.
 
 ## Decisions
 
 ### 1. The token and its cookie
 
-The cookie `evermatter_known_browser` holds 32 random bytes. It is HttpOnly, Secure in production, SameSite=Lax, and has the path `/`. It lasts 400 days, the longest that Chrome allows, and each sign-in renews it. Sign-out does not clear it. It has no `__Host-` prefix, because none of the site's cookies has one.
+The cookie `evermatter_known_browser` holds 32 random bytes. It is HttpOnly, Secure in production, SameSite=Lax, and has the path `/`. It lasts 400 days, and each sign-in renews it. No sign-out clears it. It has no `__Host-` prefix, because none of the site's cookies has one.
 
-One browser has one token for every account. The stored digest is SHA-256 over a fixed label, the account ID and the token, so the rows of two accounts that share a browser cannot be linked. The token has 256 random bits, so the digest needs no key.
+The stored digest is SHA-256 over a fixed label, the account ID and the token. So the rows of two accounts that share a browser cannot be linked.
 
 A malformed cookie counts as absent. A caller who sends a token of their own choice gains nothing: it is unknown until their own sign-in succeeds, and that sign-in sends the email.
 
 ### 2. What the database keeps
 
-`exomem_known_browsers` holds, per account and browser: the digest, the time of the first and the latest sign-in, and whether its email was sent, held back or not needed. It holds no browser name, User-Agent or network address.
+`exomem_known_browsers` holds, per account and browser: the digest, the times of the first and the latest sign-in, and whether its email was sent, held back or not needed.
 
-`exomem_tenants.browsers_known_since` is set once, when the account's first browser becomes known. It decides whether a browser is the account's first. A count of rows cannot decide that, because rows are deleted later and an old account would then get a second silent first browser.
+`exomem_tenants.browsers_known_since` is set once, when the account's first browser becomes known. It decides whether a browser is the first. A count of rows cannot decide that: rows are deleted later, and the account would then get a second silent first browser.
 
 ### 3. One function, in the session's transaction
 
-One function in `known-browsers.ts` runs after each of the seven inserts. In the usual case it is one update that finds the row and renews its time. Otherwise it adds the row, decides about the email and queues it. The account's row lock serialises two sign-ins, so only one can be the first browser and the limits count correctly.
+One function runs after each of the seven inserts. Usually it is one update that finds the row and renews its time. Otherwise it adds the row, decides about the email and queues it. The account's row lock serialises two sign-ins, so only one can be the first browser and the limits count correctly.
 
-**The email's row stands in the same transaction as the session.** The session and the row are then stored together, and a crash after the commit loses nothing. The function runs inside a savepoint. An error there rolls back to the savepoint, logs an event without content, and the sign-in goes on. Rejected: a second transaction after the sign-in, because a failure between the two would lose the warning without a trace.
+The email's row stands in the same transaction as the session, so a crash between the two cannot lose the warning. The function runs inside a savepoint. An error there rolls back to the savepoint and logs an event without content, and the sign-in goes on. The browser then stays unknown until its next sign-in.
 
-The route sets the cookie at every sign-in, also after an error. The browser then stays unknown until its next sign-in, which sends the email unless the account still has no known browser.
-
-The answer never waits for the mail provider. `dispatchQueuedEmailsSoon` sends after the response, and the delivery job sends whatever that missed.
+The answer never waits for the mail provider: `dispatchQueuedEmailsSoon` sends after the response, and the delivery job sends whatever that missed.
 
 ### 4. Who gets no email
 
-- The account's first browser. For a new account this is the browser that signs up.
-- A browser that is signed in at the release. Home reads the account route at each page load. When the cookie is absent and the session is older than `browsers_known_since`, or that column is empty, the route makes the browser known and sets the cookie. Once the column is set, every later session starts at or after that time, so a copied cookie of such a session adds nothing. With the cookie present the route does no extra work; without it, one read by key. Sessions last seven days, so this path is removed after that.
-- Reviewer accounts and reviewer sessions. Operator requests carry a token and make no owner session.
-- Connecting an app from a known browser, which makes no session. When an app opens the sign-in in a window with its own cookies, that window is a new browser and sends the email.
+- The account's first browser. For a new account this is the one that signs up.
+- A browser that is signed in at the release. Home reads the account route at each page load. Without the cookie, the route makes the browser known if `browsers_known_since` is empty or later than the start of the session. The start of the session is then the time of its first and latest sign-in. No session that starts after the first known browser passes that check. Sessions last seven days, so this path is removed after that.
+- Reviewer accounts and reviewer sessions. Operator requests make no owner session.
+- Connecting an app from a known browser, which makes no session. An app that opens the sign-in in a window with its own cookies does send the email.
 
 ### 5. The email
 
-The recipient is the account's address at the time of the sign-in, as for `sign_in_factor_notice`. A stranger who then changes the address cannot redirect the warning. The row expires after seven days.
+The recipient is the account's address at the time of the sign-in. A stranger who then changes the address cannot redirect the warning. The row expires after seven days.
 
-The time is shown in the time zone that the account had before this sign-in, with its offset written out. The emailed-code sign-in and the invitation can overwrite the account's time zone with the browser's. Read afterwards, it would be the stranger's.
+The time is shown in the time zone that the account had before this sign-in, with its offset. A sign-in can overwrite that zone with the browser's, which would be the stranger's.
 
-`bowser` names the browser and the system from the User-Agent, of which at most 512 characters are read. Only names from the library's own lists are used. Its fallback copies text from the User-Agent, so a stranger could otherwise write a sentence or an address into our email. The names are approximate: a tablet can call itself a Mac, and some browsers call themselves Chrome.
-
-The remedy depends on the account, read when the email is sent.
+`bowser` names the browser and the system from the first 512 characters of the User-Agent. Only names from the library's own lists are used. Its fallback copies text from the User-Agent, so a stranger could otherwise write into our email. The names are approximate: a tablet can call itself a Mac, and some browsers call themselves Chrome.
 
 > **New sign-in to your Evermatter**
 >
@@ -61,71 +57,114 @@ The remedy depends on the account, read when the email is sent.
 >
 > If this was you, you don’t need to do anything.
 >
-> *Without a factor:*
-> If it wasn’t you, change the password of this mailbox first, because our sign-in codes come here. Then open Home and go to Settings, then Sign-in. Add a passkey or an authenticator app: that signs out every other browser. Under Apps, disconnect every app you don’t know.
+> If it wasn’t you:
 >
-> *With a factor and a recovery code:*
-> If it wasn’t you, change the password of this mailbox first, because our sign-in codes come here. Then sign out and sign in again with your email. At the second step, choose “Lost your passkey or authenticator app?” and recover with your recovery code. That signs out every browser and removes every passkey, the authenticator app and every app connection. Then add a new passkey.
+> 1. Change the password of this mailbox, because our sign-in codes come here.
+> 2. Open Home and sign in. In Settings, choose “Sign out everywhere”.
+> 3. Sign in again. Under Apps, disconnect every app you don’t know.
 >
-> *With a factor and no recovery code:*
-> If it wasn’t you, change the password of this mailbox first, because our sign-in codes come here. Then open Home and go to Settings, then Sign-in. Remove every passkey and the authenticator app, then add a new passkey: that signs out every other browser. Under Apps, disconnect every app you don’t know.
+> Or reply to this email.
 >
 > [Open Home]
 >
-> We send this when a browser signs in to your account for the first time. If you need help, reply to this email.
+> We send this when a browser signs in to your account for the first time.
 
-For an unknown browser the first sentence starts "A browser we could not name signed in". The link opens Home's plain address. It carries no token and signs nobody in.
+An unknown browser is "A browser we could not name". The link opens Home's plain address and signs nobody in.
 
-### 6. What the product offers a person today
+**Why this order.** Each step closes the way back that would undo the next one:
 
-- *Without a factor*, the steps above are complete. Adding the first factor ends every other session and every app approval that is not yet used. Apps that are already connected stay until the person disconnects them.
-- *With a factor and a recovery code*, a recovery ends everything at once. It is a hard step: the person connects every app again.
-- *With a factor and no recovery code*, the person removes every factor and adds one again. The new one counts as a first factor and ends every other session. Removing a factor alone ends no session. Between the two steps the account has no factor, and the stranger's session is still live. Adding a factor then needs a code from the mailbox, which is why the email puts the mailbox first. Under the tenant lock the last unlock method cannot be removed, so this way can be closed there.
+- The mailbox comes first. A stranger who still reads it can sign in again right after step 2.
+- Signing out comes before the apps. Approving an app needs only a live session, so a stranger who is still signed in could connect one again.
+- Step 2 ends this browser's session too, so the person signs in a second time.
 
-No action signs out the other browsers by itself. Without the steps above, a session ends seven days after it started. A "Sign out other browsers" action in Home would replace the hard steps. It is a change of its own, and the email gets shorter when it exists.
+The order is the same for an account with a factor; its owner also passes the second step at each sign-in. The steps do not remove a passkey that the stranger added. The existing notice of that passkey tells the owner to check the passkeys.
 
-### 7. The limits
+### 6. Sign out everywhere
 
-An account gets at most three of these emails in any 24 hours and ten in any 30 days. Within the limits each email goes out at once, so the first strange sign-in is told at once unless the account used up a limit before it. A sign-in over a limit makes its browser known and is marked as held back.
+It is the last row of "Account" in Settings. "Sign out" itself stands at the foot of every page of Home. The row asks once more before it acts, in the same way as "Disconnect":
 
-The email that reaches a limit adds: "This is the third of these emails in 24 hours. The next one can come after 15 October, 09:20 (GMT+3)." The one for 30 days adds that clearing cookies makes a browser new each time. The first email after a pause adds how many other new browsers signed in since the last email.
+| State | Title | Line | Buttons |
+| --- | --- | --- | --- |
+| At rest | Sign out everywhere | Every browser, this one too | Sign out |
+| Asking | Sign out everywhere? | You’ll need to sign in again. Your apps stay connected: check them under Apps. | Cancel, Sign out |
+| Failed | Sign out everywhere? | That didn’t finish. Try again in a minute. | Cancel, Sign out |
 
-Three in a day covers a person who sets up a computer, a phone and a tablet. Ten in 30 days is for a person who clears cookies at every visit: without it they get an email at each visit. Their price is a pause of up to four weeks, which the tenth email announces.
+"Apps" in that line is a link. Afterwards Home goes to the sign-in page.
 
-Rejected: one email per kind of browser. A stranger with the same kind as the owner would stay hidden, and the kind would have to be stored.
+`revokeTenantSessions` is not enough. It ends the stored sessions, without the account's row lock. It leaves out:
 
-### 8. Forgetting
+- a sign-in or an app approval that runs at the same moment and commits just after it;
+- an app approval that the app has not used, valid for 5 minutes;
+- an emailed code that nobody has used, valid for 15 minutes;
+- a second step in progress, valid for 10 minutes;
+- a pending change of the email address, valid for 15 minutes. Its link needs no session, and it would move the account to the stranger's address.
 
-- A recovery and a finished reset delete the account's rows, except the one of the browser that does it. They also set `browsers_known_since` when it is empty, so the browser that finishes cannot count as a silent first one. A stranger's browser that was announced once is then new again.
-- A first factor deletes nothing. It ends the other sessions, and the other browsers now need the factor. Deleting the rows would email everyone who adds a passkey once for each of their other devices.
-- A browser that has not signed in for 400 days is deleted by the reconcile job, in bounded steps.
-- An account keeps at most 50 browsers. A further one removes the browser that signed in longest ago, except a row that still counts towards a limit.
-- Account deletion deletes the rows and empties the column.
+The new function ends all of these in one transaction, under the row lock. For the sessions and the approvals it reuses what the first factor runs, `keepOnlySession`, and keeps none. It raises `magic_link_generation`, which voids every unused code. It deletes the pending second steps and the pending change of address, as a recovery does.
+
+The route needs a live owner session, the same origin and the CSRF value. It needs no code and no factor, because it only takes access away. It is not for reviewers. The answer clears the session cookies and the sign-in device cookie, as sign-out does, and keeps the known-browser cookie.
+
+Connected apps stay, because each takes work to connect again. Apps lists them with "Disconnect".
+
+### 7. Forgetting
+
+"Sign out everywhere", a recovery and a finished reset forget every known browser of the account except the one that asks. They also set `browsers_known_since` if it is empty, so nobody can become a silent first browser afterwards.
+
+- The stranger's browser was announced once and is known. If it stayed known, its return would be silent, just after the owner acted on the warning.
+- The asking browser keeps its cookie and its row, so the owner's next sign-in there sends no email.
+- The price: each other browser of the owner sends one email at its next sign-in. Those emails count towards the limits.
+
+A first factor forgets nothing: everyone who adds a passkey would get an email for each other device.
+
+A row is also deleted after 400 days without a sign-in, by the reconcile job in bounded steps, and at account deletion. An account keeps at most 50 rows; a further one replaces the browser that signed in longest ago.
+
+### 8. The limits
+
+An account gets at most three of these emails in any 24 hours and ten in any 30 days. Below the limits each email goes out at once. A sign-in over a limit makes its browser known and is marked as held back.
+
+The limits count the emails in the outbox, whose rows stay when a browser is forgotten. So nobody can reset them with "Sign out everywhere".
+
+The email that reaches a limit adds: "This is the third of these emails in 24 hours. The next one can come after 15 October, 09:20 (GMT+3)." The one for 30 days adds that clearing cookies makes a browser new each time. The first email after a pause says how many other new browsers signed in since the last email, without those forgotten in between.
+
+Three in a day covers a computer, a phone and a tablet. Ten in 30 days is for a person who clears cookies at every visit. Both numbers are a judgement.
+
+Rejected: one email per kind of browser. A stranger with the owner's kind would stay hidden.
+
+### 9. The privacy page
+
+These words go live together with the email. In "Account and authorization data", the first sentence becomes:
+
+> Email address, invitation and consent state, client registration metadata, session and OAuth token digests, a record of each browser that signed in to your account, and account status. The record of a browser holds a digest, the times of its first and last sign-in, and whether we sent you an email about it. We use it only to tell you when a new browser signs in. The digest comes from a random cookie that stays in your browser after you sign out, for up to 400 days after your last sign-in there. The record does not hold the browser’s name. The email does, so our queue holds the name until we send the email or stop trying. After that we keep the email like every other email we send you.
+
+"Retention, export, and deletion" gets:
+
+> We delete the record of a browser when it has not signed in for 400 days, and every record when your account is deleted.
 
 ## What stays uncovered
 
-- An existing account where the stranger signs in after the release before the owner signs in or opens Home: the stranger's browser becomes known silently. So does the browser of a stranger who is signed in at the release.
-- A browser that was announced once stays known until a recovery or a reset. Its later sign-ins send nothing.
+- An existing account where the stranger signs in after the release before the owner signs in or opens Home: the stranger's browser becomes known silently. So does a stranger's browser that is signed in at the release.
+- A browser that was announced once sends nothing at its later sign-ins, until it is forgotten.
+- A stranger who chooses "Sign out everywhere" keeps their own browser known. The owner notices the sign-out.
 - A copied session cookie, which involves no sign-in, and a stranger who uses the owner's own browser.
-- A stranger who reads the mailbox and deletes the email before the owner sees it. There is no second channel in this change.
-- A stranger who adds the account's first passkey or authenticator app right after the sign-in. That ends the owner's sessions, and the owner cannot pass the second step. The existing factor notice says that we cannot undo this yet. Help then comes only by a reply to the email.
+- A stranger who deletes the email from the mailbox.
+- A stranger who has already changed the account's address, or added its first factor where that is offered. The owner cannot sign in then, and only a reply to the email helps.
 - A stranger who signs in during a pause. The next email counts that browser.
+- An account before its first payment has no Settings page, so step 2 does not exist there. It has no memory to read yet.
+- An access-log code outlives every session by design. It opens the log, not the memory.
 
 ## Load
 
-The target is 10,000 accounts. With two browsers each and a seven-day session, that is about 20,000 sign-ins a week, or two a minute. The table holds at most 500,000 small rows. Every statement of a sign-in finds its rows through the account's index and reads at most 50.
+The target is 10,000 accounts. With two browsers each and a seven-day session, that is about 20,000 sign-ins a week, or two a minute. The table holds at most 500,000 small rows, and each statement of a sign-in reads at most 50 of them through the account's index.
 
-A sign-in from a known browser runs three short statements more, and one from a new browser about eight. The budget is 50 ms at the 95th percentile. The account route gains nothing when the cookie is present.
+A known browser adds three short statements to a sign-in, a new one about nine. The budget is 50 ms at the 95th percentile. The account route gains nothing when the cookie is present. "Sign out everywhere" runs about seven short statements on one account.
 
 ## Migration and undo
 
 The migration runs before the new code. It adds one table and one empty column, and replaces the outbox's kind check with `NOT VALID`, under a five-second lock limit. The code before it ignores all three. A sign-in that the old version still serves during the release sends no email.
 
-To undo it, deploy the previous version. Sign-ins work as before, and the rows and cookies stay unused. An email that is still queued then fails as an unknown kind, because the old code cannot render it.
+To undo it, deploy the previous version. Sign-ins work as before, and the rows and cookies stay unused. An email that is still queued then fails as an unknown kind. The privacy page goes back with it.
 
 ## Risks
 
-- **False alarms.** A private window, cleared cookies and a new device are new browsers. So is a second device that was signed out at the release: it sends one email at its next sign-in. The email therefore starts with "If this was you, you don’t need to do anything".
-- **Lookalike emails.** A forged copy could link to a false Home. The factor notices have the same risk today. The text names the path in Home, so a person can go there without the link.
-- **The factor switch.** The step "Add a passkey" exists only while `EXOMEM_SIGN_IN_FACTORS` is on. Check it before the release.
-- **The daily sign-in proof** stops at any site email without a code. It must skip this one. Its test account reaches the limit of ten, so the proof cannot expect the email every day.
+- **False alarms.** A private window, cleared cookies and a new device are new browsers. So is a second device that was signed out at the release. The email therefore starts with "If this was you, you don’t need to do anything".
+- **Lookalike emails.** A forged copy could link to a false Home. The text names the path in Home, so a person can go there without the link.
+- **The daily sign-in proof** stops at any site email without a code, so it must skip this one. Its test account reaches the limit of ten, so the proof cannot expect the email every day.
