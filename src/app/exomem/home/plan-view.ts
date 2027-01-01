@@ -24,6 +24,8 @@ export type PlanItem = {
   when: string;
   from: string | null;
   to: string | null;
+  /** The first last day of the item, its window's end or its deadline. It orders what has to end. */
+  last: string | null;
   /** Its status is the memory's own word, so Home cannot tell whether it is finished. */
   unsure: boolean;
 };
@@ -72,6 +74,7 @@ export function planItem(row: Row, today: string): PlanItem {
     // Only the window has a length. Without one, the deadline is a day of its own.
     from: from ?? (end ? null : due),
     to: end ?? from ?? due,
+    last: first,
     unsure,
   });
   // An area only gathers items. It has no state, and nobody finishes it.
@@ -103,8 +106,8 @@ const weight = ({ row }: PlanItem) => {
   return at < 0 ? PRIORITIES.length : at;
 };
 /** What is under way ends; what is to come begins. */
-const sorted = ({ standing, from, to }: PlanItem) =>
-  (standing === "next" ? (from ?? to) : (to ?? from)) ?? "9999";
+const sorted = ({ standing, from, last }: PlanItem) =>
+  (standing === "next" ? (from ?? last) : (last ?? from)) ?? "9999";
 
 export function planOf(rows: readonly Row[], today: string): Plan {
   const plan = Object.fromEntries(PLAN_GROUPS.map(([key]) => [key, []])) as unknown as Plan;
@@ -123,7 +126,7 @@ export function planOf(rows: readonly Row[], today: string): Plan {
 /** The one item that a plan waits for. */
 export const nextItem = (plan: Plan): PlanItem | null =>
   plan.late[0] ??
-  plan.now.find(({ to, unsure }) => to && !unsure) ??
+  plan.now.find(({ last, unsure }) => last && !unsure) ??
   plan.next[0] ??
   plan.now.find(({ unsure }) => !unsure) ??
   plan.wait[0] ??

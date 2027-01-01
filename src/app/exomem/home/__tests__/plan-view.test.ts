@@ -102,6 +102,18 @@ it("a plan is read by date, then by weight, and names the one thing that comes n
   assert.equal(nextItem(plan)?.title, "Sooner");
   assert.equal(planWords(plan), "1 under way, 4 to come, 1 idea");
   assert.equal(nextItem(planOf([], TODAY)), null);
+  // A start is not an end, so work that runs on without one never hides what has to end.
+  const running = item("Runs on", { status: "active", window_start: "2026-01-01" });
+  const ending = item("Ends", { status: "active", window_end: "2026-10-13" });
+  assert.equal(nextItem(planOf([running, ending], TODAY))?.title, "Ends");
+  const late = planOf(
+    [
+      item("Less late", { window_start: "2026-01-01", due: "2026-10-10" }),
+      item("More late", { due: "2026-10-01" }),
+    ],
+    TODAY
+  );
+  assert.equal(nextItem(late)?.title, "More late");
 });
 
 it("items stand once under the goal that they serve, also when they close a circle", () => {
@@ -127,4 +139,44 @@ it("items stand once under the goal that they serve, also when they close a circ
     alone.map(({ title }) => title),
     ["Paint", "Lost"]
   );
+});
+
+// One day did four jobs here once: late, the words, the line and the order. Every mix of days, for
+// every state, so that no correction of one of them moves another.
+it("keeps a window, a deadline and what is late apart, for every mix of days", () => {
+  const some = ["2026-10-02", "2026-10-11", TODAY, "2026-10-13", "2026-10-20"];
+  const maybe = [undefined, ...some];
+  const states = ["planned", "active", "waiting", "blocked", "candidate", "completed", "cancelled"];
+  let seen = 0;
+  for (const status of states)
+    for (const start of maybe)
+      for (const end of maybe)
+        for (const due of maybe) {
+          if (start && end && start > end) continue;
+          const values = { status, window_start: start, window_end: end, due };
+          const name = JSON.stringify(values);
+          const { standing, when, from, to, last } = planItem(item("Kite", values), TODAY);
+          const first = [end, due].filter((day) => day !== undefined).sort()[0];
+          assert.equal(last, first ?? null, name);
+          const open = !["completed", "cancelled"].includes(status);
+          assert.equal(standing === "late", open && first !== undefined && first < TODAY, name);
+          // The line: a length only between the two days of a window, and a point everywhere else.
+          assert.equal(from, start ?? (end ? null : (due ?? null)), name);
+          assert.equal(to, end ?? start ?? due ?? null, name);
+          // The words: a deadline is only ever "by".
+          if (due && !start && !end) assert.doesNotMatch(when, /until|to /, name);
+          if (["now", "next"].includes(standing) && due)
+            assert.equal(
+              /\bby /.test(when),
+              due !== end || (standing === "next" && !start),
+              name + when
+            );
+          assert.equal(
+            / to /.test(when),
+            standing === "next" && Boolean(start && end && start !== end),
+            name
+          );
+          seen += 1;
+        }
+  assert.ok(seen > 1000);
 });
