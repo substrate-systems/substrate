@@ -12,6 +12,7 @@ import {
   requestDeletion,
   setAppContext,
   SignedOutError,
+  signOutEverywhere,
   writeLevel,
 } from "./home-api";
 import type { DeleteStep } from "./home-dialogs";
@@ -104,6 +105,12 @@ export function useHomeActions(reads: ReturnType<typeof useHomeReads>, goToSignI
     }
   }
 
+  async function onSignOutEverywhere(): Promise<boolean> {
+    const done = await signOutEverywhere().catch(() => false);
+    if (done) goToSignIn();
+    return done;
+  }
+
   async function onContext(app: HomeApp, context: LevelContext): Promise<boolean> {
     try {
       const result = await setAppContext(app.id, context);
@@ -170,6 +177,7 @@ export function useHomeActions(reads: ReturnType<typeof useHomeReads>, goToSignI
     onLevel,
     onContext,
     onDisconnect,
+    onSignOutEverywhere,
     billingBusy,
     onBilling,
     deletion: {

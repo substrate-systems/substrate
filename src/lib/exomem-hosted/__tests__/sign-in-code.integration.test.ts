@@ -23,6 +23,7 @@ import {
 } from "../rate-limit";
 import { generateExternalToken, signInCodeForTokenDigest, tokenDigest } from "../security";
 import { mintSignInDeviceCookie } from "../sign-in-device";
+import { signOutEverywhere } from "../sign-out-everywhere";
 import { unlockSignInCodes } from "../sign-in-unlock";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 import { testBrowser } from "./signing-in-browser";
@@ -504,5 +505,87 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
       ok: false,
       stage: "no_live_link",
     });
+  });
+
+  describe("sign out everywhere", () => {
+    async function signedIn() {
+      const digest = randomBytes(32);
+      await pool.query(
+        `INSERT INTO exomem_sessions (user_id, tenant_id, session_digest, csrf_digest, expires_at, authenticated_at, auth_methods)
+         VALUES ($1, $2, $3, $4, now() + interval '1 hour', now(), ARRAY['email_code'])`,
+        [USER, TENANT, digest, randomBytes(32)]
+      );
+      const session = await findExomemSessionByDigest(digest);
+      assert.ok(session);
+      return session;
+    }
+
+    async function liveSessions(): Promise<number> {
+      const { rows } = await pool.query<{ n: number }>(
+        "SELECT count(*)::int AS n FROM exomem_sessions WHERE revoked_at IS NULL"
+      );
+      return rows[0]!.n;
+    }
+
+    it("makes a code that was sent before it worthless", async () => {
+      const challenge = generateExternalToken();
+      const link = await sendLink({ digestByte: 0x60, challenge });
+      await signOutEverywhere(await signedIn(), testBrowser());
+      assert.equal((await redeem({ code: link.code, browserChallenge: challenge })).ok, false);
+      assert.equal(await liveSessions(), 0);
+    });
+
+    // Catches an end of sessions that reads them before it holds the account: a code that is
+    // redeemed in between would leave its session alive.
+    for (const first of ["the code", "the sign-out"] as const) {
+      it(`leaves no session when a code is redeemed at the same moment, with ${first} first`, async () => {
+        const challenge = generateExternalToken();
+        const link = await sendLink({ digestByte: 0x61, challenge });
+        const session = await signedIn();
+        const holder = await pool.connect();
+        const running: Promise<unknown>[] = [];
+        try {
+          await holder.query("BEGIN");
+          await holder.query("SELECT 1 FROM exomem_tenants WHERE id = $1 FOR UPDATE", [TENANT]);
+          const { rows } = await holder.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+          const holderPid = rows[0]!.pid;
+          const queued = async (count: number) => {
+            for (let waited = 0; ; waited += 20) {
+              const blocked = await pool.query<{ n: number }>(
+                `WITH RECURSIVE blocked(pid) AS (
+                   SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))
+                   UNION
+                   SELECT activity.pid FROM pg_stat_activity AS activity
+                   JOIN blocked ON blocked.pid = ANY(pg_blocking_pids(activity.pid))
+                 )
+                 SELECT count(*)::int AS n FROM blocked`,
+                [holderPid]
+              );
+              if (blocked.rows[0]!.n === count) return;
+              assert.ok(waited < 10_000, `${count} wait for the account`);
+              await new Promise((done) => setTimeout(done, 20));
+            }
+          };
+          const code: { ok?: boolean } = {};
+          const redeemIt = async () => {
+            code.ok = (await redeem({ code: link.code, browserChallenge: challenge })).ok;
+          };
+          const signOut = () => signOutEverywhere(session, testBrowser());
+          for (const step of first === "the code" ? [redeemIt, signOut] : [signOut, redeemIt]) {
+            running.push(step());
+            await queued(running.length);
+          }
+          await holder.query("COMMIT");
+          await Promise.all(running);
+
+          assert.equal(code.ok, first === "the code");
+          assert.equal(await liveSessions(), 0);
+        } finally {
+          // Closing the connection frees whatever still waits.
+          holder.release(true);
+          await Promise.allSettled(running);
+        }
+      });
+    }
   });
 });

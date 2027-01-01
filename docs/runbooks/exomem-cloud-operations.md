@@ -1223,8 +1223,9 @@ each day and the address's start budget each hour. That holds out every
 browser without a valid device cookie for the account: one that never signed
 in, such as a new phone or a newly added assistant's sign-in window, one that
 signed out or signed in to another account since, and one last signed in more
-than 400 days ago. Each of the stranger's requests emails the owner a code the
-owner did not ask for. Nothing automatic can tell the owner from the stranger, so the
+than 400 days ago. "Sign out everywhere" keeps that cookie in the browser that
+asks, so the owner can sign in there again. Each of the stranger's requests
+emails the owner a code the owner did not ask for. Nothing automatic can tell the owner from the stranger, so the
 person asks for the unlock. After codes from two of their emails were refused,
 the code step links them to support.
 
@@ -1446,6 +1447,46 @@ already signed in keep working.
 The #414 release changes the email of an account without a factor with the
 session alone. Later builds ask such an account for a code from its current
 address first.
+
+### Sign-ins from a new browser
+
+Each owner sign-in looks for the browser among the account's recorded browsers
+(`recorded-browsers.ts`, table `exomem_recorded_browsers`). A browser that is
+not among them is recorded, and the owner gets the email `new_browser_sign_in`.
+The OpenSpec change `email-owner-on-new-browser` holds the design.
+
+- An account gets at most three of these emails in 24 hours at one address. The
+  next new browser queues one further email, due when the limit allows it. It
+  speaks for every other new browser until then.
+- An error in this check never stops a sign-in. It logs
+  `access.recorded_browser.failed`, and the browser's next sign-in tries again.
+- "Sign out everywhere" in Home's settings ends every owner session, every app
+  approval and emailed code not yet used, second steps in progress and a pending
+  change of the address. Connected apps stay. It forgets every other recorded
+  browser, and an email that waits for the limit still goes out.
+- A person who reports such a sign-in as not theirs follows the email's steps in
+  their order: mailbox, "Sign out everywhere", then apps. If they cannot sign in
+  any more, read the account's sign-in reset and address-change emails first.
+
+The daily production proof signs in with a new browser, so its test account gets
+one of these emails each day.
+
+To see what one account got, without the browser or the address:
+
+```sql
+SELECT state, due_at, updated_at
+FROM exomem_email_outbox
+WHERE tenant_id = $1 AND kind = 'new_browser_sign_in'
+ORDER BY due_at DESC;
+```
+
+Migration 0130 runs before the code. To roll back, deploy the version before:
+sign-ins work as before, and the rows and cookies stay unused. That version
+fails an email of this kind that is still queued.
+
+Until 400 days after the release, a browser that signed in before it proves that
+with its sign-in device cookie and is recorded without an email. After that,
+remove the rule and the column `exomem_tenants.device_cookie_counts_until`.
 
 ### Historical invitation cutover
 

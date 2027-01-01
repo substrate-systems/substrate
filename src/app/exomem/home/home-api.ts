@@ -819,3 +819,12 @@ export async function signOut(): Promise<boolean> {
     throw error;
   }
 }
+
+/**
+ * Ends every sign-in of the account. One that ended already throws: it ended none of the others, so
+ * it must not pass for done.
+ */
+export async function signOutEverywhere(): Promise<boolean> {
+  const { status } = await send("POST", "/api/evermatter/access/sign-out-everywhere", {});
+  return status >= 200 && status < 300;
+}
