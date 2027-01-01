@@ -11,6 +11,7 @@ import { KindIcon } from "./library-icon";
 import { changedOn, kindWord, libraryHref, pageHref, pageRef, shownTitle } from "./library-kinds";
 import { OutOfReach, StillLoading } from "./library-parts";
 import { useLibraryRead } from "./library-reads";
+import { importedText } from "./library-source";
 import styles from "./home-library.module.css";
 
 const LEFT_OUT = {
@@ -58,6 +59,10 @@ export default function OnePage({ id }: { id: string }) {
   const kind = (note.type === "entity" && note.kind) || note.type;
   const title = shownTitle(note.title);
   const day = changedOn(note.updated, clock);
+  const imported = note.leftOut === "all_but_excerpt" ? null : importedText(note.body);
+  const markdown = (body: string) => (
+    <NoteMarkdown body={body} title={note.title ?? title} onRead={open} />
+  );
   return (
     <>
       <PageHead page="library" title={title} through={through} />
@@ -71,8 +76,12 @@ export default function OnePage({ id }: { id: string }) {
         {note.notes && <NoteMarkdown body={note.notes} title={title} onRead={open} />}
         {note.leftOut === "all_but_excerpt" ? (
           <p>{note.body}</p>
+        ) : !imported ? (
+          markdown(note.body)
+        ) : imported.markdown ? (
+          markdown(imported.text)
         ) : (
-          <NoteMarkdown body={note.body} title={note.title ?? title} onRead={open} />
+          <p className={styles.original}>{imported.text}</p>
         )}
         {(note.leftOut || note.notesCut) && (
           <p className={styles.note}>
@@ -80,6 +89,12 @@ export default function OnePage({ id }: { id: string }) {
               ? LEFT_OUT[note.leftOut]
               : "The notes on this page are longer than shown."}
           </p>
+        )}
+        {imported && (
+          <details className={styles.note}>
+            <summary>About the original file</summary>
+            {markdown(imported.about)}
+          </details>
         )}
       </article>
     </>
