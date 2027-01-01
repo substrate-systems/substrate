@@ -177,6 +177,8 @@ export type ActivityFacts = {
   lastSave: ActivityEvent | null;
   since: string;
   /** The cell's clock minus the browser's, when the answer arrived. */
+  /** The memory's list also held what the owner read in Home. */
+  homeReads: boolean;
   cellOffsetMs: number;
 };
 
@@ -195,6 +197,7 @@ export function activityFacts(
     newest: activity.events[0] ?? null,
     lastSave: activity.events.find((event) => event.action === "saved") ?? null,
     since: activity.since,
+    homeReads: activity.home_reads === true,
     cellOffsetMs: Date.parse(activity.as_of) - receivedAt,
   };
 }
@@ -304,7 +307,8 @@ export function liveLine(
   return {
     // `since` is when the cell's call record became complete (on Cloud, when the cell
     // started), so it opens a window; it is not a past activity.
-    text: `On since ${shortDateTime(facts.since, clock.timeZone)} · no assistant activity yet`,
+    // The memory's list is short: the owner's own reading can have pushed an app's event out.
+    text: `On since ${shortDateTime(facts.since, clock.timeZone)}${facts.homeReads ? "" : " · no assistant activity yet"}`,
     key: "idle",
   };
 }

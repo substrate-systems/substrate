@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { LibraryPages } from "@/lib/exomem-hosted/cloud-library";
-import { FIRST_STEP, type Step, turned } from "../library-steps";
+import { FIRST_STEP, type Step, type Turned, turned } from "../library-steps";
 
 /** A memory server that answers 25 at a time and ranks 100 pages to one question. */
 function server(days: string[]) {
@@ -34,7 +34,8 @@ function readAll(days: string[], total: number | null = days.length) {
   let step: Step | null = FIRST_STEP;
   for (let turns = 0; step; turns += 1) {
     assert.ok(turns < 60, "the list comes to an end");
-    const page = turned(step, answer(step), { query: "", total });
+    const page: Turned = turned(step, answer(step), { query: "", total });
+    assert.equal(page.skip, page.hits.length === 0 && page.next !== null);
     if (step.before !== null) assert.equal(step.before, seen.length);
     seen.push(...page.hits.map(({ ref }) => ref));
     if (page.lacks) lacks.push(page.lacks);
@@ -60,6 +61,14 @@ it("a list goes past the 100 pages of one question, with each page once", () => 
   }
 });
 
+it("a day that began before the end of an answer is not shown twice", () => {
+  const spread = (length: number, from: number) => numbered(length).map((_, n) => day(from + n));
+  const days = [...spread(60, 0), ...Array(60).fill(day(60)), ...spread(50, 61)];
+  assert.deepEqual(readAll(days), { seen: numbered(170), lacks: [] });
+  const full = [day(0), ...Array(99).fill(day(1)), ...spread(30, 2)];
+  assert.deepEqual(readAll(full), { seen: numbered(130), lacks: [] });
+});
+
 it("says so when one day holds more than a question can list, and goes on behind it", () => {
   const days = [...Array(150).fill(day(0)), ...Array(20).fill(day(1))];
   const { seen, lacks } = readAll(days);
@@ -83,5 +92,6 @@ it("a search that ends early asks for a narrower phrase, and never goes on by da
     hits: found.hits,
     next: null,
     lacks: "narrower",
+    skip: false,
   });
 });

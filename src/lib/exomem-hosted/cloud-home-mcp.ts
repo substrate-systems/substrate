@@ -189,7 +189,11 @@ export type CloudHomeLiveLevels = {
 };
 export type CloudHomeLevelsView = CloudHomeLiveLevels | CloudHomeUnavailable;
 export type CloudHomeActivityView =
-  | ({ state: "live" } & z.infer<typeof ActivityPayload>)
+  | ({
+      state: "live";
+      /** The memory also lists what the owner read in Home, and the events here leave that out. */
+      home_reads?: true;
+    } & z.infer<typeof ActivityPayload>)
   | CloudHomeUnavailable;
 /** The releases the owner has not dismissed, newest first; none when nothing qualifies. */
 export type CloudHomeWhatsNewView =
@@ -927,9 +931,12 @@ async function readCloudHomeActivity(
   );
   if (read.state !== "live") return read;
   const own = await homeGrants(principal, read.value.events);
-  // What the owner reads in Home is not an app that recalls.
-  const events = read.value.events.filter(({ app_id }) => !app_id || !own.has(app_id));
-  return { state: "live", ...read.value, events };
+  // What the owner reads in Home is not an app that recalls. What they save there is a save.
+  const events = read.value.events.filter(
+    ({ app_id, action }) => action !== "recalled" || !app_id || !own.has(app_id)
+  );
+  const left = events.length < read.value.events.length;
+  return { state: "live", ...read.value, events, ...(left && { home_reads: true as const }) };
 }
 
 /** Home's own logins among the apps that these events name. */

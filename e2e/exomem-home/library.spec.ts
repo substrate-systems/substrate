@@ -175,15 +175,16 @@ test("one kind is read to its end, and a page opens and leads back", async ({ pa
 });
 
 test("a list goes on past the pages that one question gives", async ({ page }) => {
-  const pages = Array.from({ length: 130 }, (_, number) => ({
+  const pages = Array.from({ length: 170 }, (_, number) => ({
     id: `kettle.${1000 + number}`,
     type: "insight",
     title: `Kettle note ${number}`,
-    updated: day(number),
+    // Sixty of them on one day, which the end of the first hundred cuts.
+    updated: day(number < 60 ? number : Math.max(60, number - 59)),
     excerpt: "",
   }));
   const counted = LIBRARY["note-types"].entries.map((entry) =>
-    entry.key === "insight" ? { ...entry, count: 130 } : entry
+    entry.key === "insight" ? { ...entry, count: 170 } : entry
   );
   await open(page, {
     library: {
@@ -193,10 +194,10 @@ test("a list goes on past the pages that one question gives", async ({ page }) =
     },
   });
   await page.goto("/exomem/home/library/insight");
-  await expect(page.getByText("1 to 25 of 130")).toBeVisible();
+  await expect(page.getByText("1 to 25 of 170")).toBeVisible();
   const next = page.getByRole("button", { name: "Next page" });
   const shown: string[] = [];
-  for (let turns = 0; turns < 8; turns += 1) {
+  for (let turns = 0; turns < 12; turns += 1) {
     const titles = page.getByRole("region", { name: "Insights" }).getByText(/^Kettle note \d+/);
     await expect(titles.first()).toHaveText(`Kettle note ${shown.length}`);
     shown.push(...(await titles.allTextContents()));
@@ -204,7 +205,7 @@ test("a list goes on past the pages that one question gives", async ({ page }) =
     await next.click();
   }
   expect(shown).toEqual(pages.map(({ title }) => title));
-  await expect(page.getByText(/to 130 of 130/)).toBeVisible();
+  await expect(page.getByText(/to 170 of 170/)).toBeVisible();
 });
 
 test("a page of a list that fails leaves the way back", async ({ page }) => {

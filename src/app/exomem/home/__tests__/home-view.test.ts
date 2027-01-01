@@ -335,6 +335,8 @@ describe("the live line and the note count", () => {
       liveLine(facts, [], NONE, clock)?.text,
       "On since 12 Oct, 08:00 · no assistant activity yet"
     );
+    const read = activityFacts(activity({ events: [], home_reads: true }), NOW);
+    assert.equal(liveLine(read, [], NONE, clock)?.text, "On since 12 Oct, 08:00");
   });
 });
 

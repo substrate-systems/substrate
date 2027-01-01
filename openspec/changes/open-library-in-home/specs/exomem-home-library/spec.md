@@ -65,7 +65,7 @@ It SHALL say when it cannot show every page. It SHALL tell an empty list from a 
 #### Scenario: One day has more pages than one question lists
 
 - **WHEN** the pages of one day alone exceed what the server lists
-- **THEN** the list says that it does not show all of that day, and goes on with the day before
+- **THEN** the list says that it may not show all of that day, and goes on with the day before
 
 #### Scenario: A search finds more than one question lists
 
@@ -125,7 +125,13 @@ Home SHALL NOT show the reads that it makes for the owner as activity of an app.
 #### Scenario: The owner has just read in Library
 
 - **WHEN** the person returns from Library to Overview
-- **THEN** the activity there names only what the person's apps did
+- **THEN** the activity there names no read that Home made
+- **AND** it does not say that there was no activity when it left reads out and nothing else is listed
+
+#### Scenario: The owner has just saved in Home
+
+- **WHEN** the person saves a text in Home and opens Overview
+- **THEN** that save counts as the last save
 
 ### Requirement: A saved page opens from a list
 

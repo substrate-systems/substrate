@@ -32,8 +32,8 @@ A page is read by a memory address, a short id or a path. The server gives other
 
 ## What the owner's reading leaves behind
 
-The server records each read and lists it as activity of the login that made it. Home reads through a login of its own. Its activity list leaves out the events of that login, so Overview never says that an app recalled what the owner read in Home.
-The server's list holds 20 events, and Home's reads still take places in it. They join into one event a minute. Leaving them out on the server is a change there.
+The server records each read and lists it as activity of the login that made it. Home reads through a login of its own. Its activity list leaves out the reads of that login, so Overview never says that an app recalled what the owner read in Home. A save made in Home stays, because Overview names the last save from this list.
+The server's list holds 20 events, and Home's reads still take places in it. They join into one event a minute. They can push out an app's event, so when only Home's reads were there, Overview does not say that there was no activity. Leaving them out on the server is a change there.
 The server also counts an opened page as recently read, as it does for an app.
 
 ## Speed
@@ -55,17 +55,18 @@ The number of notes is the sum of its types, and only when every type is in the 
 ## What a list may claim
 
 A list is ordered by the last change. The server gives a mark for the next page and no number of pages, so the list shows the page it is on and the way to the next and the previous one.
-One question to the server lists at most 100 pages. The list then asks again for the pages up to the day where the last answer ended, and shows that day from its start, so no page is lost or repeated.
+One question to the server lists at most 100 pages. The list then asks again for the pages up to the day where the last answer ended, and leaves out what it has shown of that day, so no page is lost or repeated.
 When one day alone holds more than 100 pages, no question reaches the rest of that day. The list says so and goes on with the day before.
 A search has no order by day, so it ends at 100 matches and says that a narrower phrase finds more.
 A list ends when the server says that there are no more. When it ends below the memory's own count, or when a full answer does not say whether there are more, the list does not pass for complete.
+A page without a date stands last, and a question by day never gives it. A list with a count then says that more is saved; a list without one, such as a project's, cannot know.
 The marks of an incomplete answer are those of the viewer's search. A list never says that it is complete when one of them is present.
 
 ## Addresses
 
 Library, each kind and each page have an address of their own, so Back, reload and a link work.
 A page's address holds only its short id or its stored id. A page that the server names only by its path is shown in a list without a link. A phrase that the person searched for never becomes part of an address.
-The name of a topic, a project, a kind of entity or a kind that the memory added is made from the person's own words. It stands behind the `#` of the address. A browser does not send that part, so the name is in the person's own browser history and in no request or log. The words before the `#` are a fixed set.
+The name of a topic, a project, a kind of entity or a kind that the memory added is made from the person's own words. It stands behind the `#` of the address. A browser does not send that part, so the name is in the person's own browser history, and in no request's address and no log. The read of the list carries it in its body. The words before the `#` are a fixed set.
 
 ## Release
 

@@ -11,14 +11,18 @@ export type Step = {
   from: string | null;
   /** How many pages stand before this one, or null where that is not known. */
   before: number | null;
+  /** The pages that the list has shown of its last day, which the next question gives again. */
+  shown: { day: string; refs: readonly string[] } | null;
 };
-export const FIRST_STEP: Step = { from: null, before: 0 };
+export const FIRST_STEP: Step = { from: null, before: 0, shown: null };
 
 export type Turned = {
   hits: Hit[];
   next: Step | null;
   /** What the list does not hold, when it is known to lack something. */
   lacks: "narrower" | "rest" | { day: string } | null;
+  /** This answer held only pages that the list has shown, so the next one takes its place. */
+  skip: boolean;
 };
 
 const dayOf = (hit?: Hit): string | null =>
@@ -29,39 +33,39 @@ const dayBefore = (day: string): string =>
 /** What one answer shows, and where the list goes on. */
 export function turned(
   step: Step,
-  { hits, continuation, cutOff }: LibraryPages,
+  { hits: given, continuation, cutOff }: LibraryPages,
   { query, total }: { query: string; total: number | null }
 ): Turned {
-  const from = step.from ?? dayOf(hits[0]);
-  const after = (shown: Hit[]) => (step.before === null ? null : step.before + shown.length);
-  if (continuation)
-    return {
-      hits,
-      next: {
-        continuation,
-        ...(step.until && { until: step.until }),
-        from,
-        before: after(hits),
-      },
-      lacks: null,
-    };
-  if (!cutOff) {
-    const short = total !== null && !query && step.before !== null && after(hits)! < total;
-    return { hits, next: null, lacks: short ? "rest" : null };
-  }
-  if (query) return { hits, next: null, lacks: "narrower" };
-  const last = dayOf(hits.at(-1));
-  if (!last) return { hits, next: null, lacks: "rest" };
+  const hits = given.filter(({ ref }) => !step.shown?.refs.includes(ref));
+  const before = step.before === null ? null : step.before + hits.length;
+  const from = step.from ?? dayOf(given[0]);
+  const last = dayOf(given.at(-1));
+  const shown = last && {
+    day: last,
+    refs: [
+      ...(step.shown?.day === last ? step.shown.refs : []),
+      ...hits.filter((hit) => dayOf(hit) === last).map(({ ref }) => ref),
+    ],
+  };
+  const on = (next: Omit<Step, "before" | "shown">): Turned => ({
+    hits,
+    next: { ...next, before, shown: shown || null },
+    lacks: null,
+    skip: hits.length === 0,
+  });
+  const end = (lacks: Turned["lacks"]): Turned => ({ hits, next: null, lacks, skip: false });
+  if (continuation) return on({ continuation, ...(step.until && { until: step.until }), from });
+  if (!cutOff)
+    return end(total !== null && !query && before !== null && before < total ? "rest" : null);
+  if (query) return end("narrower");
+  if (!last) return end("rest");
   // One day filled the whole answer: no question by day reaches the rest of it.
   if (from === last)
     return {
       hits,
-      next: { until: dayBefore(last), from: null, before: null },
+      next: { until: dayBefore(last), from: null, before: null, shown: null },
       lacks: { day: last },
+      skip: false,
     };
-  // The next question gives all of the last day, so this page leaves that day to it.
-  const whole = hits.filter((hit) => dayOf(hit) !== last);
-  return whole.length > 0
-    ? { hits: whole, next: { until: last, from: null, before: after(whole) }, lacks: null }
-    : { hits, next: { until: last, from: null, before: null }, lacks: null };
+  return on({ until: last, from: null });
 }

@@ -1302,10 +1302,13 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
           browserRequest(alice, "GET", "/api/exomem/cloud/home/live"),
           { fetchCell: cell.fetchCell, env: ENV }
         );
-        return (await json(response)).events as { app_id: string }[];
+        return (await json(response)) as {
+          events: { app_id: string; action: string }[];
+          home_reads?: boolean;
+        };
       };
       // Home's first call makes its own login; the memory server names that one in its events.
-      await live();
+      assert.equal((await live()).home_reads, undefined);
       const { rows } = await pool.query("SELECT id FROM exomem_oauth_grants WHERE tenant_id = $1", [
         alice.tenantId,
       ]);
@@ -1318,10 +1321,17 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         items: 25,
         at: "2026-10-12T08:59:30Z",
       }));
+      // What the owner saves in Home stays: Overview names the last save from this list.
+      events.push({ ...(events[0] as object), action: "saved", items: 1 });
+      const answer = await live();
       assert.deepEqual(
-        (await live()).map(({ app_id }) => app_id),
-        [another]
+        answer.events.map(({ app_id, action }) => [app_id, action]),
+        [
+          [another, "recalled"],
+          [rows[0].id, "saved"],
+        ]
       );
+      assert.equal(answer.home_reads, true);
     });
 
     it("reports an older image as outdated and an unanswered call as unreachable, never as empty", async () => {

@@ -348,6 +348,8 @@ export function PageList({
   };
   const page = read.state === "live" ? turned(step, read.value, { query, total }) : null;
   const next = page?.next ?? null;
+  // React takes this up before it draws, so nobody sees a page without anything new.
+  if (page?.skip && next) setSteps([...steps.slice(0, -1), next]);
   const last = page && step.before !== null ? step.before + page.hits.length : null;
   const known = total !== null && last !== null && total >= last && !query;
   return (
@@ -372,7 +374,7 @@ export function PageList({
           partial={read.value.partial}
           look={look}
           folders={folders}
-          none={query ? "Nothing found." : empty}
+          none={query ? "Nothing found." : steps.length > 0 ? "That was the last page." : empty}
         />
       )}
       {(steps.length > 0 || next) && (
@@ -431,7 +433,7 @@ function LivePart({
             : lacks === "rest"
               ? "More is saved than this list can show. Find reaches the rest."
               : lacks
-                ? `More was changed ${onDay(lacks.day, clock)} than this list can show. Find reaches the rest.`
+                ? `This list may not show everything that was changed ${onDay(lacks.day, clock)}. Find reaches the rest.`
                 : ""}
       </p>
       {hits.length > 0 ? (
