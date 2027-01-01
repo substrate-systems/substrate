@@ -65,6 +65,8 @@
 .smallBars i {
   flex: 1;
   min-width: 2px;
+  /* One month alone is a bar, not a block over the whole card. */
+  max-width: 48px;
   border-radius: 2px;
   background: var(--exo-mark);
 }
@@ -426,17 +428,33 @@
 }
 
 .table {
-  width: 100%;
+  display: block;
   margin-top: 6px;
-  border-collapse: collapse;
-  table-layout: fixed;
+}
+
+.table :is(thead, tbody) {
+  display: block;
+}
+
+.table tr {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--all);
+  gap: 18px;
+  align-items: center;
+  min-height: 46px;
+  border-bottom: 1px solid var(--exo-rule);
+}
+
+.table thead tr {
+  min-height: 40px;
+  border-bottom-color: var(--exo-border-strong);
 }
 
 .table :is(th, td) {
-  height: 46px;
-  padding: 0 10px 0 0;
+  min-width: 0;
+  padding: 0;
   overflow: hidden;
-  border-bottom: 1px solid var(--exo-rule);
   color: var(--fg-secondary);
   font: 400 15px/21px var(--font-sans-exo);
   text-align: left;
@@ -444,20 +462,12 @@
   white-space: nowrap;
 }
 
-.table :is(th, td)[data-right] {
-  padding: 0 0 0 10px;
+.table :is(thead th, [data-right]) {
   font: 400 13px/20px var(--font-mono-exo);
+}
+
+.table [data-right] {
   text-align: right;
-}
-
-.table :is(th, td):first-child {
-  width: 36%;
-}
-
-.table thead :is(th) {
-  height: 40px;
-  border-bottom-color: var(--exo-border-strong);
-  font: 400 13px/20px var(--font-mono-exo);
 }
 
 .table thead button {
@@ -474,10 +484,6 @@
 
 .table thead [aria-sort] {
   color: var(--fg-primary);
-}
-
-.table tbody tr {
-  position: relative;
 }
 
 .table tbody th {
@@ -937,6 +943,10 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .table tr {
+    grid-template-columns: var(--four);
+  }
+
   .table :is(th, td):nth-child(n + 5) {
     display: none;
   }
@@ -1012,20 +1022,25 @@
     font-size: 15px;
   }
 
+  .table tr {
+    grid-template-columns: var(--three);
+    gap: 12px;
+  }
+
+  .table tbody tr {
+    min-height: 52px;
+  }
+
   .table :is(th, td):nth-child(n + 4) {
     display: none;
   }
 
-  .table :is(th, td):first-child {
-    width: 46%;
-  }
-
-  .table tbody th {
-    height: 52px;
+  /* A long name and a time with its day take two lines. */
+  .table tbody :is(th, [data-right]) {
     white-space: normal;
   }
 
-  .table :is(th, td) {
+  .table tbody :is(th, td):not([data-right]) {
     font-size: 14px;
   }
 

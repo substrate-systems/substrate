@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import type { RowsPage } from "./collection-reads";
 import { type Show, useCollectionRead } from "./collection-state";
 import { Drop } from "./collection-tools";
@@ -66,6 +66,20 @@ export function TablePlaceholder({ first }: { first?: boolean }) {
 
 /** As many as one question to the memory names, the one of the name among them. */
 const MOST_COLUMNS = 63;
+
+/** How wide the columns are: a day, a time and a number need the same room in every row. */
+const widths = (columns: Field[], phone = false) =>
+  columns
+    .map((field, place) =>
+      place === 0
+        ? "minmax(96px, 2.2fr)"
+        : isDate(field)
+          ? `minmax(0, ${phone ? 88 : field.type === "datetime" ? 148 : 106}px)`
+          : isNumber(field)
+            ? `minmax(0, ${phone ? 78 : 88}px)`
+            : `minmax(48px, ${field.type === "enum" || field.type === "boolean" ? 1.25 : 1.5}fr)`
+    )
+    .join(" ");
 
 function Columns({ of, about, view, show }: Omit<TableProps, "id" | "heading">) {
   const [name, ...rest] = columnsOf(about, of, view.columns);
@@ -172,9 +186,20 @@ export function RowsTable({ of, id, about, view, show, heading }: TableProps) {
       </div>
       {/* The heads stay while the rows load, and with them the place of the keyboard. */}
       {(loading || (page && page.rows.length > 0)) && (
-        <table className={styles.table}>
-          <thead>
-            <tr>
+        // The rows are grids, which not every browser still reads out as a table by itself.
+        <table
+          role="table"
+          className={styles.table}
+          style={
+            {
+              "--all": widths(columns),
+              "--four": widths(columns.slice(0, 4)),
+              "--three": widths(columns.slice(0, 3), true),
+            } as CSSProperties
+          }
+        >
+          <thead role="rowgroup">
+            <tr role="row">
               {columns.map((field) => {
                 const sorted = order?.field === field.name;
                 const plain = field.type === "array" || field.type === "object";
@@ -184,6 +209,7 @@ export function RowsTable({ of, id, about, view, show, heading }: TableProps) {
                 return (
                   <th
                     key={field.name}
+                    role="columnheader"
                     scope="col"
                     data-right={isNumber(field) || isDate(field) ? "" : undefined}
                     aria-sort={sorted ? (order.descending ? "descending" : "ascending") : undefined}
@@ -214,7 +240,7 @@ export function RowsTable({ of, id, about, view, show, heading }: TableProps) {
             </tr>
           </thead>
           {page && !loading && (
-            <tbody>
+            <tbody role="rowgroup">
               {page.rows.map((row, place) => (
                 <TableRow
                   key={row.id ?? place}
@@ -341,7 +367,7 @@ function TableRow({
   open: () => void;
 }) {
   return (
-    <tr>
+    <tr role="row">
       {columns.map((field, place) => {
         const word = valueWord(
           valueIn(row, field.name),
@@ -353,7 +379,7 @@ function TableRow({
         );
         const right = isNumber(field) || isDate(field) ? "" : undefined;
         return place === 0 ? (
-          <th key={field.name} scope="row" data-right={right}>
+          <th key={field.name} role="rowheader" scope="row" data-right={right}>
             {href ? (
               <Link href={href} prefetch={false} onClick={open}>
                 {word || "Without a name"}
@@ -363,7 +389,7 @@ function TableRow({
             )}
           </th>
         ) : (
-          <td key={field.name} data-right={right} title={word || undefined}>
+          <td key={field.name} role="cell" data-right={right} title={word || undefined}>
             {word}
           </td>
         );

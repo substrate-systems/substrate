@@ -210,6 +210,14 @@ test("a table sorts, pages and filters in the memory, and the view has an addres
     "descending"
   );
   await expect(rows.nth(1)).toContainText("Kite 41");
+  // A day at the right of its column ran into the word at the left of the next one.
+  const gaps = await rows.nth(1).evaluate((row) => {
+    const cells = [...row.children].map((cell) => cell.getBoundingClientRect());
+    const shown = cells.filter(({ width }) => width > 0);
+    return shown.slice(1).map(({ left }, place) => left - shown[place].right);
+  });
+  expect(gaps.length).toBeGreaterThan(1);
+  expect(Math.min(...gaps)).toBeGreaterThanOrEqual(12);
   await shot(page, "table");
 
   await page.getByRole("button", { name: "Name", exact: true }).click();
