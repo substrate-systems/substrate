@@ -50,6 +50,19 @@ Existing direct gateway and cell liveness and readiness probes SHALL retain thei
 
 The control plane SHALL serve a public GET reader for its alarms. It holds no proof of a component and so has no freshness limit. The one-second limit and the rules against caching, sends and writes of the other public readers apply to it.
 It SHALL return 200 with `{"ok":true}` only when no alarm is active, no alarm email is overdue and the alarm receiver is configured. Otherwise it SHALL return 503 with `{"ok":false}`.
+
+#### Scenario: An alarm ends
+
+- **WHEN** the newest report of the only active alarm says inactive and its emails went out
+- **THEN** the reader returns 200
+
+#### Scenario: A cell is deleted
+
+- **WHEN** the key watcher reports a pending or hidden deletion, which asks nobody to act
+- **THEN** the reader does not count it as an alarm
+
+### Requirement: The alarm reader says when the newest alarm began
+
 While an alarm is active or an alarm email is overdue, and the reader can tell, it SHALL add `since`, the time at which the newest of them began. It SHALL name no alarm.
 
 #### Scenario: A second alarm joins one that lasts
@@ -61,16 +74,6 @@ While an alarm is active or an alarm email is overdue, and the reader can tell, 
 
 - **WHEN** a sender repeats the report of an alarm that is already active
 - **THEN** `since` does not change
-
-#### Scenario: An alarm ends
-
-- **WHEN** the newest report of the only active alarm says inactive and its emails went out
-- **THEN** the reader returns 200
-
-#### Scenario: A cell is deleted
-
-- **WHEN** the key watcher reports a pending or hidden deletion, which asks nobody to act
-- **THEN** the reader does not count it as an alarm
 
 ### Requirement: The alarm reader never calls unreadable alarms healthy
 
