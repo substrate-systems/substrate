@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { statusPageUrl } from "@/lib/exomem-hosted/status-page-url";
 import { RecoveryHome } from "../../../_factors/recovery-home";
 import { isId } from "../../collection-view";
-import { homeEntry, libraryOpen } from "../../home-entry";
+import { homeEntry, collectionsOpen } from "../../home-entry";
 import OneCollection from "../../home-collection";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +18,7 @@ export const metadata: Metadata = {
 export default async function OneCollectionPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const session = await homeEntry();
-  if (!libraryOpen(session) || !isId(id)) notFound();
+  if (!collectionsOpen(session) || !isId(id)) notFound();
   return session.kind === "recovery" ? (
     <RecoveryHome statusPageUrl={statusPageUrl()} />
   ) : (

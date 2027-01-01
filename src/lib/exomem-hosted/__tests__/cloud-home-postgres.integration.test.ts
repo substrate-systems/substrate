@@ -2167,7 +2167,11 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
   });
 
   describe("library collections", () => {
-    const env = { ...ENV, EXOMEM_CLOUD_LIBRARY_ENABLED: "true" };
+    const env = {
+      ...ENV,
+      EXOMEM_CLOUD_LIBRARY_ENABLED: "true",
+      EXOMEM_CLOUD_COLLECTIONS_ENABLED: "true",
+    };
     const id = "00000000-0000-4000-8000-00000000c0de";
     const read = async (
       reader: Owner,
@@ -2184,6 +2188,34 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       );
       return { status: response.status, body: await json(response), calls: cell.calls };
     };
+
+    it("stays off where only Library is on, and needs Library", async () => {
+      const alice = await owner();
+      const bob = await owner();
+      const both = `${alice.tenantId}, ${bob.tenantId}`;
+      const list = { collections: [] };
+      for (const [library, collections, aliceSees, bobSees] of [
+        ["true", undefined, 404, 404],
+        ["true", "false", 404, 404],
+        [both, alice.tenantId, 200, 404],
+        ["false", "true", 404, 404],
+        [bob.tenantId, both, 404, 200],
+      ] as const) {
+        const used: Record<string, string> = { ...ENV, EXOMEM_CLOUD_LIBRARY_ENABLED: library };
+        if (collections) used.EXOMEM_CLOUD_COLLECTIONS_ENABLED = collections;
+        for (const [reader, status] of [
+          [alice, aliceSees],
+          [bob, bobSees],
+        ] as const) {
+          const answer = await read(reader, "list", { of: "collections" }, list, used);
+          assert.deepEqual(
+            [answer.status, answer.calls.length],
+            [status, status === 200 ? 1 : 0],
+            `${library} ${collections}`
+          );
+        }
+      }
+    });
 
     it("lists collections by their folder, without a path", async () => {
       const alice = await owner();

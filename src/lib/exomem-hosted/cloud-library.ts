@@ -7,23 +7,35 @@ import { handleOwnedRead, LibraryPageAnswer, PageRef, SearchAnswer } from "./clo
  * Library stays hidden until its reads have answered from a Cloud memory and the page is approved.
  * The switch is "true" for everyone, or a list of account IDs for a check in those accounts.
  */
-export function cloudLibraryEnabled(
+export const cloudLibraryEnabled = (
   tenantId: string | null,
   env: EnvironmentSource = process.env
-): boolean {
-  const names = switchedOn(env);
-  return names.includes("true") || (tenantId !== null && names.includes(tenantId));
-}
+): boolean => isOnFor(tenantId, env.EXOMEM_CLOUD_LIBRARY_ENABLED);
 
 /** Whether anyone has Library: a visitor without a session may then be asked to sign in. */
 export const cloudLibraryReleased = (env: EnvironmentSource = process.env): boolean =>
-  switchedOn(env).length > 0;
+  switchedOn(env.EXOMEM_CLOUD_LIBRARY_ENABLED).length > 0;
 
-const switchedOn = (env: EnvironmentSource): string[] =>
-  (env.EXOMEM_CLOUD_LIBRARY_ENABLED ?? "")
+/** Collections and Plans have a switch of the same form. Library leads to them, so they need it too. */
+export const cloudCollectionsEnabled = (
+  tenantId: string | null,
+  env: EnvironmentSource = process.env
+): boolean =>
+  cloudLibraryEnabled(tenantId, env) && isOnFor(tenantId, env.EXOMEM_CLOUD_COLLECTIONS_ENABLED);
+
+export const cloudCollectionsReleased = (env: EnvironmentSource = process.env): boolean =>
+  cloudLibraryReleased(env) && switchedOn(env.EXOMEM_CLOUD_COLLECTIONS_ENABLED).length > 0;
+
+const switchedOn = (value: string | undefined): string[] =>
+  (value ?? "")
     .toLowerCase()
     .split(/[\s,]+/)
     .filter((name) => name && name !== "false");
+
+function isOnFor(tenantId: string | null, value: string | undefined): boolean {
+  const names = switchedOn(value);
+  return names.includes("true") || (tenantId !== null && names.includes(tenantId));
+}
 
 const PAGE_SIZE = 25;
 const FILE_KINDS = [

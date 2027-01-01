@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { CloudHomeDependencies, CollectionFilter } from "./cloud-home-mcp";
 import { collectionRow } from "./collection-row";
-import { cloudLibraryEnabled, cloudLibraryReleased } from "./cloud-library";
+import { cloudCollectionsEnabled, cloudCollectionsReleased } from "./cloud-library";
 import { handleOwnedRead } from "./cloud-viewer";
 
 /** The most rows, or groups without a filter, that the memory server gives in one answer. */
@@ -306,9 +306,8 @@ export function handleCloudCollectionsRequest(
   const shared = {
     surface: "collections",
     operation,
-    // Library, Collections and Plans come as one.
-    enabled: cloudLibraryReleased(dependencies.env),
-    enabledFor: (tenant: string) => cloudLibraryEnabled(tenant, dependencies.env),
+    enabled: cloudCollectionsReleased(dependencies.env),
+    enabledFor: (tenant: string) => cloudCollectionsEnabled(tenant, dependencies.env),
     refusals: REFUSALS,
   } as const;
   if (operation === "list")

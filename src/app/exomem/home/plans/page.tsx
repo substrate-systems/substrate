@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { statusPageUrl } from "@/lib/exomem-hosted/status-page-url";
 import { RecoveryHome } from "../../_factors/recovery-home";
-import { homeEntry, libraryOpen } from "../home-entry";
+import { homeEntry, collectionsOpen } from "../home-entry";
 import Plans from "../home-plans";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +16,6 @@ export const metadata: Metadata = {
 
 export default async function PlansPage() {
   const session = await homeEntry();
-  if (!libraryOpen(session)) notFound();
+  if (!collectionsOpen(session)) notFound();
   return session.kind === "recovery" ? <RecoveryHome statusPageUrl={statusPageUrl()} /> : <Plans />;
 }

@@ -72,6 +72,7 @@ type HomeOptions = {
   accessLogOffered?: boolean;
   viewerOffered?: boolean;
   libraryOffered?: boolean;
+  collectionsOffered?: boolean;
 };
 
 const HomeContext = createContext<ReturnType<typeof useHomeWork> | null>(null);
@@ -329,6 +330,7 @@ function HomeSession({ children, ...session }: Session & { children: ReactNode }
           <HomeFrame
             page={reachable}
             libraryOffered={home.libraryOffered}
+            collectionsOffered={home.collectionsOffered}
             live={live}
             activityKey={pulse ? activityEventKey(pulse) : undefined}
             news={news && { unread: news.unread, onOpen: news.onOpen }}

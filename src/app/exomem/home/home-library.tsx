@@ -9,6 +9,7 @@ import { collectionHref, collectionsHref, plansHref } from "./collection-view";
 import { count } from "./home-format";
 import { HomeLink, PageHead } from "./home-frame";
 import { Grey, Line } from "./home-placeholders";
+import { useHome } from "./home-provider";
 import { KindIcon } from "./library-icon";
 import {
   FILE_KINDS,
@@ -344,6 +345,7 @@ function PartBox({
   parts: (typeof PARTS)[keyof typeof PARTS];
   className?: string;
 }) {
+  const { collectionsOffered } = useHome();
   return (
     <section className={className}>
       <h3>{title}</h3>
@@ -357,7 +359,8 @@ function PartBox({
               <b>{name}</b>
             </>
           );
-          return href ? (
+          const tracked = href === "/collections" || href === "/plans";
+          return href && (collectionsOffered || !tracked) ? (
             <Link
               key={name}
               href={
@@ -371,7 +374,7 @@ function PartBox({
               {face}
             </Link>
           ) : (
-            // Its own page is still to come, or it is this one.
+            // Its own page is still to come.
             <span key={name}>{face}</span>
           );
         })}
@@ -473,14 +476,21 @@ function usePicture() {
 /** Home's "Library": how the parts of a memory fit together, and the way into each. */
 export default function Library() {
   const [asked, setAsked] = useLibraryPlace("asked", "");
+  const { collectionsOffered } = useHome();
   const { open, shown, box, toggle } = usePicture();
   const notes = useLibraryRead<LibraryCounts>("counts", { of: "note-types" });
   const entities = useLibraryRead<LibraryCounts>("counts", { of: "entity-types" });
   const map = useLibraryRead<LibraryTopics>("topics", {});
   const profiles = useLibraryRead<LibraryPages>("pages", PROFILES);
   const skills = useLibraryRead<LibraryPages>("pages", SKILLS);
-  const collections = useLibraryRead<CollectionList | Refused>("collections/list", COLLECTIONS);
-  const plans = useLibraryRead<CollectionList | Refused>("collections/list", PLANS);
+  const collections = useLibraryRead<CollectionList | Refused>(
+    "collections/list",
+    collectionsOffered ? COLLECTIONS : null
+  );
+  const plans = useLibraryRead<CollectionList | Refused>(
+    "collections/list",
+    collectionsOffered ? PLANS : null
+  );
   const folders = foldersOf(entities);
   const nothingSaved =
     notes.state === "live" &&
@@ -513,9 +523,14 @@ export default function Library() {
         </div>
       ) : (
         <>
-          {[notes, entities, collections, plans, map, profiles, skills].some(
-            ({ state }) => state === "loading"
-          ) && <StillLoading />}
+          {[
+            notes,
+            entities,
+            ...(collectionsOffered ? [collections, plans] : []),
+            map,
+            profiles,
+            skills,
+          ].some(({ state }) => state === "loading") && <StillLoading />}
           <div className={styles.groups}>
             <Group title="Comes in">
               <div className={styles.part}>
@@ -579,21 +594,23 @@ export default function Library() {
                 />
               </div>
             </Group>
-            <Group title="Tracked">
-              <div className={styles.part}>
-                <RowHead
-                  icon="table"
-                  title="Collections"
-                  line="what you keep a list of"
-                  href={collectionsHref()}
-                />
-                <Tracked of="collections" read={collections} shown={9} />
-              </div>
-              <div className={styles.part}>
-                <RowHead icon="plan" title="Plans" line="what comes next" href={plansHref()} />
-                <Tracked of="plans" read={plans} shown={6} />
-              </div>
-            </Group>
+            {collectionsOffered && (
+              <Group title="Tracked">
+                <div className={styles.part}>
+                  <RowHead
+                    icon="table"
+                    title="Collections"
+                    line="what you keep a list of"
+                    href={collectionsHref()}
+                  />
+                  <Tracked of="collections" read={collections} shown={9} />
+                </div>
+                <div className={styles.part}>
+                  <RowHead icon="plan" title="Plans" line="what comes next" href={plansHref()} />
+                  <Tracked of="plans" read={plans} shown={6} />
+                </div>
+              </Group>
+            )}
             <Group title="Guides your apps">
               <div className={styles.part}>
                 <RowHead

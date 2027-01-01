@@ -76,6 +76,7 @@ type News = { unread: boolean; onOpen: () => void };
 export function HomeFrame({
   page,
   libraryOffered = false,
+  collectionsOffered = false,
   live,
   activityKey,
   news = null,
@@ -87,6 +88,8 @@ export function HomeFrame({
   page: HomePage | null;
   /** Library's release switch. Off, its pages answer 404 and nothing leads to them. */
   libraryOffered?: boolean;
+  /** The same for Collections and Plans, which Library leads to. */
+  collectionsOffered?: boolean;
   live: boolean;
   activityKey?: string;
   news?: News | null;
@@ -98,11 +101,13 @@ export function HomeFrame({
   const path = usePathname();
   const inside = page !== null && page !== "overview";
   const offered = (to: HomePage) =>
-    libraryOffered || !["library", "collections", "plans"].includes(to);
+    to === "library"
+      ? libraryOffered
+      : collectionsOffered || !["collections", "plans"].includes(to);
   // A phone has room for the memory's own pages; the tiles of Home lead to Apps and Settings.
-  const bar: readonly HomePage[] = libraryOffered
-    ? ["overview", "library", "collections", "plans"]
-    : ["overview", "apps", "settings"];
+  const bar = collectionsOffered
+    ? (["overview", "library", "collections", "plans"] as const)
+    : (["overview", "library", "apps", "settings"] as const).filter(offered);
   useEffect(() => {
     if (!inside) return;
     // Esc goes one step back, as in a pane. What is open over the page takes it first.

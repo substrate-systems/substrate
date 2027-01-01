@@ -102,4 +102,5 @@ Every declared field is in the file, and nothing that the server adds. A file is
 
 ## Release
 
-`EXOMEM_CLOUD_LIBRARY_ENABLED` covers these pages too, so that Library, Collections and Plans come as one. They wait for the same check against a live memory and the owner's approval.
+`EXOMEM_CLOUD_COLLECTIONS_ENABLED` hides these pages, their routes and every way to them until they have answered from a Cloud memory and the owner of the product has approved them. It is `true` for everyone, or a list of account IDs, like the switch of Library, and it counts only where Library is on, because Library leads to these pages. Library can so be checked and opened first.
+A wrong "off" delays pages that people do not have today. The switch is removed once the pages are on for everyone.

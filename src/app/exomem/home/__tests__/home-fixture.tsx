@@ -338,6 +338,8 @@ export async function home(
     standalone?: { url: string; page: ReactNode };
     storageOffered?: boolean;
     exportOffered?: boolean;
+    libraryOffered?: boolean;
+    collectionsOffered?: boolean;
     intercept?: (input: string, init?: RequestInit) => Promise<Response> | undefined;
   } = {}
 ) {
@@ -448,6 +450,8 @@ export async function home(
           exportOffered={options.exportOffered ?? true}
           channelOn={options.channelOn ?? false}
           storageOffered={options.storageOffered}
+          libraryOffered={options.libraryOffered}
+          collectionsOffered={options.collectionsOffered}
           statusPageUrl="https://status.example.test"
         >
           {visible && (!page || page === "overview") && <Overview />}

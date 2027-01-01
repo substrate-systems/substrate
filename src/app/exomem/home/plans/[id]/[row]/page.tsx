@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { statusPageUrl } from "@/lib/exomem-hosted/status-page-url";
 import { RecoveryHome } from "../../../../_factors/recovery-home";
 import { isId } from "../../../collection-view";
-import { homeEntry, libraryOpen } from "../../../home-entry";
+import { homeEntry, collectionsOpen } from "../../../home-entry";
 import OneRow from "../../../home-collection-row";
 
 export const dynamic = "force-dynamic";
@@ -22,7 +22,7 @@ export default async function OneRowPage({
 }) {
   const { id, row } = await params;
   const session = await homeEntry();
-  if (!libraryOpen(session) || !isId(id) || !isId(row)) notFound();
+  if (!collectionsOpen(session) || !isId(id) || !isId(row)) notFound();
   return session.kind === "recovery" ? (
     <RecoveryHome statusPageUrl={statusPageUrl()} />
   ) : (
