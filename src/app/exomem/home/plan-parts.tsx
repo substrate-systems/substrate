@@ -23,7 +23,7 @@ import styles from "./home-plans.module.css";
 const LINE = PLAN_GROUPS.filter(([key]) => key !== "dropped");
 const NAMES = Object.fromEntries(PLAN_GROUPS) as Record<Standing, string>;
 
-export const Sign = ({ of }: { of: Standing | "today" }) => (
+const Sign = ({ of }: { of: Standing | "today" }) => (
   <i className={styles.sign} data-of={of} aria-hidden="true" />
 );
 

@@ -61,7 +61,7 @@ export function Drop({
   );
 }
 
-export const Down = () => (
+const Down = () => (
   <svg className={styles.down} width="10" height="7" viewBox="0 0 10 7" aria-hidden="true">
     <path d="M1 1l4 4 4-4" />
   </svg>
