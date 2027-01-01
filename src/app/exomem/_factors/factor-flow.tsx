@@ -9,11 +9,18 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import dynamic from "next/dynamic";
 import { Button } from "@/components/exomem/Button";
 import { CodeSlots } from "@/components/exomem/CodeSlots";
 import { Modal } from "@/components/exomem/Modal";
 import { TextField } from "@/components/exomem/TextField";
+import { serverRefused } from "@/lib/exomem-hosted/hosted-browser";
 import type { PasskeyView } from "@/lib/exomem-hosted/passkeys";
+import type { CeremonyProof } from "@/lib/exomem/ceremony-protocol";
+import { lockCopy } from "../_lock/copy";
+import { useLockGate } from "../_lock/use-lock-gate";
+import { useHeldRoot } from "../_lock/held-root";
+import type { FactorCeremony, LockedFactorProof } from "../_lock/locked-removal";
 import home from "../home/home.module.css";
 import {
   authenticate,
@@ -54,6 +61,7 @@ import {
 } from "./factor-api";
 import {
   codeProofNeeded,
+  hasFactor,
   isLastFactor,
   nextCodeKeyVersion,
   proofNeeded,
@@ -61,6 +69,11 @@ import {
 } from "./factor-logic";
 import { QrCode } from "./qr-code";
 import styles from "./factors.module.css";
+
+// Loaded on first use: the lock's unlock code stays out of Home's first load.
+const LockedFactorGate = dynamic(() =>
+  import("../_lock/locked-removal").then((module) => module.LockedFactorGate)
+);
 
 export type FactorTask =
   | { op: "add_passkey"; kind: PasskeyKind }
@@ -84,6 +97,10 @@ type Settled = {
   needCode: boolean;
   minted: string | null;
   codeKey: CodeKeyInput | null;
+  /** The server refused a change sent without a proof: the lock is on after all. */
+  needLock: boolean;
+  /** The tab holds the cell's root, so the app added under the lock can sign its confirm. */
+  unlocked: boolean;
 };
 
 type Step =
@@ -94,10 +111,11 @@ type Step =
   | { kind: "show_code"; code: string }
   | { kind: "type_code"; code: string }
   | { kind: "working" }
+  | { kind: "unlock" }
   | { kind: "app"; enrolment: AppEnrolment }
-  | { kind: "named"; passkeyId: string; passkeyKind: PasskeyKind }
+  | { kind: "named"; passkeyId: string; passkeyKind: PasskeyKind; firstFactor: boolean }
   | { kind: "rename" }
-  | { kind: "app_added" }
+  | { kind: "app_added"; firstFactor: boolean }
   | { kind: "failed"; message: string; retry: boolean };
 
 const NOTHING_SETTLED: Settled = {
@@ -110,6 +128,8 @@ const NOTHING_SETTLED: Settled = {
   needCode: false,
   minted: null,
   codeKey: null,
+  needLock: false,
+  unlocked: false,
 };
 
 function adds(task: FactorTask): boolean {
@@ -135,17 +155,47 @@ function focusStep(root: HTMLElement | null) {
   focusElement(target ?? null);
 }
 
+/**
+ * The removal's ceremony when it needs the cell's proof: removing a passkey or a confirmed app
+ * under the lock. An unconfirmed app is no factor, and the server cancels it without a proof.
+ */
+function lockedRemoval(task: FactorTask, card: SecurityCard): FactorCeremony | null {
+  if (task.op === "remove_passkey") {
+    return {
+      operation: "revokePasskey",
+      arguments: { credentialId: task.passkey.credentialId },
+    };
+  }
+  const app = card.authenticatorApp;
+  if (task.op === "remove_app" && app && app.state !== "unconfirmed") {
+    return { operation: "removeApp", arguments: { appId: app.id } };
+  }
+  return null;
+}
+
+/**
+ * An app an owner adds under the lock: its confirm carries the cell's proof in place of the factor
+ * check, so the owner unlocks first. A recovery session holds no unlock and keeps its own checks.
+ */
+function lockedAdd(task: FactorTask, card: SecurityCard, settled: Settled, lockOn: boolean) {
+  return task.op === "add_app" && card.session === "owner" && (lockOn || settled.needLock);
+}
+
 /** The step that comes next, from the card and what the person has done so far. */
-function nextStep(task: FactorTask, card: SecurityCard, settled: Settled): Step {
+function nextStep(task: FactorTask, card: SecurityCard, settled: Settled, lockOn: boolean): Step {
   const asksFirst =
     task.op === "remove_passkey" ||
     task.op === "remove_app" ||
     task.op === "replace_recovery" ||
     task.op === "remove_contact";
   if (asksFirst && !settled.confirmed) return { kind: "confirm" };
+  // Under the lock the cell's proof replaces the factor check: the unlock is the check.
+  if ((lockOn || settled.needLock) && lockedRemoval(task, card)) return { kind: "unlock" };
+  const underLock = lockedAdd(task, card, settled, lockOn);
+  if (underLock && !settled.unlocked) return { kind: "unlock" };
   if (task.op === "rename_passkey") return { kind: "rename" };
   if (adds(task) && codeProofNeeded(card) && !settled.codeProved) return { kind: "code_proof" };
-  const proof = proofNeeded(card, Date.now());
+  const proof = underLock ? null : proofNeeded(card, Date.now());
   if ((proof === "factor_check" || settled.needCheck) && !settled.checked) return { kind: "check" };
   if ((proof === "mailbox" || settled.needMailbox) && !settled.mailboxed)
     return { kind: "mailbox" };
@@ -191,6 +241,7 @@ export function FactorFlow({
   tenantId,
   email,
   passkeysOffered,
+  lockOn,
   onChanged,
   onRecovered,
   onClose,
@@ -202,34 +253,81 @@ export function FactorFlow({
   tenantId: string | null;
   email: string | null;
   passkeysOffered: boolean;
-  /** Reads the card again after a change; resolves with the new card, or null when the read failed. */
-  onChanged: () => Promise<SecurityCard | null>;
+  /** The tenant lock is on: removing a passkey or the app needs the cell's proof. */
+  lockOn: boolean;
+  /**
+   * Reads the card again after a change; resolves with the new card, or null when the read failed.
+   * After an "open" outcome the server may still save the change, so the card can lack it.
+   */
+  onChanged: (outcome?: "settled" | "open") => Promise<SecurityCard | null>;
   /** A recovery session's first factor created an owner session. */
   onRecovered: () => void;
   onClose: () => void;
   /** The session ended: the page goes to sign-in. */
   onSignedOut: () => void;
 }) {
-  const [step, setStep] = useState<Step>(() => nextStep(task, card, NOTHING_SETTLED));
+  const [step, setStep] = useState<Step>(() => nextStep(task, card, NOTHING_SETTLED, lockOn));
+  /** The person saved a new code in this flow, which counts only once the flow is through. */
+  const [codeSaved, setCodeSaved] = useState(false);
+  const [held] = useHeldRoot();
+  const gate = useLockGate(onClose);
   const ran = useRef(false);
+  const removalSent = useRef(false);
   // What the person settled lives in a ref: each change of it also sets the step, which renders.
   const latest = useRef({ settled: NOTHING_SETTLED, card });
   useEffect(() => {
     latest.current.card = card;
   }, [card]);
 
+  // A recovery session's first factor ends it, and a lost reply can hide that. The card tells.
+  const recovering = useRef(card.session === "recovery");
+  const unread = useRef(false);
+
+  /** Reads the card after a save whose outcome is open; until that works, the next try reads first. */
+  async function readOutcome(outcome: "settled" | "open") {
+    const fresh = await onChanged(outcome);
+    unread.current = !fresh;
+    return { fresh, home: recovering.current && fresh?.session === "owner" };
+  }
+
+  /** After a lost answer to a new method: the card does not hold it, or could not be read. */
+  function showUnsettled(fresh: SecurityCard | null) {
+    const notYet = latest.current.settled.codeKey
+      ? lockCopy.newCodeNotConfirmed
+      : lockCopy.notSavedYet;
+    setStep({ kind: "failed", message: fresh ? notYet : lockCopy.lostReply, retry: true });
+  }
+
+  /** Closes this dialog, unless the person did that already and has another one open. */
+  function leave() {
+    if (gate.active()) onClose();
+  }
+
+  const codeLost = useRef(false);
+  /** The confirmation of an app that got no clear answer. */
+  const lostApp = useRef<{ id: string; firstFactor: boolean } | null>(null);
+  function showAddedApp(fresh: SecurityCard) {
+    const app = fresh.authenticatorApp;
+    // The card lists an app that still waits for its confirmation too.
+    if (!app?.confirmedAt || app.id !== lostApp.current?.id) return false;
+    setStep({ kind: "app_added", firstFactor: lostApp.current.firstFactor });
+    return true;
+  }
+
   function settle(change: Partial<Settled>) {
     const next = { ...latest.current.settled, ...change };
     latest.current.settled = next;
-    setStep(nextStep(task, latest.current.card, next));
+    setStep(nextStep(task, latest.current.card, next, lockOn));
   }
 
-  function fail(error: unknown) {
+  /** `lockText` is the lock's own words for a refusal the unlock gate reports, when it has them. */
+  function fail(error: unknown, lockText: string | null = null) {
     const code = refusalCode(error);
     if (code === "EXOMEM_SESSION_INVALID" || code === "RECOVERY_SESSION_INVALID")
       return onSignedOut();
+    if (lockText) return setStep({ kind: "failed", message: lockText, retry: true });
     if (error instanceof CeremonyError) {
-      if (error.failure === "aborted") return onClose();
+      if (error.failure === "aborted") return leave();
       return setStep({
         kind: "failed",
         message:
@@ -244,7 +342,12 @@ export function FactorFlow({
     if (code === "SESSION_CHECKS_SPENT")
       return setStep({ kind: "failed", message: flowCopy.checksSpent, retry: false });
     if (code === "CODE_KEY_CHANGE_REFUSED")
-      return setStep({ kind: "failed", message: flowCopy.codeChangeRefused, retry: false });
+      return setStep({
+        kind: "failed",
+        // The code whose answer was lost can be the one that is in the way.
+        message: codeLost.current ? lockCopy.newCodeNotConfirmed : flowCopy.codeChangeRefused,
+        retry: false,
+      });
     if (
       code === "FACTOR_LIMIT_REACHED" ||
       code === "PASSKEYS_UNAVAILABLE" ||
@@ -315,55 +418,166 @@ export function FactorFlow({
     await onChanged();
   }
 
+  /**
+   * Sends a change. When the reply leaves the outcome open, the card tells whether it was made. A
+   * browser can send a finished request again by itself, so a refusal can leave it open too.
+   */
+  async function change(
+    send: () => Promise<void>,
+    made: (fresh: SecurityCard) => boolean,
+    { notYet, rereadRefusal }: { notYet: string; rereadRefusal: boolean }
+  ) {
+    try {
+      await send();
+    } catch (error) {
+      const refused = serverRefused(error);
+      if (refused && !rereadRefusal) throw error;
+      const fresh = await onChanged("open");
+      // The person may have closed this dialog and opened another one.
+      if (!gate.active()) return;
+      if (fresh && made(fresh)) return onClose();
+      if (refused) throw error;
+      codeLost.current = latest.current.settled.codeKey !== null;
+      const message = fresh ? notYet : lockCopy.lostReply;
+      return setStep({ kind: "failed", message, retry: !!fresh });
+    }
+    await finish(false);
+    leave();
+  }
+
+  /** Removes the task's passkey or app, with the cell's proof and app codes under the lock. */
+  async function removeWith(lock: LockedFactorProof | null) {
+    removalSent.current = true;
+    if (task.op === "remove_passkey") {
+      const { id } = task.passkey;
+      await change(
+        () => removePasskey(id, lock),
+        (fresh) => !fresh.passkeys.some((key) => key.id === id),
+        { notYet: lockCopy.notSavedYet, rereadRefusal: true }
+      );
+    } else {
+      await change(
+        () => removeApp(lock),
+        (fresh) => !fresh.authenticatorApp,
+        { notYet: lockCopy.notSavedYet, rereadRefusal: true }
+      );
+    }
+  }
+
+  /** Saves the minted code. The card holds no public key, so its kind and version name it. */
+  async function saveCode(send: (key: CodeKeyInput) => Promise<void>) {
+    let sent = latest.current.settled.codeKey!;
+    await change(
+      () =>
+        withFreeVersion((key) => {
+          sent = key;
+          return send(key);
+        }, sent),
+      (fresh) =>
+        fresh.codeKeys.some((key) => key.kind === sent.kind && key.version === sent.version),
+      // A refusal can mean that another code took the version, so no read turns it into a success.
+      { notYet: lockCopy.newCodeNotConfirmed, rereadRefusal: false }
+    );
+  }
+
+  /**
+   * The cell's proof for confirming the app under the lock, signed with the root the unlock left
+   * in the tab; null with the lock off. A tab that no longer holds the root unlocks again, and
+   * the flow starts a new enrolment after it ("unheld").
+   */
+  async function addAppProof(authenticatorId: string): Promise<CeremonyProof | null | "unheld"> {
+    if (!lockedAdd(task, latest.current.card, latest.current.settled, lockOn)) return null;
+    const { signWithHeldRoot } = await import("../_lock/locked-removal");
+    if (!gate.active()) return "unheld";
+    const proof = await signWithHeldRoot(
+      { operation: "addApp", arguments: { authenticatorId } },
+      held,
+      gate.signal()
+    );
+    if (proof) return proof;
+    settle({ unlocked: false });
+    return "unheld";
+  }
+
   async function run() {
     const { settled: now } = latest.current;
     try {
+      if (unread.current) {
+        const { fresh, home } = await readOutcome("open");
+        if (home) return onRecovered();
+        if (!fresh) return setStep({ kind: "failed", message: lockCopy.lostReply, retry: true });
+      }
       switch (task.op) {
         case "add_passkey": {
           const options = await registrationOptions(task.kind);
           const response = await register(options);
+          const save = (key: CodeKeyInput | null) =>
+            savePasskey({ response, kind: task.kind, recoveryCodeKey: key });
+          // Read before the card is: the new card already holds this passkey.
+          const firstFactor = !hasFactor(latest.current.card);
+          let passkeyId: string;
           try {
-            const save = (key: CodeKeyInput | null) =>
-              savePasskey({ response, kind: task.kind, recoveryCodeKey: key });
-            const done = now.codeKey ? await withFreeVersion(save, now.codeKey) : await save(null);
+            const done = await (now.codeKey ? withFreeVersion(save, now.codeKey) : save(null));
             if (done.recovered) return onRecovered();
-            await onChanged();
-            setStep({ kind: "named", passkeyId: done.passkeyId, passkeyKind: task.kind });
+            passkeyId = done.passkeyId;
           } catch (error) {
-            // The authenticator now holds a passkey the server never saved: tell its provider.
-            if (options.rp.id) signalUnknownCredential(options.rp.id, response.id);
-            throw error;
+            // The reply does not settle whether the server holds the passkey: it can get lost, and a
+            // browser can send a finished save again. The card does.
+            const refused = serverRefused(error);
+            const { fresh, home } = await readOutcome(refused ? "settled" : "open");
+            const saved = fresh?.passkeys.find((key) => key.credentialId === response.id);
+            if (!saved) {
+              if (fresh && refused && options.rp.id) {
+                signalUnknownCredential(options.rp.id, response.id);
+              }
+              if (!home && !refused) return showUnsettled(fresh);
+              if (!home) throw error;
+            }
+            // The save that lost its reply also ended the recovery.
+            if (home || !saved) return onRecovered();
+            passkeyId = saved.id;
           }
+          await onChanged();
+          setStep({
+            kind: "named",
+            passkeyId,
+            passkeyKind: task.kind,
+            firstFactor,
+          });
           return;
         }
-        case "add_app":
+        case "add_app": {
+          if (lostApp.current) {
+            const { fresh, home } = await readOutcome("open");
+            if (home) return onRecovered();
+            if (fresh && showAddedApp(fresh)) return;
+          }
           setStep({ kind: "app", enrolment: await startApp() });
           return;
+        }
         case "remove_passkey":
-          await removePasskey(task.passkey.id);
-          await finish(false);
-          return onClose();
         case "remove_app":
-          await removeApp();
-          await finish(false);
-          return onClose();
+          return await removeWith(null);
         case "replace_recovery":
-          await withFreeVersion((key) => replaceCodeKeys([key]), now.codeKey!);
-          await finish(false);
-          return onClose();
+          return await saveCode((key) => replaceCodeKeys([key]));
         case "add_contact":
-          await withFreeVersion((key) => addCodeKey(key), now.codeKey!);
-          await finish(false);
-          return onClose();
+          return await saveCode(addCodeKey);
         case "remove_contact":
-          await revokeCodeKey(task.codeKeyId);
-          await finish(false);
-          return onClose();
+          return await change(
+            () => revokeCodeKey(task.codeKeyId),
+            (fresh) => !fresh.codeKeys.some((key) => key.id === task.codeKeyId),
+            { notYet: lockCopy.notSavedYet, rereadRefusal: true }
+          );
         case "rename_passkey":
           return;
       }
     } catch (error) {
       if (askForMissingProof(error)) return;
+      // Sent without a proof and refused for one: the lock came on since the card was read.
+      if (refusalCode(error) === "CEREMONY_PROOF_REFUSED" && lockedRemoval(task, card)) {
+        settle({ needLock: true });
+        return;
+      }
       if (refusalCode(error) === "CEREMONY_EXPIRED") {
         // The ceremony's five minutes ran out: new options, and the person tries again.
         setStep({ kind: "failed", message: flowCopy.failed, retry: true });
@@ -417,6 +631,30 @@ export function FactorFlow({
                   ? flowCopy.appAddedTitle
                   : taskTitle(task);
 
+  if (step.kind === "unlock") {
+    // A removal sends from inside the gate, which asks for an enrolled app's code; an app added
+    // under the lock only unlocks here, and signs its confirm once the enrolment exists.
+    const removal = lockedRemoval(task, card);
+    return (
+      <LockedFactorGate
+        ceremony={removal}
+        title={taskTitle(task)}
+        action={flowCopy.removePrimary}
+        run={removeWith}
+        holds={codeSaved}
+        onHeld={() => settle({ unlocked: true })}
+        onStopped={(cause, error, text) => {
+          if (cause === "cancelled") {
+            if (!removal || removalSent.current) return onClose();
+            return setStep({ kind: "failed", message: flowCopy.notRemoved, retry: true });
+          }
+          if (askForMissingProof(error)) return;
+          fail(error, text);
+        }}
+      />
+    );
+  }
+
   let content: ReactNode;
   switch (step.kind) {
     case "confirm":
@@ -469,6 +707,7 @@ export function FactorFlow({
           warn={adds(task) || task.op === "replace_recovery"}
           onSaved={() => {
             latest.current.settled = { ...latest.current.settled, minted: step.code };
+            setCodeSaved(true);
             setStep({ kind: "type_code", code: step.code });
           }}
           onCancel={onClose}
@@ -505,28 +744,61 @@ export function FactorFlow({
           enrolment={step.enrolment}
           onConfirm={async (code) => {
             try {
+              const authenticatorId = step.enrolment.authenticatorId;
+              const proof = await addAppProof(authenticatorId);
+              if (!gate.active() || proof === "unheld") return "done";
               const codeKey = latest.current.settled.codeKey;
-              const done = codeKey
-                ? await withFreeVersion((key) => confirmApp(step.enrolment.authenticatorId, code, key), codeKey)
-                : await confirmApp(step.enrolment.authenticatorId, code, null);
+              const confirm = (key: CodeKeyInput | null) =>
+                gate.send(() => confirmApp(authenticatorId, code, key, proof));
+              const done = codeKey ? await withFreeVersion(confirm, codeKey) : await confirm(null);
+              if (!done || !gate.active()) return "done";
               if (done.recovered) {
                 onRecovered();
                 return "done";
               }
+              const firstFactor = !hasFactor(latest.current.card);
               await onChanged();
-              setStep({ kind: "app_added" });
+              setStep({ kind: "app_added", firstFactor });
               return "done";
             } catch (error) {
+              if (!gate.active()) return "done";
+              // The app can be saved although the answer does not say so, and with it a recovery
+              // can have ended.
+              lostApp.current = {
+                id: step.enrolment.authenticatorId,
+                firstFactor: !hasFactor(latest.current.card),
+              };
+              const { fresh, home } = await readOutcome("open");
+              if (!gate.active()) return "done";
+              if (home) {
+                onRecovered();
+                return "done";
+              }
+              if (fresh && showAddedApp(fresh)) return "done";
+              if (!serverRefused(error)) {
+                showUnsettled(fresh);
+                return "done";
+              }
               const refused = refusalCode(error);
               if (refused === "FACTOR_REFUSED") return "wrong";
               if (refused === "CEREMONY_EXPIRED") return "expired";
               if (askForMissingProof(error)) return "done";
+              // Confirmed without a proof and refused for one: the lock came on since the card was
+              // read. The unlock comes first, then a new enrolment.
+              if (
+                refused === "CEREMONY_PROOF_REFUSED" &&
+                !lockedAdd(task, card, latest.current.settled, lockOn)
+              ) {
+                settle({ needLock: true });
+                return "done";
+              }
               fail(error);
               return "done";
             }
           }}
           onRestart={() => setStep({ kind: "working" })}
-          onCancel={onClose}
+          onCancel={gate.close}
+          sent={gate.sent}
         />
       );
       break;
@@ -544,7 +816,7 @@ export function FactorFlow({
           }
           fresh={step.kind === "named"}
           onChanged={onChanged}
-          onDone={onClose}
+          onDone={leave}
           onSignedOut={onSignedOut}
         />
       );
@@ -569,7 +841,9 @@ export function FactorFlow({
               <Button
                 variant="primary"
                 size="dialog"
-                onClick={() => setStep(nextStep(task, latest.current.card, latest.current.settled))}
+                onClick={() =>
+                  setStep(nextStep(task, latest.current.card, latest.current.settled, lockOn))
+                }
               >
                 {flowCopy.tryAgain}
               </Button>
@@ -583,9 +857,23 @@ export function FactorFlow({
       break;
   }
 
+  const firstFactorAdded = (step.kind === "named" || step.kind === "app_added") && step.firstFactor;
+  const ended =
+    step.kind === "named" || step.kind === "app_added" || (step.kind === "failed" && !step.retry);
   return (
-    <Modal open onClose={onClose} title={title} width={420} placement="top" phoneFullWidth>
+    <Modal
+      open
+      onClose={gate.close}
+      title={title}
+      placement="side"
+      holds={step.kind === "show_code" || step.kind === "app" || (codeSaved && !ended)}
+    >
       <div ref={body} className={styles.dialogBody}>
+        {firstFactorAdded ? (
+          <p className={home.dialogText} role="status">
+            {flowCopy.othersSignedOut}
+          </p>
+        ) : null}
         {content}
       </div>
     </Modal>
@@ -1034,7 +1322,7 @@ function ShowCodeStep({
         <p className={styles.code}>{code}</p>
         <div className={styles.codeTools}>
           <Button
-            size="detail"
+            size="row"
             onClick={() =>
               void navigator.clipboard.writeText(code).then(
                 () => setCopied(true),
@@ -1045,7 +1333,7 @@ function ShowCodeStep({
           >
             {copied ? flowCopy.copied : flowCopy.copy}
           </Button>
-          <Button size="detail" onClick={download}>
+          <Button size="row" onClick={download}>
             {flowCopy.download}
           </Button>
         </div>
@@ -1120,10 +1408,12 @@ function AppStep({
   enrolment,
   onConfirm,
   onRestart,
+  sent,
   onCancel,
 }: {
   enrolment: AppEnrolment;
   onConfirm: (code: string) => Promise<"done" | "wrong" | "expired">;
+  sent: boolean;
   onRestart: () => void;
   onCancel: () => void;
 }) {
@@ -1155,7 +1445,7 @@ function AppStep({
         <div className={styles.secretRow}>
           <span className={styles.secret}>{inGroups(enrolment.secretText)}</span>
           <Button
-            size="detail"
+            size="row"
             onClick={() =>
               void navigator.clipboard.writeText(enrolment.secretText.replaceAll(" ", "")).then(
                 () => setCopied(true),
@@ -1199,7 +1489,7 @@ function AppStep({
             {flowCopy.tryAgain}
           </Button>
         ) : null}
-        <Button variant="ghost" size="dialog" onClick={onCancel}>
+        <Button variant="ghost" size="dialog" disabled={sent} onClick={onCancel}>
           {flowCopy.cancel}
         </Button>
       </div>
@@ -1296,6 +1586,10 @@ export function ProofDialog({
   onClose: () => void;
   onSignedOut: () => void;
 }) {
+  const gate = useLockGate(onClose);
+  function proved() {
+    if (gate.active()) onProved();
+  }
   const [card, setCard] = useState<
     { card: SecurityCard; passkeysOffered: boolean } | "failed" | null
   >(null);
@@ -1316,18 +1610,16 @@ export function ProofDialog({
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={gate.close}
       title={need === "factor_check" ? flowCopy.checkTitle : flowCopy.emailTitle}
-      width={420}
-      placement="top"
-      phoneFullWidth
+      placement="side"
     >
       <div ref={body} className={styles.dialogBody}>
         {need === "mailbox" ? (
           <MailboxStep
             email={email}
-            onPassed={onProved}
-            onCancel={onClose}
+            onPassed={proved}
+            onCancel={gate.close}
             onSignedOut={onSignedOut}
           />
         ) : card === "failed" ? (
@@ -1336,7 +1628,7 @@ export function ProofDialog({
               {flowCopy.failed}
             </p>
             <div className={styles.dialogActions}>
-              <Button variant="ghost" size="dialog" onClick={onClose}>
+              <Button variant="ghost" size="dialog" onClick={gate.close}>
                 {flowCopy.cancel}
               </Button>
             </div>
@@ -1345,8 +1637,8 @@ export function ProofDialog({
           <CheckStep
             card={card.card}
             passkeysOffered={card.passkeysOffered}
-            onChecked={onProved}
-            onCancel={onClose}
+            onChecked={proved}
+            onCancel={gate.close}
             onSignedOut={onSignedOut}
           />
         ) : (

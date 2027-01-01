@@ -1,7 +1,14 @@
 "use client";
 
-import { productHref } from "@/lib/exomem/product-href";
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { formatMoney, isExomemMoney, type ExomemMoney } from "@/lib/exomem/money";
 import { PENDING_TRANSACTION_KEY } from "@/components/PaddleTransactionOpener";
 import {
@@ -11,14 +18,16 @@ import {
   HostedBrowserError,
   settledCheckoutDestination,
 } from "@/lib/exomem-hosted/hosted-browser";
-import { openInlineTransactionCheckout } from "@/lib/paddle";
+import { JourneyHeader } from "@/app/exomem/_journey/JourneyHeader";
+import { RequestLine } from "@/app/exomem/_journey/RequestLine";
+import { SourceLink } from "@/app/exomem/_journey/SourceLink";
+import base from "@/app/exomem/landing/base.module.css";
+import { openInlineTransactionCheckout, paddleScriptLoads } from "@/lib/paddle";
 import { CHECKOUT_RETURN_PARAM } from "@/lib/paddle-transaction-id";
 import { CheckoutEventNames } from "@paddle/paddle-js";
-import { Button } from "./Button";
+import { Button, ButtonLink } from "./Button";
 import { FlowField } from "./FlowField";
 import { Mark } from "./Mark";
-import { Wordmark } from "./Wordmark";
-import { ThemeToggle } from "./ThemeToggle";
 import { assistantConnectionStep } from "./subscribe-line";
 import { Collapse, Crossfade, Skeleton, Swap } from "./Transitions";
 import {
@@ -28,10 +37,56 @@ import {
 } from "./inline-checkout-state";
 import styles from "./CheckoutInline.module.css";
 
-const LOAD_DEADLINE_MS = 15_000;
+/** How long Evermatter's own answer may take. */
+const SERVER_DEADLINE_MS = 15_000;
+/** How long Paddle's script and form may take together, from the moment Paddle is asked. */
+const PADDLE_DEADLINE_MS = 60_000;
+/** After this long the page says that Paddle is still loading, and offers the payment on its own page. */
+const PADDLE_SLOW_MS = 10_000;
+/** How long "Try again" waits to hear whether the payment was made on its own page. */
+const PAID_CHECK_MS = 5_000;
 const BANK_WAIT_MS = 8_000;
 const SETUP_WAIT_MS = 30_000;
-const COMPACT_QUERY = "(max-width: 640px), (max-height: 480px)";
+const COMPACT_QUERY = "(max-width: 820px), (max-height: 480px)";
+/** The web's lights pass beside the page's content and the header's parts. The engine adds " *". */
+const LIGHTS_CLEAR = ":is([data-field-content], header)";
+
+/** A failure to open ends only the opening: a payment made on its own page stays shown as paid. */
+const failedToOpen = (state: InlineCheckoutState): InlineCheckoutState =>
+  state.phase === "loading" ? { ...state, phase: "unavailable", data: null } : state;
+
+/** Paddle's own message as one sentence: cut between words, with one full stop. */
+function paddleSentence(detail: string): string | null {
+  const text = detail.trim().replace(/[.\s]+$/, "");
+  if (!text) return null;
+  return text.length > 160
+    ? `${text.slice(0, 160).replace(/\s+\S*$/, "")}…`
+    : /[?!]$/.test(text)
+      ? text
+      : `${text}.`;
+}
+
+type LoadStep = "server" | "script" | "form" | "refused";
+
+/** What kept the form away, in the reader's words, by the step that did not finish. */
+const LOAD_FAILURE: Record<LoadStep, { title: string; text: string }> = {
+  server: {
+    title: "We couldn’t open the payment",
+    text: "Try again in a minute.",
+  },
+  script: {
+    title: "This browser couldn’t reach Paddle",
+    text: "cdn.paddle.com didn’t load. Turn off any blocker or VPN here, or use another device.",
+  },
+  form: {
+    title: "Paddle’s form didn’t load",
+    text: "buy.paddle.com didn’t load. Turn off any blocker, or open the payment on its own page.",
+  },
+  refused: {
+    title: "Paddle couldn’t open this payment",
+    text: "Paddle answered with an error.",
+  },
+};
 
 function forgetReturnedTransaction(transactionId: string | undefined) {
   try {
@@ -75,6 +130,7 @@ export function CheckoutInline({
   returnedTransactionId,
   exportOffered,
   app,
+  requestFrom,
 }: {
   email: string;
   tenantId: string | null;
@@ -87,6 +143,8 @@ export function CheckoutInline({
   returnedTransactionId?: string;
   /** The assistant whose live consent flow resumes after payment. */
   app?: string;
+  /** Where that assistant's request comes from. */
+  requestFrom?: string;
 }) {
   const id = useId();
   const frameTarget = `evermatter-checkout-${id.replaceAll(":", "")}`;
@@ -95,7 +153,16 @@ export function CheckoutInline({
     phase: paidOnArrival ? "confirming" : "loading",
     data: null,
   });
+  const [loadStep, setLoadStep] = useState<LoadStep>("server");
+  const [paddleSlow, setPaddleSlow] = useState(false);
+  const [paddleError, setPaddleError] = useState<string | null>(null);
+  const [formOpened, setFormOpened] = useState(false);
+  const [startingOver, setStartingOver] = useState(false);
   const [setupSlow, setSetupSlow] = useState(false);
+  // Our server has the payment, so the start-up runs without this page.
+  const [settled, setSettled] = useState(paidOnArrival);
+  // An assistant's request waits for this page: closing it would lose the request.
+  const [assistantWaits, setAssistantWaits] = useState(!!app);
   const [returnFailed, setReturnFailed] = useState(false);
   const [sessionRejected, setSessionRejected] = useState(false);
   const accountRejected = !tenantId || sessionRejected;
@@ -146,16 +213,24 @@ export function CheckoutInline({
     let expired = false;
     let validated = false;
     let close: (() => void) | null = null;
-    const deadline = window.setTimeout(() => {
-      expired = true;
-      close?.();
-      // A returned payment may already be with Paddle, so a check that runs out of time
-      // says so instead of "Nothing was charged."
-      if (returnedTransactionId && !validated) setReturnFailed(true);
-      setCheckout((state) =>
-        state.phase === "loading" ? { ...state, phase: "unavailable", data: null } : state
-      );
-    }, LOAD_DEADLINE_MS);
+    let deadline = 0;
+    let slowNotice = 0;
+    const clearTimers = () => {
+      window.clearTimeout(deadline);
+      window.clearTimeout(slowNotice);
+    };
+    const startDeadline = (ms: number) => {
+      window.clearTimeout(deadline);
+      deadline = window.setTimeout(() => {
+        expired = true;
+        close?.();
+        // A returned payment may already be with Paddle, so a check that runs out of time
+        // says so.
+        if (returnedTransactionId && !validated) setReturnFailed(true);
+        setCheckout(failedToOpen);
+      }, ms);
+    };
+    startDeadline(SERVER_DEADLINE_MS);
     void (async () => {
       try {
         const result = await postPrivateJson(
@@ -185,23 +260,38 @@ export function CheckoutInline({
         if (!transactionId) throw new Error("Checkout transaction unavailable");
         if (!current || expired) return;
         setCheckout({ transactionId, phase: "loading", data: null });
+        setLoadStep("script");
+        startDeadline(PADDLE_DEADLINE_MS);
+        slowNotice = window.setTimeout(() => setPaddleSlow(true), PADDLE_SLOW_MS);
+        const scriptLoaded = await paddleScriptLoads();
+        if (!current || expired) return;
+        if (!scriptLoaded) {
+          clearTimers();
+          setCheckout(failedToOpen);
+          return;
+        }
+        setLoadStep("form");
         close = await openInlineTransactionCheckout({
           transactionId,
           customerEmail: email,
           frameTarget,
           isCurrent: () => current && !expired,
           onEvent: (event) => {
-            if (
-              event.name === CheckoutEventNames.CHECKOUT_LOADED ||
-              event.name === CheckoutEventNames.CHECKOUT_COMPLETED
-            )
-              window.clearTimeout(deadline);
+            // The limit ends only with an event that ends the loading; others can come before the form.
+            const opening: InlineCheckoutState = { transactionId, phase: "loading", data: null };
+            const answered = reduceCheckoutEvent(opening, event).phase !== "loading";
+            if (answered) clearTimers();
+            if (event.name === CheckoutEventNames.CHECKOUT_ERROR) {
+              setLoadStep("refused");
+              setPaddleError(
+                typeof event.detail === "string" ? paddleSentence(event.detail) : null
+              );
+            } else if (answered) setFormOpened(true);
             setCheckout((state) => reduceCheckoutEvent(state, event));
           },
         });
         if (!current) close?.();
-        else if (!close && !expired)
-          setCheckout((state) => ({ ...state, phase: "unavailable", data: null }));
+        else if (!close && !expired) setCheckout(failedToOpen);
       } catch (error) {
         if (current && !expired) {
           if (
@@ -212,16 +302,62 @@ export function CheckoutInline({
             return;
           }
           setReturnFailed(!!returnedTransactionId && !validated);
-          setCheckout((state) => ({ ...state, phase: "unavailable", data: null }));
+          setCheckout(failedToOpen);
         }
       }
     })();
     return () => {
       current = false;
-      window.clearTimeout(deadline);
+      clearTimers();
       close?.();
     };
   }, [email, tenantId, frameTarget, paidOnArrival, returnedTransactionId, accountRejected]);
+
+  // The payment can also be made on its own page, in another tab. Once that link is offered, this
+  // page asks the server when the reader comes back, and before it starts over.
+  const openTransaction =
+    checkout.transactionId && (paddleSlow || phase === "unavailable") && !paid && !paying
+      ? checkout.transactionId
+      : null;
+  const showIfPaid = useCallback(async (): Promise<boolean> => {
+    if (!openTransaction || !tenantId || accountRejected) return false;
+    try {
+      const result = await postPrivateJson("/api/evermatter/billing/checkout", {
+        tenantId,
+        transactionId: openTransaction,
+      });
+      if (result.state !== "settled") return false;
+      setCheckout((state) =>
+        state.phase === "confirming" || state.phase === "ready_to_connect"
+          ? state
+          : { ...state, phase: "confirming" }
+      );
+      return true;
+    } catch {
+      // Unknown is not unpaid: the page keeps what it shows.
+      return false;
+    }
+  }, [openTransaction, tenantId, accountRejected]);
+  const startOver = async () => {
+    setStartingOver(true);
+    // A server that does not answer must not hold the button.
+    const reload = window.setTimeout(() => window.location.reload(), PAID_CHECK_MS);
+    if (await showIfPaid()) window.clearTimeout(reload);
+    else window.location.reload();
+  };
+  useEffect(() => {
+    if (!openTransaction) return;
+    const onReturn = () => {
+      if (document.visibilityState === "visible") void showIfPaid();
+    };
+    document.addEventListener("visibilitychange", onReturn);
+    // Another window beside this one leaves the page visible; only the focus moves.
+    window.addEventListener("focus", onReturn);
+    return () => {
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("focus", onReturn);
+    };
+  }, [openTransaction, showIfPaid]);
 
   useEffect(() => {
     if (phase !== "paying") return;
@@ -242,11 +378,16 @@ export function CheckoutInline({
     const observe = async () => {
       try {
         // The owner-bound settlement validates the payment; readiness still comes from the cell controller.
-        const settled = transactionId
+        const settlement = transactionId
           ? await postPrivateJson("/api/evermatter/billing/checkout", { tenantId, transactionId })
           : null;
+        if (current && settlement?.state === "settled") {
+          setSettled(true);
+          if (settledCheckoutDestination(settlement, { consentOnly: true }))
+            setAssistantWaits(true);
+        }
         const status =
-          !transactionId || settled?.state === "settled"
+          !transactionId || settlement?.state === "settled"
             ? await getPrivateJson(
                 `/api/evermatter/status?tenantId=${encodeURIComponent(tenantId)}`
               )
@@ -260,8 +401,8 @@ export function CheckoutInline({
             ?.nextPaymentAt?.value;
           if (!current) return;
           if (typeof date === "string" && Number.isFinite(Date.parse(date))) setNextPayment(date);
-          const consentPath = settled
-            ? settledCheckoutDestination(settled, { consentOnly: true })
+          const consentPath = settlement
+            ? settledCheckoutDestination(settlement, { consentOnly: true })
             : null;
           setCheckout((state) => ({
             ...state,
@@ -304,6 +445,22 @@ export function CheckoutInline({
       });
   }, [phase, paid, compact, accountRejected]);
 
+  const failureText =
+    loadStep === "refused" && paddleError
+      ? `Paddle says: ${paddleError}`
+      : LOAD_FAILURE[loadStep].text;
+  const ownPageLink = checkout.transactionId ? (
+    <ButtonLink
+      href={`/checkout?_ptxn=${encodeURIComponent(checkout.transactionId)}`}
+      target="_blank"
+      rel="noopener noreferrer"
+      prefetch={false}
+      variant="ghost"
+      size="step"
+    >
+      Open the payment on its own page
+    </ButtonLink>
+  ) : null;
   const data = checkout.data;
   const money = (amount: number | undefined, ledger = false) =>
     data && amount !== undefined ? formatCheckoutMoney(amount, data.currency_code, ledger) : null;
@@ -334,7 +491,9 @@ export function CheckoutInline({
   const status = accountRejected
     ? "We couldn’t check this checkout with your current sign-in. Sign in again to continue."
     : phase === "loading"
-      ? "Getting the price from Paddle."
+      ? paddleSlow
+        ? "Still loading Paddle’s form. This can take a minute."
+        : "Getting the price from Paddle."
       : phase === "unavailable"
         ? returnFailed
           ? "We couldn’t check this checkout. Your payment may have reached Paddle."
@@ -348,11 +507,15 @@ export function CheckoutInline({
               : phase === "ready_to_connect"
                 ? "Paid. Your Evermatter is ready."
                 : paid
-                  ? setupSlow && readyEmailAvailable
-                    ? `We’ll email ${email} when it’s ready.`
-                    : setupSlow
-                      ? "Still switching on your Evermatter. You can return here later."
-                      : "Paid. Switching on your Evermatter."
+                  ? !settled
+                    ? setupSlow
+                      ? "Still confirming your payment. Keep this page open."
+                      : "Paid. Confirming your payment takes a few seconds."
+                    : setupSlow && readyEmailAvailable
+                      ? `We’ll email ${email} when it’s ready.`
+                      : `Paid. Starting your Evermatter takes a few minutes.${
+                          assistantWaits ? "" : " You can close this page and come back."
+                        }`
                   : recurring && cadence
                     ? `Then ${recurring} ${cadence}. ${renewal ? `Next on ${renewal}. ` : ""}Cancel any time.`
                     : "Paddle shows your next payment before you pay.";
@@ -363,11 +526,11 @@ export function CheckoutInline({
             kind: "work" as const,
             on: true,
             amber: true,
-            clear: `[data-checkout-panel="${frameTarget}"]`,
+            clear: LIGHTS_CLEAR,
             toward: `[data-checkout-panel="${frameTarget}"]`,
           }
         : phase === "ready_to_connect"
-          ? { kind: "connect" as const }
+          ? { kind: "connect" as const, clear: LIGHTS_CLEAR }
           : undefined,
     [paying, phase, frameTarget]
   );
@@ -382,26 +545,13 @@ export function CheckoutInline({
           : "rest";
 
   return (
-    <main className={`brand-evermatter ${styles.page}`} data-alive-surface>
-      <FlowField kind={paying || paid ? "hold" : "quiet"} activity={activity} checkout />
-      <header className={styles.header}>
-        <a
-          href={productHref("/exomem/home")}
-          className={styles.wordmark}
-          aria-label="Evermatter home"
-          data-graph-clear
-        >
-          <Wordmark />
-        </a>
-        <span className={styles.email} data-graph-clear>
-          {email}
-        </span>
-      </header>
-      {/* As on every flow page, the theme control sits at the page gutter (Journey board). */}
-      <span className={styles.theme} data-graph-header>
-        <ThemeToggle align="end" />
-      </span>
-      <section className={styles.content}>
+    <main className={`${base.page} ${styles.page} brand-evermatter`} data-alive-surface>
+      <FlowField
+        kind={paying ? "hold" : paid && !paidOnArrival ? "wave" : "live"}
+        activity={activity}
+      />
+      <JourneyHeader signedIn email={email} />
+      <section className={styles.content} data-field-content data-field-lines>
         <div className={styles.heading}>
           <h1>
             <Swap k={paid ? "subscribed" : "subscribe"}>
@@ -419,11 +569,15 @@ export function CheckoutInline({
           className={styles.panel}
           data-checkout-panel={frameTarget}
           data-paid={paid || undefined}
+          data-lit={paying || paid ? "" : undefined}
         >
           <div className={styles.summary}>
             <div className={styles.product}>
-              <span className={styles.tile}>
-                <Mark size={27} state={markState} steps={5} step={progressStep} />
+              <span
+                className={styles.tile}
+                data-lit={phase === "ready_to_connect" ? "" : undefined}
+              >
+                <Mark size={35} state={markState} steps={5} step={progressStep} />
               </span>
               <span>
                 Evermatter
@@ -480,28 +634,26 @@ export function CheckoutInline({
             </dl>
             <div className={styles.statusLine}>
               {paying || paid ? (
-                <Mark size={22} state={markState} steps={5} step={progressStep} />
+                <span
+                  className={styles.dot}
+                  data-busy={phase === "ready_to_connect" ? undefined : ""}
+                  aria-hidden="true"
+                />
               ) : null}
               <span>
-                <Swap k={phase + String(accountRejected) + String(setupSlow) + String(renewal)}>
+                <Swap
+                  k={
+                    phase +
+                    String(accountRejected) +
+                    String(settled) +
+                    String(setupSlow) +
+                    String(renewal) +
+                    String(paddleSlow)
+                  }
+                >
                   {status}
                 </Swap>
               </span>
-            </div>
-            <div className={styles.gets}>
-              <ul>
-                <li>One knowledge base for every assistant you connect</li>
-                <li>Keeps what changed, why, and what replaced it</li>
-                {/* No export promise while Home offers none (design.md (s)). */}
-                <li>
-                  {exportOffered
-                    ? "Plain Markdown you own. Export it any time."
-                    : "Plain Markdown you own."}
-                </li>
-              </ul>
-              {phase === "ready_to_connect" ? null : (
-                <p className={styles.next}>Next: add Evermatter to your assistant</p>
-              )}
             </div>
           </div>
           <div className={styles.paymentArea}>
@@ -532,10 +684,11 @@ export function CheckoutInline({
                   </Collapse>
                 ),
                 loading: (
-                  <div className={styles.loading} aria-hidden>
+                  <div className={styles.loading}>
                     <Skeleton height={64} />
                     <Skeleton height={64} />
                     <Skeleton height={120} />
+                    {paddleSlow ? ownPageLink : null}
                   </div>
                 ),
                 unavailable: (
@@ -545,32 +698,40 @@ export function CheckoutInline({
                         ? "Sign in again to continue"
                         : returnFailed
                           ? "We couldn’t check this checkout"
-                          : "Paddle’s form didn’t load"}
+                          : LOAD_FAILURE[loadStep].title}
                     </h2>
                     <p>
                       {accountRejected
                         ? "This does not change any payment Paddle received. Sign in to the account that opened this checkout."
                         : returnFailed
                           ? "Your payment may have reached Paddle. Try again, or check your account."
-                          : returnedTransactionId
-                            ? "A content blocker or a weak connection can stop it."
-                            : "A content blocker or a weak connection can stop it. Nothing was charged."}
+                          : loadStep === "server" || formOpened || returnedTransactionId
+                            ? failureText
+                            : `${failureText} You haven’t paid on this page.`}
                     </p>
-                    <Button
-                      ref={retryButton}
-                      size="page"
-                      onClick={() =>
-                        accountRejected
-                          ? window.location.assign(appPagePathHere("/exomem/sign-in"))
-                          : window.location.reload()
-                      }
-                    >
-                      {accountRejected ? "Sign in again" : "Try again"}
-                    </Button>
+                    <div className={styles.wide}>
+                      <Button
+                        ref={retryButton}
+                        size="step"
+                        working={startingOver && !accountRejected}
+                        onClick={() =>
+                          accountRejected
+                            ? window.location.assign(appPagePathHere("/exomem/sign-in"))
+                            : void startOver()
+                        }
+                      >
+                        {accountRejected
+                          ? "Sign in again"
+                          : startingOver
+                            ? "Checking the payment…"
+                            : "Try again"}
+                      </Button>
+                    </div>
+                    {!accountRejected && !returnFailed ? ownPageLink : null}
                     {returnFailed || accountRejected ? (
                       <Button
                         variant="ghost"
-                        size="page"
+                        size="step"
                         onClick={() => {
                           forgetReturnedTransaction(returnedTransactionId);
                           window.location.replace(appPagePathHere("/exomem/home"));
@@ -583,25 +744,34 @@ export function CheckoutInline({
                 ),
                 paid: (
                   <div className={styles.paid} ref={paidPanel}>
-                    <Mark size={60} state={markState} steps={5} step={progressStep} />
+                    <Mark size={140} state={markState} steps={5} step={progressStep} />
                     <h2>
-                      <Swap k={phase}>
+                      <Swap k={phase + String(settled)}>
                         {phase === "ready_to_connect"
                           ? "Your Evermatter is ready"
-                          : "Paid. Almost ready."}
+                          : settled
+                            ? "Paid. Starting your Evermatter."
+                            : "Paid. Confirming your payment."}
                       </Swap>
                     </h2>
                     {phase === "confirming" ? (
                       <ol className={styles.readySteps}>
                         <li>
-                          <span className={styles.stepDone} aria-hidden="true">
-                            ✓
-                          </span>
-                          Payment received by Paddle
+                          {settled ? (
+                            <span className={styles.stepDone} aria-hidden="true">
+                              ✓
+                            </span>
+                          ) : (
+                            <span className={styles.stepNow} aria-hidden="true" />
+                          )}
+                          {settled ? "Payment received by Paddle" : "Confirming your payment"}
                         </li>
-                        <li>
-                          <span className={styles.stepNow} aria-hidden="true" />
-                          Switching on your Evermatter
+                        <li className={settled ? undefined : styles.stepNext}>
+                          <span
+                            className={settled ? styles.stepNow : styles.stepRing}
+                            aria-hidden="true"
+                          />
+                          Starting your Evermatter, a few minutes
                         </li>
                         <li className={styles.stepNext}>
                           <span className={styles.stepRing} aria-hidden="true" />
@@ -615,14 +785,14 @@ export function CheckoutInline({
                     <div
                       className={
                         phase === "ready_to_connect"
-                          ? styles.readySlot
-                          : `${styles.readySlot} ${styles.notYet}`
+                          ? styles.wide
+                          : `${styles.wide} ${styles.notYet}`
                       }
                     >
                       <Button
                         ref={readyButton}
                         variant="primary"
-                        size="page"
+                        size="step"
                         disabled={phase !== "ready_to_connect"}
                         onClick={() => {
                           if (checkout.consentPath)
@@ -641,8 +811,27 @@ export function CheckoutInline({
               }}
             />
           </div>
+          <div className={styles.gets}>
+            <ul>
+              <li>One knowledge base for every assistant you connect</li>
+              <li>Keeps what changed, why, and what replaced it</li>
+              {/* No export promise while Home offers none (design.md (s)). */}
+              <li>
+                {exportOffered
+                  ? "Plain Markdown you own. Export it any time."
+                  : "Plain Markdown you own."}
+              </li>
+            </ul>
+            {phase === "ready_to_connect" ? null : (
+              <p className={styles.next}>Next: add Evermatter to your assistant</p>
+            )}
+          </div>
         </div>
       </section>
+      <div className={styles.foot} data-field-content>
+        {requestFrom ? <RequestLine from={requestFrom} /> : null}
+        <SourceLink />
+      </div>
       <p className={styles.announcement} role="status" aria-live="polite">
         {status}
       </p>

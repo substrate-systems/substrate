@@ -31,7 +31,12 @@ export function Wordmark({
   const cls = n.cls === "breathe" && !breathe ? "" : n.cls;
   return (
     <svg
-      className={cx(`${styles.mark} ${styles.wordmark}`, cls && styles[cls], className)}
+      className={cx(
+        `${styles.mark} ${styles.wordmark}`,
+        cls && styles[cls],
+        n.b > n.w && styles.writing,
+        className
+      )}
       viewBox={WORD_VIEWBOX}
       height={height}
       role={label ? "img" : undefined}

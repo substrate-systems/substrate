@@ -16,12 +16,9 @@ import {
 } from "@/lib/exomem-hosted/oauth-continuity";
 import { isAcceptedCloudResource, loadExomemCloudResource } from "@/lib/exomem-hosted/cloud-config";
 import { resolveCloudAuthorizationScope } from "@/lib/exomem-hosted/cloud-oauth";
-import { clientNetworkKey } from "@/lib/exomem-hosted/oauth-http";
+import { clientNetworkKey, clientNetworkPrefixKey } from "@/lib/exomem-hosted/oauth-http";
 import { registerAdmittedCimdClient } from "@/lib/exomem-hosted/oauth-store";
-import {
-  exomemPublicPageUrl,
-  signInHostMoveTarget,
-} from "@/lib/exomem-hosted/public-origin";
+import { exomemPublicPageUrl, signInHostMoveTarget } from "@/lib/exomem-hosted/public-origin";
 import {
   clientAddressKey,
   EXOMEM_RATE_LIMITS,
@@ -52,7 +49,8 @@ type AuthorizeRefusalReason =
   | "response_type"
   | "scope_required"
   | "unknown_client"
-  | "rate_limited";
+  | "rate_limited"
+  | "no_place";
 
 // How the client was registered, named from the registry's own closed admission modes.
 const CLIENT_KIND: Record<ApprovedOAuthContinuationClient["admissionMode"], string> = {
@@ -73,6 +71,8 @@ function emitAuthorizeEvent(input: {
   reason: AuthorizeRefusalReason | null;
   client: ApprovedOAuthContinuationClient | null;
   query: URLSearchParams | null;
+  /** Every place was taken, so this start ended the oldest request of the busiest network. */
+  displacedPending?: boolean;
 }): void {
   const scope = input.query?.get("scope") ?? "";
   emitAccessEvent({
@@ -89,6 +89,7 @@ function emitAuthorizeEvent(input: {
     resourcePresent: input.query?.has("resource") ?? false,
     scopePresent: scope !== "",
     offlineAccessPresent: scope.split(" ").includes("offline_access"),
+    ...(input.displacedPending ? { displacedPending: true } : {}),
   });
 }
 
@@ -254,9 +255,15 @@ export async function GET(request: Request): Promise<NextResponse> {
     const moved = onAnotherHost(request, url);
     if (moved) return moved;
     query = url.searchParams;
-    // An IPv6 host owns a /64, so its key is the /64, as on the register route.
-    const network = clientNetworkKey(clientAddressKey(request) ?? "unavailable");
-    const ipAllowed = await takeExomemRateLimit(EXOMEM_RATE_LIMITS.oauthAuthorizeIp, network);
+    // As on the register route: an IPv6 host owns a /64, so its key is the /64, and the /48 comes
+    // second so that a request the /64 refuses never spends from it.
+    const address = clientAddressKey(request) ?? "unavailable";
+    const network = clientNetworkKey(address);
+    const prefixKey = clientNetworkPrefixKey(address);
+    const ipAllowed =
+      (await takeExomemRateLimit(EXOMEM_RATE_LIMITS.oauthAuthorizeIp, network)) &&
+      (prefixKey === null ||
+        (await takeExomemRateLimit(EXOMEM_RATE_LIMITS.oauthAuthorizeIpv6Prefix, prefixKey)));
     if (!ipAllowed) {
       refuse("rate_limited");
       return rateLimited();
@@ -364,10 +371,20 @@ export async function GET(request: Request): Promise<NextResponse> {
     // TTL. Nothing is authorized here either way -- the holder still has to
     // submit the fresh consent form, with the matching form nonce, to mint a
     // code, and that nonce cookie is httpOnly.
-    const transaction = await createOAuthContinuation(authorization);
-    if (!transaction)
+    const transaction = await createOAuthContinuation({
+      ...authorization,
+      network: prefixKey ?? network,
+    });
+    if (!transaction) {
+      refuse("no_place");
       return authorizationError(callback.redirectUri, callback.state, "temporarily_unavailable");
-    emitAuthorizeEvent({ reason: null, client, query });
+    }
+    emitAuthorizeEvent({
+      reason: null,
+      client,
+      query,
+      displacedPending: transaction.displaced,
+    });
     const response = NextResponse.redirect(
       exomemPublicPageUrl(oauthConsentPath(transaction.transaction)),
       303

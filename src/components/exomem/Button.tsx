@@ -5,15 +5,13 @@ import styles from "./Button.module.css";
 
 type Variant = "primary" | "secondary" | "quiet" | "amber" | "ghost";
 /**
- * panel: h 36 inside panels · page: h 48, a page's main action · landing: the landing's
- * calls to action (a full-width 52 px block on a phone) · row: h 44 and at least 112 wide,
- * a row's action on Home · account: the row size at 12.5 px, Home's billing and export
- * actions (500 when filled) · detail: h 36 and at least 112 wide, the action of a line
- * under a row or of a notice. A ghost button is panel (back links, "Copy path") or page:
- * a flow page's quiet second action under its main one. Dialog actions use the Home
- * boards' 46 px primary, 44 px secondary and 40 px quiet controls.
+ * step: h 58, the actions of a flow page, in the landing's letters · copy: h 42, in a flow page's
+ * card · panel: h 36 inside panels · page: h 48, a page's main action · row: h 40, Home's button,
+ * in a row, a line or a notice · dialog: h 46, the actions of Home's pane. A ghost button is panel
+ * (back links, "Copy path"), step or page: a flow page's quiet second action under its main one,
+ * dialog, the pane's, or row, Home's underlined one.
  */
-type Size = "panel" | "page" | "landing" | "row" | "account" | "detail" | "dialog" | "line";
+type Size = "step" | "copy" | "panel" | "page" | "row" | "dialog";
 
 type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className"> & {
   ref?: Ref<HTMLButtonElement>;
@@ -39,8 +37,10 @@ function buttonClasses(variant: Variant, size: Size, countdown = false): string 
     phone.hitArea,
     variant !== "secondary" && styles[variant],
     variant !== "ghost" && size !== "panel" && styles[size],
+    variant === "ghost" && size === "step" && styles.ghostStep,
     variant === "ghost" && size === "page" && styles.ghostPage,
     variant === "ghost" && size === "dialog" && styles.ghostDialog,
+    variant === "ghost" && size === "row" && styles.ghostRow,
     countdown && styles.countdown,
   ]
     .filter(Boolean)

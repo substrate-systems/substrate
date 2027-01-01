@@ -16,7 +16,12 @@ import {
   type CloudGatewayDependencies,
 } from "../cloud-handler";
 import { cloudArtifactTransportEnabled } from "../cloud-artifacts";
-import { cloudUploadEnabled, signCloudUploadRoute } from "../cloud-origin";
+import {
+  CLOUD_UPLOAD_ENVELOPES,
+  cloudUploadEnabled,
+  cloudUploadsConfigured,
+  signCloudUploadRoute,
+} from "../cloud-origin";
 import { testUpstream } from "./upstream-fixture";
 
 // bridge-cloud-agent-uploads: the gateway half of the Cloud upload handoff.
@@ -205,6 +210,17 @@ describe("Cloud upload handoff at the gateway", () => {
     await assert.rejects(
       signCloudUploadRoute({ ...LOGIN, clientId: "x".repeat(4096) }, privateKey)
     );
+  });
+
+  it("refuses a resumable envelope on the one-request upload route before reading the body", async () => {
+    const token = (await handoffToken()).replace(
+      CLOUD_UPLOAD_ENVELOPES.upload.envelope,
+      CLOUD_UPLOAD_ENVELOPES.resumable.envelope
+    );
+    const { request, bodyRead } = uploadRequest(token);
+    const response = await handleCloudUploadRequest(request, deps());
+    assert.equal(response.status, 401);
+    assert.equal(bodyRead(), false);
   });
 
   it("refuses before reading the body or contacting a cell when the handoff's login is not current", async () => {
@@ -468,6 +484,40 @@ describe("Cloud upload handoff at the gateway", () => {
     assert.equal(JSON.stringify(await response.json()).includes("exomem-held"), false);
   });
 
+  it("frees the slot of a caller who left during the login check after the bytes", async () => {
+    const check = Promise.withResolvers<null>();
+    const pending: Promise<Response>[] = [];
+    let checks = 0;
+    const upload = async (signal: AbortSignal | undefined, last: boolean) => {
+      let lookups = 0;
+      const { request } = uploadRequest(await handoffToken());
+      return handleCloudUploadRequest(
+        signal ? new Request(request, { signal }) : request,
+        deps({
+          findLogin: async () => {
+            if (lookups++ === 0 || last) return LOGIN;
+            checks += 1;
+            return check.promise;
+          },
+          fetchCell: async (_input, init) => {
+            await new Response(init?.body).arrayBuffer();
+            return Response.json({ state: "saved" }, { status: 201 });
+          },
+        })
+      );
+    };
+    // One app holds at most four calls at once.
+    for (let left = 1; left <= 4; left += 1) {
+      const caller = new AbortController();
+      pending.push(upload(caller.signal, false));
+      while (checks < left) await new Promise((resolve) => setTimeout(resolve, 5));
+      caller.abort();
+    }
+    assert.notEqual((await upload(undefined, true)).status, 429);
+    check.resolve(null);
+    await Promise.all(pending);
+  });
+
   it("relays the cell's ticket refusal but reports its bearer refusal as a gateway fault", async () => {
     const answers: Array<[object, number]> = [
       [{ code: "UPLOAD_HANDOFF_UNAVAILABLE", reason: "no usable upload handoff" }, 401],
@@ -553,6 +603,27 @@ describe("Cloud upload handoff at the gateway", () => {
       );
       assert.equal(warn.mock.callCount(), 0);
     });
+  });
+
+  it("selects every cell for uploads only for the exact value true, with the list ignored", () => {
+    // Catches a switch that reads as on for a near miss, which would widen upload authority to every tenant.
+    const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const env = {
+      EXOMEM_CLOUD_MCP_URL: RESOURCE,
+      EXOMEM_CLOUD_MCP_PATH: CONFIG.mcpPath,
+      EXOMEM_CLOUD_CELL_TOKEN_KEY: CELL_TOKEN_KEY.toString("hex"),
+      EXOMEM_CLOUD_ARTIFACT_SIGNING_KEY: pem,
+      EXOMEM_CLOUD_UPLOAD_ENABLED: "true",
+      EXOMEM_CLOUD_UPLOAD_CELL_IDS: "[]",
+    };
+    const everywhere = loadExomemCloudConfig({ ...env, EXOMEM_CLOUD_UPLOAD_ALL_CELLS: "true" });
+    assert.equal(cloudUploadsConfigured(everywhere), true);
+    assert.equal(cloudUploadEnabled(everywhere, "bbbbbbbbbbbbbbbb"), true);
+    for (const nearMiss of ["True", "1", " true", ""]) {
+      const config = loadExomemCloudConfig({ ...env, EXOMEM_CLOUD_UPLOAD_ALL_CELLS: nearMiss });
+      assert.equal(cloudUploadsConfigured(config), false, nearMiss);
+      assert.equal(cloudUploadEnabled(config, "bbbbbbbbbbbbbbbb"), false, nearMiss);
+    }
   });
 
   it("selects upload cells and artifact cells independently", () => {

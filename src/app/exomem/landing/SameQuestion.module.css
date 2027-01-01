@@ -1,0 +1,269 @@
+/* The same question, asked of an app without a memory and of one with it. */
+.compare {
+  position: relative;
+  margin-top: 44px;
+}
+
+.ask {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 22px;
+}
+
+.question {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+}
+
+.question .bubble p {
+  padding: 17px 26px;
+  font-size: clamp(19px, 1.8vw, 26px);
+  line-height: 1.4;
+}
+
+/* The line from the question to both answers: a stem, and an arm to each side. */
+.fork {
+  position: relative;
+  width: 50%;
+  height: 58px;
+}
+
+.fork > * {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50%;
+  border: 0 solid var(--exo-border-strong);
+}
+
+.fork > *::before,
+.fork > *::after {
+  content: "";
+  position: absolute;
+  border: 0 solid;
+  border-color: inherit;
+}
+
+.toWithout {
+  left: 0;
+}
+
+.toWithout::before {
+  top: 0;
+  left: 14px;
+  right: 0;
+  height: 28.75px;
+  border-right-width: 1.5px !important;
+  border-bottom-width: 1.5px !important;
+  border-bottom-right-radius: 14px;
+}
+
+.toWithout::after {
+  top: 27.25px;
+  bottom: 0;
+  left: 0;
+  width: 14px;
+  border-top-width: 1.5px !important;
+  border-left-width: 1.5px !important;
+  border-top-left-radius: 14px;
+}
+
+.fork .toWith {
+  right: 0;
+  border-color: var(--exo-amber);
+}
+
+.toWith::before {
+  top: 0;
+  left: -1.75px;
+  right: 14px;
+  height: 29px;
+  border-bottom-width: 2px !important;
+  border-left-width: 2px !important;
+  border-bottom-left-radius: 14px;
+}
+
+.toWith::after {
+  top: 27px;
+  right: 0;
+  bottom: 0;
+  width: 14px;
+  border-top-width: 2px !important;
+  border-right-width: 2px !important;
+  border-top-right-radius: 14px;
+}
+
+.answers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: clamp(14px, 1.6vw, 26px);
+  touch-action: pan-y;
+}
+
+.answer {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto auto 180px auto 1fr;
+  min-width: 0;
+  padding: 28px clamp(22px, 2.4vw, 40px) 34px;
+  border: 1px dashed var(--exo-border-input);
+  border-radius: 28px;
+}
+
+.answer h3 {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  color: var(--fg-secondary);
+  font: 500 19px/28px var(--font-sans-exo);
+}
+
+.answer h3 svg {
+  width: 14px;
+  height: 20px;
+}
+
+.verdict {
+  margin-top: 8px;
+  color: var(--fg-secondary);
+  font: 400 clamp(24px, 2.3vw, 37px) / 1.2 var(--font-mono-exo);
+  letter-spacing: -0.04em;
+}
+
+.reply {
+  min-height: 4.4em;
+  color: var(--fg-secondary);
+  font-size: clamp(20px, 1.75vw, 27px);
+  line-height: 1.45;
+}
+
+.with {
+  border-style: solid;
+  border-color: var(--exo-border-strong);
+}
+
+.with h3,
+.with .verdict,
+.with .reply {
+  color: var(--fg-primary);
+}
+
+.source {
+  display: flex;
+  align-self: end;
+  align-items: center;
+  gap: 14px;
+  min-height: 62px;
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--exo-border-card);
+  color: var(--fg-secondary);
+  font-size: 16.5px;
+  line-height: 24px;
+}
+
+.source b {
+  display: block;
+  color: var(--fg-primary);
+  font-weight: 500;
+}
+
+.source i {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--exo-border-strong);
+  border-radius: 50%;
+}
+
+.with .source i {
+  border: 0;
+  background: var(--exo-amber);
+}
+
+@media (max-width: 699px) {
+  /* The question and both answers in one screen. */
+  .compare {
+    margin-top: 20px;
+  }
+
+  .ask {
+    gap: 12px;
+    justify-items: start;
+  }
+
+  .question {
+    gap: 6px;
+    justify-items: end;
+    width: 100%;
+  }
+
+  .question .bubble p {
+    padding: 11px 17px;
+    font-size: 17px;
+  }
+
+  .fork {
+    display: none;
+  }
+
+  .answers {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    margin-top: 12px;
+  }
+
+  .answer {
+    grid-template-rows: auto auto 66px auto;
+    padding: 14px 18px 15px;
+    border-radius: 20px;
+  }
+
+  .with {
+    grid-template-rows: auto auto 128px auto auto;
+  }
+
+  .answer h3 {
+    font-size: 15px;
+    line-height: 22px;
+  }
+
+  .verdict {
+    margin-top: 1px;
+    font-size: 21px;
+    line-height: 27px;
+  }
+
+  .reply {
+    min-height: 0;
+    font-size: 17px;
+    line-height: 24px;
+  }
+
+  .source {
+    min-height: 0;
+    margin-top: 11px;
+    padding-top: 11px;
+    font-size: 15px;
+    line-height: 21px;
+  }
+
+  .answer:not(.with) .source {
+    display: none;
+  }
+}
+
+@media (min-width: 1900px) {
+  .answer {
+    grid-template-rows: auto auto 240px auto 1fr;
+  }
+}
+
+/* The drawings need scripts, so without them the cards need no room for one. */
+@media (scripting: none) {
+  .answer {
+    grid-template-rows: auto auto 24px auto 1fr;
+  }
+}

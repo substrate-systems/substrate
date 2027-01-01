@@ -3,46 +3,56 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { Button } from "@/components/exomem/Button";
 import { Collapse } from "@/components/exomem/Transitions";
+import { productHref } from "@/lib/exomem/product-href";
 import { HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/home-anchors";
 import type { ExportView, PlanView, StorageFigureView, StorageView } from "./home-view";
 import { Section } from "./home-chrome";
+import { Row, RowButton, RowLink } from "./home-rows";
 import styles from "./home.module.css";
 
-function StorageBar({ fraction }: { fraction: number }) {
+export function StorageBar({ fraction }: { fraction: number }) {
   return (
-    <div
+    <span
       className={styles.bar}
       role="img"
       aria-label={`${Math.floor(Math.min(1, fraction) * 100)}% used`}
     >
-      <div
-        className={`${styles.barFill} ${fraction >= 0.8 ? styles.barFull : ""}`}
-        style={{ width: `${Math.min(100, fraction * 100).toFixed(1)}%` }}
-      />
-    </div>
+      <span style={{ width: `${Math.min(100, fraction * 100).toFixed(1)}%` }} />
+    </span>
   );
 }
 
-// One figure of a media-store cell, with its own bar. A figure the cell could not read says so.
-function StorageFigureRow({ title, figure }: { title: string; figure: StorageFigureView }) {
+// One figure of the disk with its bar. A figure the cell could not read says so.
+function StorageRow({
+  title,
+  figure,
+  measured,
+}: {
+  title: string;
+  figure: StorageFigureView;
+  measured?: string;
+}) {
   return (
-    <>
-      <div className={styles.storageLine}>
-        <span className={styles.muted}>{title}</span>
-        <span>{figure.state === "known" ? figure.line : "unknown"}</span>
-      </div>
-      {figure.state === "known" && <StorageBar fraction={figure.fraction} />}
-    </>
+    <Row
+      title={title}
+      meta={measured}
+      value={
+        figure.state === "known" ? (
+          <>
+            <StorageBar fraction={figure.fraction} />
+            {figure.line}
+          </>
+        ) : (
+          "unknown"
+        )
+      }
+    />
   );
 }
 
-export function PlanAndAccount({
+export function PlanAndStorage({
   plan,
   storage,
-  email,
-  emailControl,
-  monthlyUpdateControl,
-  tenantLockControl,
   onBilling,
   billingBusy,
   billingMessage,
@@ -50,96 +60,50 @@ export function PlanAndAccount({
 }: {
   plan: PlanView;
   storage: StorageView;
-  email: string | null;
-  emailControl?: ReactNode;
-  /** The "Monthly update email" setting; absent on a reviewer account and while the account is unread. */
-  monthlyUpdateControl?: ReactNode;
-  /** The tenant lock sits with the account security settings, as its own section. */
-  tenantLockControl?: ReactNode;
   onBilling: (kind: "portal" | "checkout") => void;
   billingBusy: boolean;
   billingMessage: string | null;
   onStorage?: () => void;
 }) {
+  const { action } = plan;
   return (
-    <>
-      <Section title="Plan and account">
-        <div className={styles.row}>
-          <div className={styles.rowText}>
-            <span className={styles.rowTitle}>{plan.name}</span>
-            {plan.meta && <span className={styles.rowMeta}>{plan.meta}</span>}
-          </div>
-          {plan.action && (
-            <Button
-              size="account"
-              working={billingBusy}
-              onClick={() => onBilling(plan.action!.kind)}
-            >
-              {plan.action.label}
-            </Button>
-          )}
+    <Section title="Plan and storage">
+      {action ? (
+        <RowButton
+          title={plan.name}
+          meta={plan.meta}
+          value={action.label}
+          aria-busy={billingBusy || undefined}
+          aria-disabled={billingBusy || undefined}
+          onClick={() => {
+            if (!billingBusy) onBilling(action.kind);
+          }}
+        />
+      ) : (
+        <Row title={plan.name} meta={plan.meta} />
+      )}
+      <Collapse open={Boolean(action && billingMessage)}>
+        <div className={styles.billingStatus} role="alert">
+          {billingMessage}
         </div>
-        <Collapse open={Boolean(plan.action && billingMessage)}>
-          <div className={styles.billingStatus} role="alert">
-            {billingMessage}
-          </div>
-        </Collapse>
-        <div className={styles.storage}>
-          {storage.state === "split" ? (
-            <>
-              <StorageFigureRow title="Vault storage" figure={storage.vault} />
-              <StorageFigureRow title="Media storage" figure={storage.media} />
-              {/* "Add storage" buys volume, which only the vault figure is measured against. */}
-              <div className={styles.storageLine}>
-                <span className={styles.measured}>{storage.measured}</span>
-                {onStorage && (
-                  <Button size="line" onClick={onStorage}>
-                    Add storage
-                  </Button>
-                )}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className={styles.storageLine}>
-                <span className={styles.muted}>Storage</span>
-                <span className={styles.storageActions}>
-                  <span>
-                    {storage.state === "known"
-                      ? storage.line
-                      : storage.state === "unread"
-                        ? "can’t be read right now"
-                        : "not measured yet"}
-                  </span>
-                  {onStorage && (
-                    <Button size="line" onClick={onStorage}>
-                      Add storage
-                    </Button>
-                  )}
-                </span>
-              </div>
-              {storage.state === "known" && (
-                <>
-                  <StorageBar fraction={storage.fraction} />
-                  <span className={styles.measured}>{storage.measured}</span>
-                </>
-              )}
-            </>
-          )}
-        </div>
-        {emailControl ?? (
-          <div className={styles.row}>
-            <div className={styles.rowText}>
-              <span className={styles.rowTitle}>Email</span>
-              <span className={styles.rowMeta}>{email ?? "not available right now"}</span>
-            </div>
-          </div>
-        )}
-        {monthlyUpdateControl}
-        {plan.note && <div className={styles.panelNote}>{plan.note}</div>}
-      </Section>
-      {tenantLockControl}
-    </>
+      </Collapse>
+      {storage.state === "split" ? (
+        <>
+          <StorageRow title="Notes" figure={storage.vault} measured={storage.measured} />
+          <StorageRow title="Media" figure={storage.media} />
+        </>
+      ) : storage.state === "known" ? (
+        <StorageRow title="Storage" figure={storage} measured={storage.measured} />
+      ) : (
+        <Row
+          title="Storage"
+          value={storage.state === "unread" ? "can’t be read right now" : "not measured yet"}
+        />
+      )}
+      {/* It buys volume, which on a split disk only the notes' figure is measured against. */}
+      {onStorage && <RowButton title="Add storage" aria-haspopup="dialog" onClick={onStorage} />}
+      {plan.note && <p className={styles.panelNote}>{plan.note}</p>}
+    </Section>
   );
 }
 
@@ -152,6 +116,7 @@ export function YourData({
   onExport,
   onDownload,
   onReplaceExport,
+  accessLogOffered,
   deletion,
   onDelete,
 }: {
@@ -164,6 +129,7 @@ export function YourData({
   onExport: () => void;
   onDownload: (exportId: string) => void;
   onReplaceExport?: () => void;
+  accessLogOffered: boolean;
   /** Whose account this is: an owner may delete it, a reviewer may not; unknown leaves the row out. */
   deletion: "owner" | "reviewer" | null;
   onDelete: () => void;
@@ -182,21 +148,16 @@ export function YourData({
       {importControl}
       {exportRow && (
         <>
-          <div className={styles.row}>
-            <div className={styles.rowText}>
-              <span className={styles.rowTitle}>Export everything</span>
-              <span className={styles.rowBody}>{exportRow.description}</span>
-            </div>
+          <Row title="Export everything" meta={exportRow.description}>
             <Button
               ref={exportButton}
-              variant="primary"
-              size="account"
+              size="row"
               working={exportBusy || exportRow.busy}
               onClick={onExport}
             >
               {exportBusy || exportRow.busy ? "Preparing…" : "Export"}
             </Button>
-          </div>
+          </Row>
           <Collapse open={Boolean(exportMessage)}>
             <div className={styles.inlineStatus} role="alert">
               {exportMessage}
@@ -210,7 +171,7 @@ export function YourData({
                   <div className={styles.packRun} />
                 </div>
                 {onReplaceExport && (
-                  <Button size="detail" variant="ghost" onClick={onReplaceExport}>
+                  <Button size="row" variant="ghost" onClick={onReplaceExport}>
                     Start over…
                   </Button>
                 )}
@@ -223,7 +184,8 @@ export function YourData({
                   <span className={styles.detailText}>{detail.text}</span>
                 </span>
                 <Button
-                  size="detail"
+                  size="row"
+                  variant="primary"
                   working={downloadBusy}
                   onClick={() => onDownload(detail.exportId)}
                 >
@@ -240,7 +202,7 @@ export function YourData({
                   </span>
                 </span>
                 <Button
-                  size="detail"
+                  size="row"
                   working={exportBusy}
                   onClick={(event) => {
                     retryButton.current = event.currentTarget;
@@ -262,22 +224,15 @@ export function YourData({
           </Collapse>
         </>
       )}
-      {deletion && (
-        <div className={styles.row}>
-          <div className={styles.rowText}>
-            <span className={styles.rowTitle}>Delete Evermatter</span>
-            <span className={styles.rowBody}>
-              {deletion === "reviewer"
-                ? "Not on a reviewer account. We delete it when the review ends."
-                : "Removes everything. We email you to confirm."}
-            </span>
-          </div>
-          {deletion === "owner" && (
-            <button type="button" className={styles.linkButton} onClick={onDelete}>
-              Delete…
-            </button>
-          )}
-        </div>
+      {accessLogOffered && <RowLink title="Access log" href={productHref("/exomem/access-log")} />}
+      {deletion === "owner" && (
+        <RowButton title="Delete Evermatter" aria-haspopup="dialog" onClick={onDelete} />
+      )}
+      {deletion === "reviewer" && (
+        <Row
+          title="Delete Evermatter"
+          meta="Not on a reviewer account. We delete it when the review ends."
+        />
       )}
     </Section>
   );

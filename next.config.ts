@@ -1,32 +1,20 @@
 import type { NextConfig } from "next";
 import { assertCloudResourceList } from "./src/lib/exomem-hosted/cloud-resource-list";
-import { productPagesAtRoot, productSiteRoutes } from "./src/lib/exomem/product-site";
+import {
+  productNotFoundRewrites,
+  productPagesAtRoot,
+  productSiteRoutes,
+} from "./src/lib/exomem/product-site";
 
 // A bad accepted-resource list fails the build rather than narrowing what the Cloud accepts.
 assertCloudResourceList(process.env);
 
 const productSite = productSiteRoutes();
 
-// Keep in sync with src/app/providers.tsx — the SDK posts to /ingest and these
-// rewrites forward to whichever PostHog region is configured.
-const POSTHOG_HOST = process.env.NEXT_PUBLIC_POSTHOG_HOST ?? "https://us.i.posthog.com";
-
-/**
- * PostHog serves the SDK bundle and session assets from a sibling `-assets`
- * host (us.i.posthog.com -> us-assets.i.posthog.com). Derived rather than
- * hardcoded so switching regions only means changing the env var.
- */
-function assetsHost(host: string): string {
-  return host.replace(
-    /^(https:\/\/)([a-z0-9-]+)\.i\.posthog\.com$/,
-    (_match, scheme: string, region: string) => `${scheme}${region}-assets.i.posthog.com`
-  );
-}
-
 const nextConfig: NextConfig = {
   reactStrictMode: true,
-  // PostHog's ingest endpoints are trailing-slash sensitive; Next's default
-  // redirect would break the proxied requests.
+  // The analytics SDK posts to /ingest paths that end with a slash (src/app/ingest); Next's
+  // default redirect would add a round trip to each of those requests.
   skipTrailingSlashRedirect: true,
   // Inlined into every bundle, so product links name the root form where the site serves it
   // (src/lib/exomem/product-href.ts).
@@ -64,13 +52,8 @@ const nextConfig: NextConfig = {
         // handlers live under /api/.well-known/* (Next App Router); this
         // rewrite makes the public URL match the issuer claim.
         { source: "/.well-known/:path*", destination: "/api/.well-known/:path*" },
-        // Same-origin analytics ingest. Assets rule must precede the catch-all.
-        {
-          source: "/ingest/static/:path*",
-          destination: `${assetsHost(POSTHOG_HOST)}/static/:path*`,
-        },
-        { source: "/ingest/:path*", destination: `${POSTHOG_HOST}/:path*` },
       ],
+      fallback: productNotFoundRewrites(),
     };
   },
   async headers() {
@@ -79,7 +62,20 @@ const nextConfig: NextConfig = {
       { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
       { key: "Referrer-Policy", value: "no-referrer" },
     ];
+    // Every page shows only as a page of its own, never inside another page. In-page navigation goes
+    // from a public page to an app page without a new document, so the rule covers both.
+    // X-Frame-Options says the same to a browser without frame-ancestors.
+    const ownPageHeaders = [
+      { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+      { key: "X-Frame-Options", value: "DENY" },
+    ];
     return [
+      { source: "/(.*)", headers: ownPageHeaders },
+      // The claim page's address is for its reader only, so no request names it as the referrer.
+      {
+        source: "/endstate/claim/:path+",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // The operator page in its route form and in the root form the product site serves it at.
       { source: "/exomem/operator", headers: privateHeaders },
       { source: "/operator", headers: privateHeaders },

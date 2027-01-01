@@ -18,9 +18,10 @@ function format(iso: string, options: Intl.DateTimeFormatOptions, timeZone?: str
 
 /**
  * "26 Nov", and "26 Nov 2025" when the year is not the reader's current one. The
- * date has no time of day, so it is read as that calendar date in every zone.
+ * date has no time of day, so it is read as that calendar date in every zone. A day that
+ * stands alone has its month written out.
  */
-export function releaseDay(date: string, clock: Clock): string {
+export function releaseDay(date: string, clock: Clock, month: "short" | "long" = "short"): string {
   const day = new Date(`${date}T00:00:00Z`);
   const thisYear = new Intl.DateTimeFormat(LOCALE, {
     year: "numeric",
@@ -29,7 +30,7 @@ export function releaseDay(date: string, clock: Clock): string {
   const sameYear = day.getUTCFullYear() === Number(thisYear);
   return new Intl.DateTimeFormat(LOCALE, {
     day: "numeric",
-    month: "short",
+    month,
     ...(sameYear ? {} : { year: "numeric" }),
     timeZone: "UTC",
   }).format(day);
@@ -45,6 +46,11 @@ export function hourMinute(ms: number, timeZone?: string): string {
 /** "31 October" */
 export function dayMonth(iso: string, timeZone?: string): string {
   return format(iso, { day: "numeric", month: "long" }, timeZone);
+}
+
+/** "31 October 2027", for a date that can be a year away. */
+export function dayMonthYear(iso: string, timeZone?: string): string {
+  return format(iso, { day: "numeric", month: "long", year: "numeric" }, timeZone);
 }
 
 /** "today", "yesterday" or "31 October": the reader's calendar day, in their zone. */
@@ -91,6 +97,11 @@ export function shortDateTime(iso: string, timeZone?: string): string {
 /** "11,402" */
 export function count(value: number): string {
   return new Intl.NumberFormat(LOCALE).format(value);
+}
+
+/** Several things in one sentence: "one, two and three". */
+export function list(things: readonly string[]): string {
+  return new Intl.ListFormat(LOCALE).format(things);
 }
 
 /** "1 file", "1,204 files". */

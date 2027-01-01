@@ -55,11 +55,17 @@ function declaresNoReferrer(file: string): boolean {
  */
 function routesDeclaringNoReferrer(): string[] {
   const routes: string[] = [];
-  for (const entry of readdirSync(EXOMEM_DIR, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const page = path.join(EXOMEM_DIR, entry.name, "page.tsx");
-    if (existsSync(page) && declaresNoReferrer(page)) routes.push(`/exomem/${entry.name}`);
-  }
+  const look = (folder: string) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const inside = path.join(folder, entry.name);
+      // A route group: its name is not part of the address.
+      if (entry.name.startsWith("(")) look(inside);
+      const page = path.join(inside, "page.tsx");
+      if (existsSync(page) && declaresNoReferrer(page)) routes.push(`/exomem/${entry.name}`);
+    }
+  };
+  look(EXOMEM_DIR);
   return routes.sort();
 }
 
@@ -69,7 +75,8 @@ describe("private Exomem analytics exclusion", () => {
 
     // Guard the guard: if this ever finds nothing, the detection broke and the
     // test would pass vacuously while covering nothing.
-    assert.ok(privateRoutes.length > 0, "expected to find no-referrer routes on disk");
+    assert.ok(privateRoutes.includes("/exomem/home"), "expected to find no-referrer routes");
+    assert.ok(privateRoutes.includes("/exomem/sign-in"), "expected to look into route groups");
 
     for (const route of privateRoutes) {
       assert.equal(

@@ -2,10 +2,7 @@
 // to their nearest neighbours. A port of graph() in the Journey board (field "web"),
 // with the board's seed, so the same screen size draws the same web.
 
-import { trimEdge } from "./alive-engine";
-import { clearGraphHeader, type GraphHeader } from "./graph-header";
-
-type FieldNode = { x: number; y: number; s: number; nd: number; hub: boolean };
+type FieldNode = { x: number; y: number; r: number; nd: number; hub: boolean };
 type FieldEdge = {
   x: number;
   y: number;
@@ -42,40 +39,53 @@ function rng(seed: number) {
 
 const round = (value: number, digits: number) => Number(value.toFixed(digits));
 
-function seg(a: Point, b: Point) {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
+/** The line between two notes, `gap` away from both. */
+function seg(a: Point & { r: number }, b: Point & { r: number }, gap: number) {
+  const angle = Math.atan2(b.y - a.y, b.x - a.x);
+  const from = a.r + gap;
   return {
-    x: round(a.x, 1),
-    y: round(a.y, 1),
-    w: round(Math.hypot(dx, dy), 1),
-    a: round((Math.atan2(dy, dx) * 180) / Math.PI, 2),
+    x: round(a.x + Math.cos(angle) * from, 2),
+    y: round(a.y + Math.sin(angle) * from, 2),
+    w: round(Math.max(0, Math.hypot(b.x - a.x, b.y - a.y) - from - b.r - gap), 2),
+    a: round((angle * 180) / Math.PI, 2),
   };
 }
 
+/** The board's web, and the room that each of its notes has in a high window, for a wider one. */
+const BOARD = { width: 1280, notes: 96, hubs: 9, room: 7600 };
+/** The points that fly to the notes are more than this (point-field/engine.ts). */
+const MOST_NOTES = 320;
+
+/** A note grows with the window up to this, and a link ends this far from it (screen px). */
+const MOST_GROWTH = 1.25;
+const GAP = 1.5;
+
 /**
- * Lays out the web for a vw × vh page. `phone` uses the phone density; `footer`
- * keeps the strip under the content clear for the request footer (pages opened by an app).
+ * Lays out the web for a vw × vh page, drawn `scale` times as large. `phone` uses the phone
+ * density.
  */
 export function buildFieldLayout(
   vw: number,
   vh: number,
   phone: boolean,
-  footer: boolean,
-  header: GraphHeader = { boxes: [], controls: [] }
+  scale: number
 ): FieldLayout {
-  // The page's own furniture stays clear: the content column, the wordmark, the header's right side.
+  // The content column stays clear, and so do the two top corners.
   const box = phone
     ? { x0: -1, x1: vw + 1, y0: 120, y1: vh - 110 }
     : { x0: vw / 2 - 290, x1: vw / 2 + 290, y0: 100, y1: vh - 90 };
   const blocked = (x: number, y: number) =>
     (x > box.x0 && x < box.x1 && y > box.y0 && y < box.y1) ||
     (x < 140 && y < 62) ||
-    (!phone && x > vw - 270 && y < 62) ||
-    (footer && x > vw / 2 - 140 && x < vw / 2 + 140 && y > vh - 56);
+    (!phone && x > vw - 270 && y < 62);
 
   const rnd = rng(23);
-  const count = phone ? 44 : 96;
+  const free = vw * vh - (box.x1 - box.x0) * Math.max(0, box.y1 - box.y0);
+  const count = phone
+    ? 44
+    : vw > BOARD.width
+      ? Math.min(MOST_NOTES, Math.max(BOARD.notes, Math.round(free / BOARD.room)))
+      : BOARD.notes;
   const minD = phone ? 34 : 46;
   const pts: Point[] = [];
   for (let tries = 0; pts.length < count && tries < 40000; tries++) {
@@ -84,12 +94,6 @@ export function buildFieldLayout(
     if (blocked(x, y)) continue;
     if (pts.every((p) => (p.x - x) ** 2 + (p.y - y) ** 2 > minD * minD)) pts.push({ x, y });
   }
-
-  clearGraphHeader(
-    pts.map((p) => Object.assign(p, { r: 4.5 })),
-    [],
-    header
-  );
 
   // Each note links to its three nearest neighbours within reach.
   const links: [number, number][] = [];
@@ -105,14 +109,7 @@ export function buildFieldLayout(
       .forEach(([j, d]) => {
         if (Math.sqrt(d) > maxL) return;
         const key = i < j ? `${i}-${j}` : `${j}-${i}`;
-        if (
-          seen.has(key) ||
-          !clearGraphHeader(pts as (Point & { r: number })[], [[i, j]], {
-            boxes: [],
-            controls: header.controls,
-          }).length
-        )
-          return;
+        if (seen.has(key)) return;
         seen.add(key);
         links.push([i, j]);
         adj[i].push(j);
@@ -151,7 +148,7 @@ export function buildFieldLayout(
     degree
       .map((d, i) => [i, d])
       .sort((a, b) => b[1] - a[1])
-      .slice(0, phone ? 5 : 9)
+      .slice(0, phone ? 5 : Math.round((BOARD.hubs * count) / BOARD.notes))
       .map((a) => a[0])
   );
   const base = links.map(() => rnd() < 0.34);
@@ -164,26 +161,20 @@ export function buildFieldLayout(
   });
 
   const nodes = pts.map((p, i) => {
-    const s = Math.round(Math.min(9, 2.6 + degree[i] * 0.95));
+    const size = Math.round(Math.min(9, 2.6 + degree[i] * 0.95));
     return {
-      x: Math.round(p.x - s / 2),
-      y: Math.round(p.y - s / 2),
-      s,
+      x: Math.round(p.x - size / 2) + size / 2,
+      y: Math.round(p.y - size / 2) + size / 2,
+      r: ((size / 2) * Math.min(scale, MOST_GROWTH)) / scale,
       nd: round(depth[i] * stepT + 0.22, 2),
       hub: hubs.has(i),
     };
   });
-  // Round 41: a link stops at each note's edge, so no line shows through a note.
-  const edgeOf = (i: number) => ({
-    x: nodes[i].x + nodes[i].s / 2,
-    y: nodes[i].y + nodes[i].s / 2,
-    r: nodes[i].s / 2,
-  });
+  // A link stops just before each note, so no line shows through one.
   const edges = links.map(([i, j], k) => {
     const [a, b] = depth[i] <= depth[j] ? [i, j] : [j, i];
-    const [start, end] = trimEdge(edgeOf(a), edgeOf(b));
     return {
-      ...seg(start, end),
+      ...seg(nodes[a], nodes[b], GAP / scale),
       dd: round(depth[a] * stepT + rnd() * 0.25, 2),
       i,
       j,

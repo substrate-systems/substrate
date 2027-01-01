@@ -8,6 +8,7 @@ out/
 # Production
 build/
 /dist/exomem-gateway/
+/dist/home-paste-check.mjs
 
 # Misc
 .DS_Store

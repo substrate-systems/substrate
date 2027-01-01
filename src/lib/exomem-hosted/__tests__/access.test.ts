@@ -44,6 +44,16 @@ describe("Exomem hosted access", () => {
   it("normalizes and validates bound email addresses", () => {
     assert.equal(normalizeAccessEmail("  PERSON@Example.COM "), "person@example.com");
     assert.throws(() => normalizeAccessEmail("bad\n@example.com"));
+    for (const real of ["o'brien@example.com", "r&d@example.com"])
+      assert.equal(normalizeAccessEmail(real), real);
+    for (const wrong of [
+      "a`b@example.com",
+      "<b>@example.com",
+      '"a"@example.com',
+      "a@ex'ample.com",
+      "a@b&c.com",
+    ])
+      assert.throws(() => normalizeAccessEmail(wrong), wrong);
   });
 
   it("queues an owner's encrypted sign-in link without consulting admission or sending mail", async () => {

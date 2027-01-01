@@ -14,6 +14,10 @@ export type ExomemRateLimitRule = {
   windowSeconds: number;
 };
 
+// A locked authenticator app's code pair counts no app miss, so this budget is what bounds guessing
+// it, wherever a pair is the proof.
+const APP_PAIR_TRIES = { limit: 30, windowSeconds: 60 * 60 };
+
 export const EXOMEM_RATE_LIMITS = {
   adminPreAuthReadIp: {
     scope: "exomem:admin-pre-auth-read-ip",
@@ -94,11 +98,39 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 30,
     windowSeconds: 10 * 60,
   },
+  // Each paste uses the cell writer. Bound one tenant’s share of those calls.
+  ownerHomePasteTenant: {
+    scope: "exomem:owner-home-paste:tenant",
+    limit: 12,
+    windowSeconds: 60,
+  },
   // A download link from Home mints one ticket. A video element can ask again after
   // a seek, but a person plays a few recordings a minute, never 120.
   ownerMediaTicketTenant: {
     scope: "exomem:owner-media-ticket:tenant",
     limit: 120,
+    windowSeconds: 60,
+  },
+  // Each connect asks ListenBrainz about one token, from an address that all cells' owners share.
+  // A person pastes a token once, and again after a typo or the question about a new name.
+  ownerSourceTokenCheck: {
+    scope: "exomem:owner-source-token-check:tenant",
+    limit: 10,
+    windowSeconds: 10 * 60,
+  },
+  // Starting the refresh again calls the person's cell once.
+  ownerSourceStart: {
+    scope: "exomem:owner-source-start:tenant",
+    limit: 10,
+    windowSeconds: 10 * 60,
+  },
+  // Questions about a source connection that is not live, per network address. A live one never
+  // counts. The broker asks about an ended connection once before the cell's schedule stops, so
+  // 600 a minute leaves room for a whole fleet; past it a miss answers 429, which the broker reads
+  // as "could not tell" and asks again later.
+  sourceConnectionMissNetwork: {
+    scope: "exomem:source-connection-miss:network",
+    limit: 600,
     windowSeconds: 60,
   },
   // Lookup reservations already permit one request per import at a time.
@@ -107,13 +139,19 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 20,
     windowSeconds: 60,
   },
-  // Authorize runs in a person's own browser, so one network address (IPv6 by its /64) carries a
-  // household or an office, not an assistant: 60 in 10 minutes is far above a person's pace.
-  // No ceiling per client ID: the ID is public, so such a ceiling would let anyone lock every user
-  // of an assistant out.
+  // The route counts starts by network because all users of an app share its client ID.
+  // An office behind one IPv4 address or IPv6 /64 shares 60 starts per 10-minute window.
+  // Retries count. Anyone the route refuses can try again after the window ends.
   oauthAuthorizeIp: {
     scope: "exomem:oauth-authorize:ip",
     limit: 60,
+    windowSeconds: 10 * 60,
+  },
+  // Networks in one IPv6 /48 share 500 starts per window. Only requests that pass the /64
+  // check count here.
+  oauthAuthorizeIpv6Prefix: {
+    scope: "exomem:oauth-authorize:ipv6-48",
+    limit: 500,
     windowSeconds: 10 * 60,
   },
   // First-authorization CIMD registration is an unauthenticated write that also
@@ -287,8 +325,14 @@ export const EXOMEM_RATE_LIMITS = {
   // signature proof draws no lane at all.
   signInResetAppNetwork: {
     scope: "exomem:sign-in-reset-app:network",
-    limit: 30,
-    windowSeconds: 60 * 60,
+    ...APP_PAIR_TRIES,
+  },
+  // A lock ceremony's pairs for a locked app, per owner session: a tenant key would let a thief's
+  // session spend the owner's tries, and a new session needs a sign-in factor the thief lacks.
+  // A right pair gives its unit back.
+  tenantLockAppPairSession: {
+    scope: "exomem:tenant-lock-app-pair:session",
+    ...APP_PAIR_TRIES,
   },
   // The code-key challenge's own bound, per network plus the typed address (decision 4):
   // asking for a challenge spends nothing of the cancel's tries.
@@ -349,6 +393,20 @@ export function hashRateLimitKey(
     .update("\0", "utf8")
     .update(value, "utf8")
     .digest("hex");
+}
+
+/**
+ * The network that holds a pending app authorization, as a keyed digest: enough to count one
+ * network's rows, and no address in the row.
+ */
+export function pendingAuthorizationNetworkDigest(network: string): Buffer {
+  return Buffer.from(
+    hashRateLimitKey(
+      { ...EXOMEM_RATE_LIMITS.oauthAuthorizeIp, scope: "exomem:oauth-pending:network" },
+      network
+    ),
+    "hex"
+  );
 }
 
 export async function takeExomemRateLimit(

@@ -195,10 +195,17 @@ describe("functional health PostgreSQL boundary", { skip: !databaseUrl }, () => 
         assert.equal(response.status, 503);
         assert.deepEqual(await response.json(), { ok: false });
       }
-      const pending = await scoped.query(
-        "SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = 'exomem-functional-health' AND state = 'active'"
-      );
-      assert.equal(pending.rows[0].n, 0);
+      // The server ends a cancelled query a moment after the client gave it up.
+      const activeQueries = async () => {
+        const pending = await scoped.query(
+          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = 'exomem-functional-health' AND state = 'active'"
+        );
+        return pending.rows[0].n as number;
+      };
+      const deadline = Date.now() + 500;
+      while ((await activeQueries()) > 0 && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(await activeQueries(), 0);
     } finally {
       await blocker.query("ROLLBACK");
       blocker.release();

@@ -1,7 +1,6 @@
 "use client";
 
 import posthog from "posthog-js";
-import { PostHogProvider as PHProvider } from "posthog-js/react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useEffect } from "react";
 import {
@@ -32,14 +31,13 @@ let postHogInitialized = false;
  * Query strings matter here: pathname alone misses UTM-tagged landings reached
  * via client-side navigation, which is exactly how launch traffic arrives.
  */
-function PostHogPageView({ enabled }: { enabled: boolean }) {
+function PostHogPageView() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
   useEffect(() => {
-    if (!enabled) return;
     posthog.capture("$pageview", { $current_url: window.location.href });
-  }, [enabled, pathname, searchParams]);
+  }, [pathname, searchParams]);
 
   return null;
 }
@@ -47,7 +45,7 @@ function PostHogPageView({ enabled }: { enabled: boolean }) {
 /**
  * Product analytics. No-ops entirely when NEXT_PUBLIC_POSTHOG_KEY is unset, so the
  * site runs identically without a key configured. Set the key in Vercel env to enable.
- * Private Exomem routes never mount the SDK provider. Public pageviews are emitted
+ * Private Exomem routes never start the SDK. Public pageviews are emitted
  * explicitly so an SDK initialized on a public page cannot observe later private navigation.
  */
 export function PostHogProvider({ children }: { children: React.ReactNode }) {
@@ -61,7 +59,7 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
       // Same-origin ingest. Hitting the PostHog host directly gets blocked by
       // the ad blockers and DNS filters common among Windows power users, which
       // is precisely the audience being measured — the loss is silent and
-      // biased, not random. The /ingest rewrites live in next.config.ts.
+      // biased, not random. src/app/ingest/[...path]/route.ts serves /ingest.
       api_host: "/ingest",
       // Without this, links in the PostHog UI point at /ingest instead of the app.
       ui_host: POSTHOG_HOST,
@@ -79,6 +77,10 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
       capture_performance: true,
       capture_exceptions: true,
       person_profiles: "identified_only",
+      // The site evaluates no feature flags, and that request does not pass through before_send.
+      advanced_disable_feature_flags: true,
+      // The text of a page stays with its reader, so the SDK sends no dead click events.
+      capture_dead_clicks: false,
       before_send: (capture) => filterPostHogCapture(capture, window.location.href),
     });
     postHogInitialized = true;
@@ -117,13 +119,16 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
     return () => document.removeEventListener("click", onClick, { capture: true });
   }, [analyticsEnabled]);
 
-  if (!analyticsEnabled) return <>{children}</>;
+  // The page keeps its place in the tree when analytics ends: the landing changes into the sign-in
+  // page under parts that stay, and another wrapper would mount them all again.
   return (
-    <PHProvider client={posthog}>
-      <Suspense fallback={null}>
-        <PostHogPageView enabled={analyticsEnabled} />
-      </Suspense>
+    <>
+      {analyticsEnabled && (
+        <Suspense fallback={null}>
+          <PostHogPageView />
+        </Suspense>
+      )}
       {children}
-    </PHProvider>
+    </>
   );
 }

@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
+import { HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/home-anchors";
 import {
+  appPagePathHere,
   HostedBrowserError,
   postPrivateJson,
   settledCheckoutDestination,
 } from "@/lib/exomem-hosted/hosted-browser";
 import { usePaddle } from "@/lib/paddle";
+import { breakCopy } from "./copy";
 
 const SETTLE_ATTEMPTS = 10;
 const SETTLE_INTERVAL_MS = 2000;
@@ -94,6 +97,33 @@ export async function openBillingPortal(): Promise<boolean> {
     return false;
   }
 }
+
+/**
+ * Runs when the browser shows this page again as it was left, from its back cache: a button that
+ * led to Paddle would still wait for the page to go.
+ */
+export function useCameBack(run: () => void) {
+  const again = useEffectEvent(run);
+  useEffect(() => {
+    const cameBack = (event: PageTransitionEvent) => {
+      if (event.persisted) again();
+    };
+    window.addEventListener("pageshow", cameBack);
+    return () => window.removeEventListener("pageshow", cameBack);
+  }, []);
+}
+
+/** Leaves for Home, or for the part of it that `at` names. */
+export function goHome(at?: string) {
+  const home = appPagePathHere("/exomem/home");
+  window.location.assign(at ? `${home}#${at}` : home);
+}
+
+/** What an ended, paused or suspended step offers: Home's export, or Home while it has none. */
+export const exportMemoryAction = (exportOffered: boolean) => ({
+  label: exportOffered ? breakCopy.export : breakCopy.home,
+  onClick: () => goHome(exportOffered ? HOME_YOUR_DATA_ANCHOR : undefined),
+});
 
 /** Ends this browser's session, for "Switch account". */
 export async function signOut(): Promise<boolean> {

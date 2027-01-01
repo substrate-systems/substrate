@@ -1,6 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Button } from "@/components/exomem/Button";
 import { Modal } from "@/components/exomem/Modal";
 import {
@@ -68,6 +78,8 @@ import {
   type BrowserRoom,
 } from "./home-import-panels";
 import { carriesFiles, droppedItems, ImportPicker, SelectionSummary } from "./home-import-picker";
+import { HomePasteForm, type HomePaste } from "./home-paste";
+import { RowButton } from "./home-rows";
 import styles from "./home.module.css";
 import dialog from "./home-storage.module.css";
 
@@ -169,21 +181,98 @@ function pausedText(stop: Extract<Stop, { kind: "paused" }>): string {
     : "Paused. Encryption starts again from the beginning when you resume.";
 }
 
-export function ImportDocuments({
-  csrfToken,
-  account,
-  canStart,
-  storage,
-  onAccountLost,
-}: {
+/** The way to the upload and its state. The pages that show it change; the upload goes on. */
+type ImportEntry = {
+  title: string;
+  /** What the upload does now; null while there is none. */
+  status: string | null;
+  /** False: nothing can be added now, and only an earlier upload can be looked at. */
+  canAdd: boolean;
+  /** Its pane is up, with the draft of a text in it. */
+  isOpen: boolean;
+  open: () => void;
+};
+
+const ImportEntryContext = createContext<ImportEntry | null>(null);
+
+/** The draft of a text where no page has a way to its pane; while the pane is up, it stands there. */
+export function KeptDraft({ paste }: { paste: HomePaste }) {
+  return useContext(ImportEntryContext)?.isOpen ? null : <HomePasteForm paste={paste} />;
+}
+
+/** In a list of things to do with one's data. */
+export function ImportRow() {
+  const entry = useContext(ImportEntryContext);
+  return (
+    entry && (
+      <RowButton
+        title={entry.title}
+        meta={entry.status ?? (entry.canAdd ? null : "Check status or finish cleanup.")}
+        aria-haspopup="dialog"
+        onClick={entry.open}
+      />
+    )
+  );
+}
+
+/** Beside a page's headline. */
+export function ImportButton() {
+  const entry = useContext(ImportEntryContext);
+  return (
+    entry && (
+      <div className={styles.importEntry}>
+        {entry.status && <span className={styles.rowMeta}>{entry.status}</span>}
+        <Button
+          size="row"
+          variant="primary"
+          aria-label={entry.canAdd ? entry.title : "Status of your upload"}
+          aria-haspopup="dialog"
+          onClick={entry.open}
+        >
+          {entry.canAdd ? "Add" : "Status"}
+        </Button>
+      </div>
+    )
+  );
+}
+
+type ImportOptions = {
   csrfToken: string;
   /** The account's stable key; its kept copies live in a folder of their own. */
   account: string;
   canStart: boolean;
+  paste?: HomePaste;
   /** The vault's last disk reading from the status poll; advisory, because it can be stale. */
   storage: HomeStorage | null;
   onAccountLost: () => void;
+};
+
+export function ImportProvider({
+  children,
+  owner,
+}: {
+  children: ReactNode;
+  owner: ImportOptions | null;
 }) {
+  const [entry, publish] = useState<ImportEntry | null>(null);
+  // Only the upload belongs to this account. Replacing it must keep the page and its focus.
+  return (
+    <>
+      <ImportEntryContext value={owner && entry}>{children}</ImportEntryContext>
+      {owner && <ImportWork key={owner.csrfToken} {...owner} publish={publish} />}
+    </>
+  );
+}
+
+function ImportWork({
+  publish,
+  csrfToken,
+  account,
+  canStart,
+  paste,
+  storage,
+  onAccountLost,
+}: ImportOptions & { publish: (entry: ImportEntry | null) => void }) {
   const [open, setOpen] = useState(false);
   const [checked, setChecked] = useState(false);
   const [operation, setOperation] = useState<CloudImport | null>(null);
@@ -224,7 +313,7 @@ export function ImportDocuments({
     mounted.current = true;
     return () => {
       mounted.current = false;
-      // Unmounting pauses: the import ID names the kept ciphertext, so the next mount resumes.
+      // Leaving the account pauses the upload. A page change leaves this owner mounted.
       upload.current?.pause();
     };
   }, []);
@@ -780,33 +869,37 @@ export function ImportDocuments({
               : stagedId
                 ? filingRowText(filingRead)
                 : null;
+  const showPaste = paste?.available || paste?.hasDraft;
+  const addTitle = showPaste ? "Add text or files" : "Add files";
+  const showEntry = canStart || paste?.hasDraft || operation !== null || readMessage !== null;
+  useLayoutEffect(() => {
+    publish(
+      showEntry
+        ? {
+            title: addTitle,
+            status: rowStatus,
+            canAdd: canStart,
+            isOpen: open,
+            open: () => setOpen(true),
+          }
+        : null
+    );
+    return () => publish(null);
+  }, [publish, showEntry, addTitle, rowStatus, canStart, open]);
   return (
     <>
-      {(canStart || operation !== null || readMessage !== null) && (
-        <div className={styles.row}>
-          <div className={styles.rowText}>
-            <span className={styles.rowTitle}>Add files</span>
-            <span className={styles.rowBody}>
-              {rowStatus ??
-                (canStart ? "Photos, files, folders or zips" : "Check status or finish cleanup.")}
-            </span>
-          </div>
-          <Button size="account" onClick={() => setOpen(true)}>
-            {canStart ? "Add files…" : "Status…"}
-          </Button>
-        </div>
-      )}
       {open && (
         <Modal
           open
-          title="Add files"
-          width={420}
-          phoneFullWidth
-          placement="top"
-          // Closing only hides the dialog: the work continues and the row above shows it.
+          title="Add to memory"
+          placement="side"
+          atRest
+          // Closing only hides the dialog: the work continues and the row shows it.
           onClose={() => setOpen(false)}
         >
           <div className={dialog.content}>
+            {/* An upload under way comes before the text field. */}
+            {paste && showPaste && operation === null && <HomePasteForm paste={paste} />}
             {!canStart && (
               <p className={dialog.text}>
                 Starting or resuming an upload is unavailable right now.
@@ -874,7 +967,10 @@ export function ImportDocuments({
                 <p className={dialog.text} role="alert">
                   {displayStop.text} {NEXT_STEP[displayStop.next]}
                 </p>
-                <ImportReference importId={displayStop.importId} code={displayStop.code ?? undefined} />
+                <ImportReference
+                  importId={displayStop.importId}
+                  code={displayStop.code ?? undefined}
+                />
               </>
             )}
             {resumable && (
@@ -1016,9 +1112,7 @@ export function ImportDocuments({
                 {readMessage}
               </p>
             )}
-            <Button variant="ghost" size="dialog" onClick={() => setOpen(false)}>
-              Close
-            </Button>
+            {paste && showPaste && operation !== null && <HomePasteForm paste={paste} />}
           </div>
         </Modal>
       )}

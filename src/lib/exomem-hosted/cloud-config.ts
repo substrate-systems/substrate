@@ -61,6 +61,12 @@ export type ExomemCloudConfig = ExomemCloudResource &
      */
     uploadCells?: ReadonlySet<string>;
     /**
+     * Every cell is selected for uploads, downloads and the session routes' proofs, and
+     * `uploadCells` is ignored. It follows `artifactAllCells`: only the exact value "true"
+     * turns it on, and it needs uploads enabled.
+     */
+    uploadAllCells?: boolean;
+    /**
      * The gateway serves the resumable session routes
      * (add-cloud-upload-sessions). The routes still need a cell selected for
      * uploads above, so the flag alone changes nothing without the upload
@@ -255,6 +261,8 @@ export function loadExomemCloudConfig(env: EnvironmentSource = process.env): Exo
     ? cellIdList(env, "EXOMEM_CLOUD_ARTIFACT_CELL_IDS")
     : undefined;
   const uploadCells = uploadsEnabled ? cellIdList(env, "EXOMEM_CLOUD_UPLOAD_CELL_IDS") : undefined;
+  // Same reading as the artifact switch above: exactly "true", anything else is off and never throws.
+  const uploadAllCells = uploadsEnabled && env.EXOMEM_CLOUD_UPLOAD_ALL_CELLS === "true";
   // The deployment emits exactly "true" to select every cell, or leaves the
   // variable unset. Any other value reads as off, which is the safe direction
   // for a switch that widens fetch authority. It must not throw: the gateway
@@ -268,7 +276,7 @@ export function loadExomemCloudConfig(env: EnvironmentSource = process.env): Exo
     cellTokenKey,
     artifactSigningKey,
     ...(artifactCells ? { artifactCells, artifactAllCells: allCells } : {}),
-    ...(uploadCells ? { uploadCells } : {}),
+    ...(uploadCells ? { uploadCells, uploadAllCells } : {}),
     uploadSessionsEnabled,
     transferToolsEnabled,
   };
@@ -279,7 +287,8 @@ let unusableArtifactKeyLoads = 0;
 
 /**
  * The gateway's request-signing key: one Ed25519 key for origin proofs, artifact grants and
- * upload routes, each with its own audience. Unset or blank is absent.
+ * upload routes, each with its own audience, and for the secrets behind agent download
+ * tickets, under their own label. Unset or blank is absent.
  *
  * A value that is set and is not an Ed25519 private key fails the configuration when a feature
  * needs the key. Otherwise it reads as unset and logs the variable name only, on the 1st, 2nd,
@@ -403,6 +412,39 @@ function cellIdList(env: EnvironmentSource, name: string): ReadonlySet<string> {
     throw new ExomemCloudConfigurationError([name]);
   }
   return new Set(cells as string[]);
+}
+
+/**
+ * Whether a connected service is offered on this cell: exactly `true` in the service's `_ALL_CELLS`
+ * variable, or the cell in the JSON array of its `_CELL_IDS` variable. Unset is off. A list that
+ * cannot be read is off too and logged by name only, because neither Home nor a call may fail on it.
+ */
+function offeredOnCell(service: string, cellId: string, env: EnvironmentSource): boolean {
+  if (env[`${service}_ALL_CELLS`] === "true") return true;
+  const variable = `${service}_CELL_IDS`;
+  if (!env[variable]?.trim()) return false;
+  try {
+    return cellIdList(env, variable).has(cellId);
+  } catch {
+    console.warn({ event: "exomem_source_connection_cells_invalid", variable });
+    return false;
+  }
+}
+
+/** Whether Home offers to connect a ListenBrainz account to the person on this cell. */
+export function sourceConnectionsOffered(
+  cellId: string,
+  env: EnvironmentSource = process.env
+): boolean {
+  return offeredOnCell("EXOMEM_CLOUD_SOURCE_CONNECTION", cellId, env);
+}
+
+/**
+ * Whether playlists can go to Soundiiz from this cell. Home then offers the switch, and the gateway
+ * signs when the person has it on. The web app and the gateway each read their own environment.
+ */
+export function soundiizOffered(cellId: string, env: EnvironmentSource = process.env): boolean {
+  return offeredOnCell("EXOMEM_CLOUD_SOUNDIIZ", cellId, env);
 }
 
 /** A lowercase registry path with an optional `:port` on the host; no tag and no `@digest`. */

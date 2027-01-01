@@ -10,41 +10,55 @@ import { randomUUID, type KeyObject } from "node:crypto";
 import { isIP } from "node:net";
 import { fetch as undiciFetch } from "undici";
 import {
+  asksForSourceRefresh,
   CloudArtifactBodyError,
   cloudArtifactGrant,
   cloudArtifactTransportEnabled,
+  cloudToolCall,
+  deliversToSoundiiz,
   readCloudArtifactBody,
 } from "./cloud-artifacts";
 import {
   CLOUD_DISCOVERY_PATH,
+  CLOUD_DOWNLOAD_KEY_HEADER,
   CLOUD_DOWNLOAD_PATH,
   CLOUD_ORIGIN_HEADER,
   CLOUD_SESSION_ID_PATTERN,
   CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES,
+  CLOUD_UPLOAD_CELL_REFUSAL_HEADER,
   CLOUD_UPLOAD_PATCH_MAX_BYTES,
   CLOUD_UPLOAD_PATH,
   CLOUD_UPLOAD_ROUTE_HEADER,
+  CLOUD_UPLOAD_SESSION_AUTHORITY_ENDED,
+  CLOUD_UPLOAD_SESSION_GONE,
+  CLOUD_UPLOAD_SESSION_GONE_STATUSES,
   CLOUD_UPLOAD_SESSION_METHODS,
+  CLOUD_UPLOAD_SESSION_REFUSAL_HEADER,
   CLOUD_UPLOAD_SESSION_SECRET_HEADER,
+  CLOUD_UPLOAD_SESSION_SENDER_METHODS,
+  CLOUD_UPLOAD_SESSION_SENDER_PATH,
   CLOUD_UPLOAD_SESSIONS_PATH,
   CLOUD_UPLOAD_STATE_HEADER,
   CLOUD_UPLOAD_TICKET_HEADER,
   CLOUD_UPLOAD_TUS_RELAYED_HEADERS,
+  cloudDownloadTicketIn,
   cloudOAuthOrigin,
   cloudUploadEnabled,
+  cloudUploadsConfigured,
   parseCloudUploadAuthorization,
   parseCloudUploadSessionSecret,
   sameCloudOrigin,
+  signCloudDownloadKey,
   signCloudOriginProof,
   signCloudUploadRoute,
   signCloudUploadSession,
+  verifyCloudDownloadTicket,
   verifyCloudUploadRoute,
   verifyCloudUploadSession,
   verifyImportRecipientReply,
   type CloudOAuthOrigin,
   type CloudUploadEnvelopeKind,
   type CloudUploadRoute,
-  type CloudUploadSession,
 } from "./cloud-origin";
 import {
   CELL_REKEYING_CODE,
@@ -54,6 +68,7 @@ import {
   rekeyingEventStream,
   rekeyReplyBody,
 } from "./cloud-rekey-reply";
+import { readSoundiizSwitch } from "./cloud-soundiiz-switch";
 import { answerCloudTransferCall, parseCloudTransferCall } from "./cloud-transfer-tools";
 import {
   gatewayCloudUpstream,
@@ -76,20 +91,26 @@ import {
   CLOUD_IMPORT_RECIPIENT_PATH,
   cloudImportRecipientId,
 } from "../lib/exomem/cloud-import-contract";
-import { readBoundedJsonRequest } from "../lib/exomem-hosted/bounded-json";
+import { readBoundedBytes, readBoundedJsonRequest } from "../lib/exomem-hosted/bounded-json";
 import { createExomemWaitBudget, executeExomemSql } from "../lib/exomem-hosted/db";
 import { deriveCloudCellBearer } from "../lib/exomem-hosted/cloud-cell-bearer";
-import { verifyDownloadTicket } from "../lib/exomem-hosted/cloud-download-ticket";
+import {
+  verifyDownloadTicket,
+  type DownloadTicketClaims,
+} from "../lib/exomem-hosted/cloud-download-ticket";
 import {
   CLOUD_CELL_ID_PATTERN,
   cloudResourceForHost,
   loadExomemCloudConfig,
+  soundiizOffered,
   type ExomemCloudConfig,
 } from "../lib/exomem-hosted/cloud-config";
+import { gatewaySoundiizIsOn } from "../lib/exomem-hosted/destination-switches";
 import { loggedOccurrence } from "../lib/exomem-hosted/logged-occurrence";
 import {
   APP_USE_WINDOW_SECONDS,
   cloudResourceIssuer,
+  cloudUploadLoginEnded,
   findCloudOAuthAccessToken,
   findCloudOAuthLogin,
   recordCloudAppUse,
@@ -122,6 +143,7 @@ import {
 } from "../lib/exomem-hosted/service-notice-header";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "../lib/exomem-hosted/rate-limit";
 import { controlPlaneKeyFromEnv, digestSecret } from "../lib/exomem-hosted/security";
+import { findSourceConnectionIdentifier } from "../lib/exomem-hosted/source-connections";
 import { tenantLockEnabled } from "../lib/exomem-hosted/tenant-lock-switch";
 
 const CACHE_HEADERS = { "cache-control": "private, no-store" };
@@ -153,6 +175,9 @@ const CELL_APP_ORIGIN_HEADER = renamedHeader("x-exomem-app-origin");
 // NOTICE_HEADER names the legacy spelling; the pair stamps its Evermatter twin too.
 const CELL_NOTICE_HEADER = renamedHeader(NOTICE_HEADER);
 const CELL_ARTIFACT_GRANT_HEADER = renamedHeader("x-exomem-artifact-grant");
+// The person's live source connection, for `records.refresh_source` only
+// (contracts/cloud-source-connection-v1.json). The cell reads a missing header as `unknown`.
+const CELL_SOURCE_CONNECTION_HEADER = renamedHeader("x-exomem-source-connection");
 // The operator's service notice (add-exomem-service-notices D3) travels the same way:
 // the gateway sets NOTICE_HEADER from its own lookup, and a caller's copy never gets here.
 // RFC 9110 section 5.5: a field value this gateway sends is visible ASCII and spaces.
@@ -186,7 +211,8 @@ const RELAYED_DOWNLOAD_HEADERS: ReadonlyArray<string | RenamedHeader> = [
   renamedHeader("x-exomem-size"),
 ];
 const MAX_CLOUD_CONCURRENCY = 16;
-const MAX_CLOUD_TENANT_CONCURRENCY = 4;
+const MAX_CLOUD_IDENTITY_CONCURRENCY = 4;
+const MAX_CLOUD_TENANT_CONCURRENCY = 8;
 const DEFAULT_MAX_MEDIA_DOWNLOADS = 16;
 const DEFAULT_MAX_UPLOAD_SESSIONS = 16;
 const MEDIA_POOL_RETRY_AFTER_SECONDS = 30;
@@ -204,8 +230,12 @@ const UPLOAD_PATCH_CONTENT_TYPE = "application/offset+octet-stream";
 const CELL_TICKET_REFUSAL = "UPLOAD_HANDOFF_UNAVAILABLE";
 
 type ConcurrencyPool = { active: number; byIdentity: Map<string, number> };
-const cloudCallPool: ConcurrencyPool = { active: 0, byIdentity: new Map() };
-// A browser's media stream holds its slot until the body ends, up to the server's
+const cloudCallPool = {
+  active: 0,
+  byIdentity: new Map<string, number>(),
+  byTenant: new Map<string, number>(),
+};
+// A download on a ticket holds its slot until the body ends, up to the server's
 // fifteen-minute bound. It counts apart, so a few viewers never refuse every tenant's MCP calls.
 const mediaDownloadPool: ConcurrencyPool = { active: 0, byIdentity: new Map() };
 // Session parts hold their slot the same way. They count apart
@@ -213,7 +243,7 @@ const mediaDownloadPool: ConcurrencyPool = { active: 0, byIdentity: new Map() };
 const uploadSessionPool: ConcurrencyPool = { active: 0, byIdentity: new Map() };
 
 /**
- * The most browser media downloads this process streams at once, from
+ * The most downloads on a ticket this process streams at once, from
  * `EXOMEM_GATEWAY_MAX_MEDIA_DOWNLOADS` (default 16). An unusable value throws
  * at start, as the server's own in-flight cap does.
  */
@@ -257,6 +287,7 @@ export function resetCloudGatewayConcurrencyForTests(): void {
     pool.active = 0;
     pool.byIdentity.clear();
   }
+  cloudCallPool.byTenant.clear();
   appUseLosses = 0;
   appUseAskedAt.clear();
   resetCloudHoldForTests();
@@ -293,23 +324,33 @@ function noteAppUse(grantId: string, record: typeof recordCloudAppUse): void {
   record(grantId).catch(recordAppUseLoss);
 }
 
-/**
- * Security review finding 5: acquiring and releasing used to wrap only the
- * promise `proxyToCell` returns -- which resolves as soon as the upstream
- * response's headers arrive, while its body (the actual relayed stream) is
- * still open. That released the slot while a large or slow response was
- * still in flight, undercounting real concurrency. Acquire/release are now
- * split: the caller releases only once the relayed body actually ends,
- * errors or is cancelled (see `releaseConcurrencyWhenBodyEnds` below).
- */
-function acquireCloudConcurrency(
+function releaseCount(counts: Map<string, number>, key: string): void {
+  const remaining = (counts.get(key) ?? 1) - 1;
+  if (remaining <= 0) counts.delete(key);
+  else counts.set(key, remaining);
+}
+
+/** Shared calls count against both the app and its tenant until the reply stream ends. */
+function acquireCloudConcurrency(key: string, tenantId: string): (() => void) | null {
+  const { byTenant } = cloudCallPool;
+  const active = byTenant.get(tenantId) ?? 0;
+  if (active >= MAX_CLOUD_TENANT_CONCURRENCY) return null;
+  const release = acquirePoolSlot(key, cloudCallPool, MAX_CLOUD_CONCURRENCY, () =>
+    releaseCount(byTenant, tenantId)
+  );
+  if (release) byTenant.set(tenantId, active + 1);
+  return release;
+}
+
+function acquirePoolSlot(
   key: string,
-  pool: ConcurrencyPool = cloudCallPool,
-  limit: number = MAX_CLOUD_CONCURRENCY
+  pool: ConcurrencyPool,
+  limit: number,
+  onRelease?: () => void
 ): (() => void) | null {
   if (pool.active >= limit) return null;
   const activeForIdentity = pool.byIdentity.get(key) ?? 0;
-  if (activeForIdentity >= MAX_CLOUD_TENANT_CONCURRENCY) return null;
+  if (activeForIdentity >= MAX_CLOUD_IDENTITY_CONCURRENCY) return null;
   pool.active += 1;
   pool.byIdentity.set(key, activeForIdentity + 1);
   let released = false;
@@ -317,9 +358,8 @@ function acquireCloudConcurrency(
     if (released) return;
     released = true;
     pool.active -= 1;
-    const remaining = (pool.byIdentity.get(key) ?? 1) - 1;
-    if (remaining <= 0) pool.byIdentity.delete(key);
-    else pool.byIdentity.set(key, remaining);
+    releaseCount(pool.byIdentity, key);
+    onRelease?.();
   };
 }
 
@@ -334,8 +374,8 @@ export type GatewayServerSlot = { release(): void; take(): boolean };
  * request counts against the hold caps, not the in-flight caps, until its cell
  * accepts a connection.
  */
-function takeInflightSlot(key: string, server?: GatewayServerSlot) {
-  let releaseCall = acquireCloudConcurrency(key);
+function takeInflightSlot(key: string, tenantId: string, server?: GatewayServerSlot) {
+  let releaseCall = acquireCloudConcurrency(key, tenantId);
   if (!releaseCall) return null;
   const release = () => {
     releaseCall?.();
@@ -349,7 +389,7 @@ function takeInflightSlot(key: string, server?: GatewayServerSlot) {
     },
     retake(): boolean {
       if (server && !server.take()) return false;
-      releaseCall = acquireCloudConcurrency(key);
+      releaseCall = acquireCloudConcurrency(key, tenantId);
       if (releaseCall) return true;
       server?.release();
       return false;
@@ -397,7 +437,7 @@ function releaseConcurrencyWhenBodyEnds(response: Response, release: () => void)
     },
     cancel(reason) {
       releaseOnce();
-      return reader.cancel(reason);
+      return reader.cancel(reason).catch(() => undefined);
     },
   });
   return new Response(stream, { status: response.status, headers: response.headers });
@@ -419,6 +459,11 @@ function cellClientName(client: OAuthClientIdentity): string | null {
 
 function errorResponse(status: number, code: string): Response {
   return Response.json({ error: code }, { status, headers: CACHE_HEADERS });
+}
+
+/** The answer for a caller who is gone. Only the log and the tests see it. */
+function callerLeft(): Response {
+  return errorResponse(408, "REQUEST_BODY_UNAVAILABLE");
 }
 
 /**
@@ -523,6 +568,7 @@ export type CloudGatewayDependencies = {
   findAccessToken?: typeof findCloudOAuthAccessToken;
   findServiceCredential?: typeof findCloudServiceCredential;
   findLogin?: typeof findCloudOAuthLogin;
+  uploadLoginEnded?: typeof cloudUploadLoginEnded;
   recordAppUse?: typeof recordCloudAppUse;
   takeRateLimit?: typeof takeExomemRateLimit;
   fetchCell?: typeof fetch;
@@ -537,9 +583,15 @@ export type CloudGatewayDependencies = {
   serverSlot?: GatewayServerSlot;
   /** The service-notice header value for a cell, or null; a test injects its own. */
   serviceNoticeHeader?: (cellId: string) => Promise<string | null>;
+  /** The identifier of a tenant's live source connection, or null; a test injects its own. */
+  findSourceConnection?: (tenantId: string) => Promise<string | null>;
+  /** Whether the setting names this cell for Soundiiz; a test injects its own. */
+  soundiizOffered?: (cellId: string) => boolean;
+  /** Whether the tenant's Soundiiz switch is on; it throws when it cannot tell. */
+  soundiizIsOn?: (tenantId: string) => Promise<boolean>;
   /** The key a download ticket's MAC uses; the gateway reads `EXOMEM_CONTROL_PLANE_KEY`. */
   controlPlaneKey?: Buffer;
-  /** The browser media pool's size; the gateway reads `EXOMEM_GATEWAY_MAX_MEDIA_DOWNLOADS`. */
+  /** The media pool's size; the gateway reads `EXOMEM_GATEWAY_MAX_MEDIA_DOWNLOADS`. */
   maxMediaDownloads?: number;
   /** The upload session pool's size; the gateway reads `EXOMEM_GATEWAY_MAX_UPLOAD_SESSIONS`. */
   maxUploadSessions?: number;
@@ -628,6 +680,8 @@ export async function handleCloudMcpRequest(
     serviceCredentials: true,
   });
   if ("response" in admitted) return admitted.response;
+  // A caller who left during a wait spends no rate, takes no slot and reaches no cell.
+  if (request.signal.aborted) return callerLeft();
   const { access, bearer } = admitted;
 
   // 5. Identity rate limit and concurrency guard.
@@ -635,12 +689,11 @@ export async function handleCloudMcpRequest(
   if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIdentity, identityKey))) {
     return errorResponse(429, "RATE_LIMITED");
   }
+  if (request.signal.aborted) return callerLeft();
 
-  const slot = takeInflightSlot(identityKey, dependencies.serverSlot);
+  const slot = takeInflightSlot(identityKey, access.tenantId, dependencies.serverSlot);
   if (!slot) return errorResponse(429, "RATE_LIMITED");
-  const release = slot.release;
-  let response: Response;
-  try {
+  const serve = async (request: Request): Promise<Response> => {
     // 5b. The transfer tools are the control plane's, so they are answered
     // here, before the cell's desired-state gate: a held or stopped cell
     // still lets its owner see and control an import or an export. They are
@@ -660,16 +713,20 @@ export async function handleCloudMcpRequest(
         dependencies.fetchControlPlane ?? fetch
       );
       if ("response" in served) {
-        return releaseConcurrencyWhenBodyEnds(served.response, release);
+        return served.response;
       }
       prepared = served.prepared;
     }
-    response = await proxyToCell(request, access, config, dependencies, slot, prepared);
+    return proxyToCell(request, access, config, dependencies, slot, prepared);
+  };
+  // The slot returns when the caller leaves, also while a lookup below is still waiting.
+  request.signal.addEventListener("abort", slot.release, { once: true });
+  try {
+    return releaseConcurrencyWhenBodyEnds(await serve(request), slot.release);
   } catch (error) {
-    release();
+    slot.release();
     throw error;
   }
-  return releaseConcurrencyWhenBodyEnds(response, release);
 }
 
 /**
@@ -700,14 +757,31 @@ async function serveTransferTool(
   if (!call) return { prepared };
   const answer = await answerCloudTransferCall(call, {
     bearer,
-    // The address this client connected to, so transfer commands reach the same host.
-    mcpUrl: access.resource,
     publicBaseUrl: exomemPublicBaseUrlFromEnv,
     clientContext: access.client.clientContext,
     attachmentsEnabled: cloudArtifactTransportEnabled(config, access.cellId),
     fetchControlPlane,
+    signal: request.signal,
   });
   return { response: Response.json(answer, { headers: CACHE_HEADERS }) };
+}
+
+/**
+ * What the cell learns about the tenant's source connection. A failed lookup has a value of its
+ * own, so the cell never tells a person that a connected account is not connected.
+ */
+async function sourceConnectionValue(
+  tenantId: string,
+  find: (tenantId: string) => Promise<string | null>
+): Promise<string> {
+  try {
+    const identifier = await find(tenantId);
+    return identifier === null ? "none" : `v1.${identifier}`;
+  } catch {
+    // The error could name the row, so only the event is logged.
+    console.warn({ event: "exomem_cloud_gateway_source_connection_unknown" });
+    return "unknown";
+  }
 }
 
 async function proxyToCell(
@@ -812,17 +886,18 @@ async function proxyToCell(
   } catch {
     serviceNotice = accountNotice;
   }
+  if (request.signal.aborted) return callerLeft();
   if (serviceNotice === null) deleteRenamed(forwardHeaders, CELL_NOTICE_HEADER);
   else setRenamed(forwardHeaders, CELL_NOTICE_HEADER, serviceNotice);
-  // D5: with the hold on, every body is prepared through the one capped
-  // reader, so a held request can be sent again. A body over the cap streams
-  // as before and is never held.
+  // Every body goes through the one capped reader: the gateway must see whether a call refreshes a
+  // connected source, and with the hold on (D5) a held request can be sent again. A body over the
+  // cap streams as before, is never held and has no source connection header.
   const holdOn = upstreamSettings.holdBudgetMs > 0;
   const inspectArtifacts = Boolean(
     config.artifactSigningKey && cloudArtifactTransportEnabled(config, access.cellId)
   );
   let read = prepared;
-  if (request.method === "POST" && !read && (inspectArtifacts || holdOn)) {
+  if (request.method === "POST" && !read) {
     try {
       read = await readCloudArtifactBody(request);
     } catch (error) {
@@ -834,24 +909,54 @@ async function proxyToCell(
   }
   const body: BodyInit | null | undefined =
     request.method === "DELETE" ? undefined : read ? read.body : request.body;
+  // Looked up once, before the first attempt: a held request keeps the value it started with.
+  // Without the header the cell answers that it could not check.
+  if (request.method === "POST" && read?.inspected && asksForSourceRefresh(read.inspected)) {
+    setRenamed(
+      forwardHeaders,
+      CELL_SOURCE_CONNECTION_HEADER,
+      await sourceConnectionValue(
+        access.tenantId,
+        dependencies.findSourceConnection ?? findSourceConnectionIdentifier
+      )
+    );
+    if (request.signal.aborted) return callerLeft();
+  } else {
+    deleteRenamed(forwardHeaders, CELL_SOURCE_CONNECTION_HEADER);
+  }
+  // Parsed once, so the switch below and the signature read the same call. Without a grant the cell
+  // answers that sending is not available, as for a cell that the setting does not name.
+  const call =
+    inspectArtifacts && request.method === "POST" && read?.inspected
+      ? cloudToolCall(read.inspected)
+      : null;
+  const asksForSoundiiz =
+    call !== null &&
+    deliversToSoundiiz(call) &&
+    (dependencies.soundiizOffered ?? soundiizOffered)(access.cellId);
+  let soundiizOn = false;
   // contain-cloud-controller-compromise D1: with the signing key set, every cell learns which
   // login sent this request. Only a cell selected for uploads also gets the route capsule that
-  // its upload handoff carries (bridge-cloud-agent-uploads). The proofs and a file grant live
-  // 60 s (an acquire grant 15 min), so they are signed before each connect attempt: a hold can
-  // outlast them, and a retry with expired proofs reads as bearer-only.
+  // its upload handoff carries (bridge-cloud-agent-uploads) and the key that makes its download
+  // tickets (fetch-cloud-originals-with-a-ticket). The proofs and a file grant live 60 s (an
+  // acquire grant and the key 15 min), so they are signed before each connect attempt: a hold
+  // can outlast them, and a retry with expired proofs reads as bearer-only.
   const signProofs = async () => {
     const key = config.artifactSigningKey;
     if (!key) return;
+    // Review B2: a service credential cannot redeem the upload handoff at
+    // the control plane, so it is never signed the route capsule — its call
+    // carries the origin proof alone, like a cell not selected for uploads.
+    // It never gets the download ticket key either.
+    const signsForUploads =
+      cloudUploadEnabled(config, access.cellId) && !isServiceCredentialAccess(access);
     try {
       setRenamed(
         forwardHeaders,
         CLOUD_ORIGIN_HEADER,
         await signCloudOriginProof(access, key, { purpose: "mcp" })
       );
-      // Review B2: a service credential cannot redeem the upload handoff at
-      // the control plane, so it is never signed the route capsule — its call
-      // carries the origin proof alone, like a cell not selected for uploads.
-      if (cloudUploadEnabled(config, access.cellId) && !isServiceCredentialAccess(access)) {
+      if (signsForUploads) {
         setRenamed(
           forwardHeaders,
           CLOUD_UPLOAD_ROUTE_HEADER,
@@ -865,8 +970,18 @@ async function proxyToCell(
       deleteRenamed(forwardHeaders, CLOUD_UPLOAD_ROUTE_HEADER);
       console.warn({ event: "exomem_cloud_gateway_upload_origin_unsigned" });
     }
+    if (signsForUploads) {
+      // Made apart from the proofs above: a failure here costs the agent its download
+      // ticket and nothing else (fetch-cloud-originals-with-a-ticket D2).
+      try {
+        forwardHeaders.set(CLOUD_DOWNLOAD_KEY_HEADER, signCloudDownloadKey(access, key));
+      } catch {
+        forwardHeaders.delete(CLOUD_DOWNLOAD_KEY_HEADER);
+        console.warn({ event: "exomem_cloud_gateway_download_key_unsigned" });
+      }
+    }
     if (inspectArtifacts && request.method === "POST") {
-      const grant = read?.inspected ? cloudArtifactGrant(read.inspected, access.cellId, key) : null;
+      const grant = call ? cloudArtifactGrant(call, access.cellId, key, soundiizOn) : null;
       if (grant) setRenamed(forwardHeaders, CELL_ARTIFACT_GRANT_HEADER, grant);
       else deleteRenamed(forwardHeaders, CELL_ARTIFACT_GRANT_HEADER);
     }
@@ -878,13 +993,27 @@ async function proxyToCell(
   let deadline: number | undefined;
   let upstream: Response;
   while (true) {
+    // Read before each attempt, so that turning it off also stops a call that is held.
+    if (asksForSoundiiz) {
+      const held = await readSoundiizSwitch(
+        call,
+        access.tenantId,
+        dependencies.soundiizIsOn ?? gatewaySoundiizIsOn
+      );
+      if (request.signal.aborted) return callerLeft();
+      if (!held.on && held.answer) return Response.json(held.answer, { headers: CACHE_HEADERS });
+      soundiizOn = held.on;
+    }
     await signProofs();
+    if (request.signal.aborted) return callerLeft();
     try {
       upstream = await fetchCell(new URL("/mcp", origin).toString(), {
         method: request.method,
         headers: forwardHeaders,
         body,
         duplex: "half",
+        // The bearer and origin proof belong to this cell: a redirect is never followed.
+        redirect: "manual",
         signal: request.signal,
         dispatcher: upstreamSettings.dispatcher,
       } as RequestInit);
@@ -910,6 +1039,10 @@ async function proxyToCell(
     }
   }
 
+  if (upstream.status >= 300 && upstream.status < 400) {
+    await upstream.body?.cancel().catch(() => undefined);
+    return errorResponse(502, "CELL_ANSWER_INVALID");
+  }
   if (upstream.status === 401) {
     await upstream.body?.cancel().catch(() => undefined);
     return errorResponse(502, "CELL_AUTH_MISMATCH");
@@ -963,6 +1096,13 @@ function uploadUnavailable(): Response {
   return errorResponse(401, "UPLOAD_HANDOFF_UNAVAILABLE");
 }
 
+/** HEAD has no body, and the session relay never copies this gateway-owned header. */
+function uploadSessionAuthorityEnded(): Response {
+  const headers = new Headers(CACHE_HEADERS);
+  setRenamed(headers, CLOUD_UPLOAD_SESSION_REFUSAL_HEADER, CLOUD_UPLOAD_SESSION_AUTHORITY_ENDED);
+  return Response.json({ error: CLOUD_UPLOAD_SESSION_AUTHORITY_ENDED }, { status: 401, headers });
+}
+
 function uploadRekeying(retryAt: string): Response {
   const refusal = rekeyingError(retryAt);
   return Response.json(
@@ -1006,7 +1146,7 @@ export async function handleCloudUploadRequest(
   const key = config.artifactSigningKey;
 
   // 1. With no cell selected the route does not exist.
-  if (!key || !config.uploadCells?.size) {
+  if (!key || !cloudUploadsConfigured(config)) {
     return new Response(null, { status: 404, headers: CACHE_HEADERS });
   }
   if (request.method !== "POST") {
@@ -1019,7 +1159,7 @@ export async function handleCloudUploadRequest(
   // 2–3. The capsule's signature, audience, issuer, lifetime and endpoint, then current
   // authority and write admission. A capsule that fails costs no query; a valid one costs
   // one indexed read, and its identity limit applies after.
-  const admitted = await admitCloudUploadEnvelope(request, "upload", config, key, findLogin);
+  const admitted = await admitCloudUploadEnvelope(request, ["upload"], config, key, findLogin);
   if ("response" in admitted) return admitted.response;
   const { ticket, route, login } = admitted;
   const declared = request.headers.get("content-length");
@@ -1034,8 +1174,11 @@ export async function handleCloudUploadRequest(
   if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIdentity, identityKey))) {
     return errorResponse(429, "RATE_LIMITED");
   }
-  const release = acquireCloudConcurrency(identityKey);
+  if (request.signal.aborted) return callerLeft();
+  const release = acquireCloudConcurrency(identityKey, login.tenantId);
   if (!release) return errorResponse(429, "RATE_LIMITED");
+  // The login check after the bytes can outlast the caller.
+  request.signal.addEventListener("abort", release, { once: true });
   try {
     return releaseConcurrencyWhenBodyEnds(
       await relayUploadToCell(request, login, ticket, key, config, dependencies, () =>
@@ -1132,6 +1275,8 @@ async function callUploadCell(
       headers,
       body: streamBody ? request.body : undefined,
       duplex: "half",
+      // Upload proofs and tickets may go only to the route selected by the gateway.
+      redirect: "error",
       signal: request.signal,
       dispatcher: (dependencies.upstream ?? gatewayCloudUpstream()).dispatcher,
     } as RequestInit);
@@ -1173,8 +1318,9 @@ function idleBounded(
           clearTimeout(timer);
         }
       },
+      // The caller's own body rejects this when they disconnect, and nobody waits for the answer.
       cancel(reason) {
-        return reader.cancel(reason);
+        return reader.cancel(reason).catch(() => undefined);
       },
     },
     { highWaterMark: 0 }
@@ -1253,14 +1399,15 @@ function forwardContentLength(request: Request, headers: Headers): void {
 }
 
 /**
- * The existence gate all three session routes share (add-cloud-upload-sessions):
- * like `/upload`, they answer 404 unless the flag is on and a cell is selected.
+ * All three session routes answer 404 unless the flag is on and a cell is
+ * selected: create (`/upload/sessions`), the sender (`/upload/sessions/sender`)
+ * and one session's own route (`/upload/sessions/{id}`).
  */
 function uploadSessionRoutesEnabled(
   config: ExomemCloudConfig,
   key: KeyObject | undefined
 ): boolean {
-  return Boolean(key && config.uploadSessionsEnabled && config.uploadCells?.size);
+  return Boolean(key && config.uploadSessionsEnabled && cloudUploadsConfigured(config));
 }
 
 /**
@@ -1271,7 +1418,7 @@ function takeUploadSessionSlot(
   slotKey: string,
   dependencies: CloudGatewayDependencies
 ): (() => void) | null {
-  return acquireCloudConcurrency(
+  return acquirePoolSlot(
     slotKey,
     uploadSessionPool,
     dependencies.maxUploadSessions ?? cloudUploadSessionLimit()
@@ -1284,12 +1431,12 @@ type AdmittedUploadEnvelope =
 
 /**
  * Steps 2–3 of the upload handoff route for any of the contract's envelope
- * kinds: the bearer envelope parses only as its own kind, its capsule verifies,
+ * kinds: the bearer envelope must be accepted by the route, its capsule verifies,
  * the login is rechecked as it is now, and only a running cell takes a write.
  */
 async function admitCloudUploadEnvelope(
   request: Request,
-  kind: CloudUploadEnvelopeKind,
+  kinds: readonly CloudUploadEnvelopeKind[],
   config: ExomemCloudConfig,
   key: KeyObject,
   findLogin: typeof findCloudOAuthLogin
@@ -1297,7 +1444,7 @@ async function admitCloudUploadEnvelope(
   let ticket: string;
   let route: CloudUploadRoute;
   try {
-    const handoff = parseCloudUploadAuthorization(request.headers.get("authorization"), kind);
+    const handoff = parseCloudUploadAuthorization(request.headers.get("authorization"), kinds);
     ticket = handoff.ticket;
     route = await verifyCloudUploadRoute(handoff.capsule, key, config.acceptedResources);
   } catch {
@@ -1343,8 +1490,102 @@ function uploadSessionBusy(): Response {
 }
 
 /**
+ * Fetch the sender for a client that holds a save's upload envelope. The
+ * gateway checks the envelope's login once, then reads the sender with an
+ * `upload-sender` proof that binds nothing and forwards no ticket, so no
+ * ticket and proof that could spend it travel on a read (D2).
+ */
+export async function handleCloudUploadSessionSenderRequest(
+  request: Request,
+  dependencies: CloudGatewayDependencies = {}
+): Promise<Response> {
+  const config = dependencies.config ?? loadExomemCloudConfig();
+  const key = config.artifactSigningKey;
+  if (!key || !uploadSessionRoutesEnabled(config, key)) {
+    return new Response(null, { status: 404, headers: CACHE_HEADERS });
+  }
+  if (!CLOUD_UPLOAD_SESSION_SENDER_METHODS.includes(request.method)) {
+    return new Response(null, {
+      status: 405,
+      headers: { ...CACHE_HEADERS, allow: CLOUD_UPLOAD_SESSION_SENDER_METHODS.join(", ") },
+    });
+  }
+  if (hasForbiddenGatewayHeaders(request.headers)) {
+    return errorResponse(400, "HOSTED_SELECTOR_REJECTED");
+  }
+  const admitted = await admitCloudUploadEnvelope(
+    request,
+    ["upload"],
+    config,
+    key,
+    dependencies.findLogin ?? findCloudOAuthLogin
+  );
+  if ("response" in admitted) return admitted.response;
+  const { login } = admitted;
+  const traffic = await admitUploadSessionTraffic(login, dependencies);
+  if ("response" in traffic) return traffic.response;
+  try {
+    const headers = await cellUploadHeaders(login, key, config, { purpose: "upload-sender" });
+    const called = await callUploadCell(
+      request,
+      login,
+      CLOUD_UPLOAD_SESSION_SENDER_PATH,
+      headers,
+      false,
+      dependencies
+    );
+    if ("response" in called) return called.response;
+    return await relayUploadSenderAnswer(called.upstream);
+  } finally {
+    traffic.release();
+  }
+}
+
+async function relayUploadSenderAnswer(upstream: Response): Promise<Response> {
+  // No ticket reaches the cell here, so its 401 refuses this gateway's proof, never the
+  // client's handoff: relaying its "handoff unusable" answer would make a client drop a live one.
+  if (upstream.status === 401) {
+    await upstream.body?.cancel().catch(() => undefined);
+    return errorResponse(502, "CELL_AUTH_MISMATCH");
+  }
+  const contentType = upstream.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+  if (upstream.status !== 200 || contentType !== "text/plain") {
+    await upstream.body?.cancel().catch(() => undefined);
+    // Only "busy, try later" crosses, with the cell's own wait; any other
+    // cell failure is a fault behind this gateway.
+    if (upstream.status === 429 || upstream.status === 503) {
+      const retryAfter = upstream.headers.get("retry-after");
+      return Response.json(
+        { error: "UPLOAD_SENDER_UNAVAILABLE" },
+        {
+          status: upstream.status,
+          headers: {
+            ...CACHE_HEADERS,
+            ...(retryAfter === null ? {} : { "retry-after": retryAfter }),
+          },
+        }
+      );
+    }
+    return errorResponse(
+      502,
+      upstream.status >= 400 ? "UPLOAD_SENDER_UNAVAILABLE" : "CELL_ANSWER_INVALID"
+    );
+  }
+  try {
+    // The served line pins the sender's digest, so preserve the cell's exact bytes.
+    const bytes = await readBoundedBytes(upstream, CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES);
+    return new Response(new Uint8Array(bytes), {
+      headers: { ...CACHE_HEADERS, "content-type": "text/plain; charset=utf-8" },
+    });
+  } catch {
+    if (!upstream.body?.locked) await upstream.body?.cancel().catch(() => undefined);
+    return errorResponse(502, "CELL_ANSWER_INVALID");
+  }
+}
+
+/**
  * Session creation (add-cloud-upload-sessions D2). The caller holds only its
- * resumable handoff envelope; on the cell's 201 the gateway signs the session
+ * upload handoff envelope; on the cell's 201 the gateway signs the session
  * capsule and returns it joined with the cell's secret. Every check runs
  * before a body byte or a cell is contacted.
  */
@@ -1367,10 +1608,10 @@ export async function handleCloudUploadSessionCreateRequest(
     return errorResponse(400, "HOSTED_SELECTOR_REJECTED");
   }
 
-  // 2–3. The resumable envelope, then current authority: only a running cell creates.
+  // The cell checks the binding in the stored ticket before it spends an upload envelope.
   const admitted = await admitCloudUploadEnvelope(
     request,
-    "resumable",
+    ["resumable", "upload"],
     config,
     key as KeyObject,
     findLogin
@@ -1411,9 +1652,9 @@ async function relaySessionCreateToCell(
   dependencies: CloudGatewayDependencies,
   recheck: () => Promise<ActiveCloudOAuthLogin | null>
 ): Promise<Response> {
-  // The resumable ticket and a proof bound to it — none of the caller's own
-  // headers except the create's three tus fields. The cell serves no
-  // creation-with-upload, so the create carries no body.
+  // The caller's ticket, resumable or save-bound, and a proof bound to it —
+  // none of the caller's own headers except the create's three tus fields.
+  // The cell serves no creation-with-upload, so the create carries no body.
   const headers = await cellUploadHeaders(login, key, config, { purpose: "upload", ticket });
   setRenamed(headers, CLOUD_UPLOAD_TICKET_HEADER, ticket);
   for (const name of CREATE_RELAYED_HEADERS) {
@@ -1535,19 +1776,31 @@ export async function handleCloudUploadSessionRequest(
   }
 
   // 4. The capsule's signature, audience, issuer, lifetime and exact fields.
-  let session: CloudUploadSession;
+  let verified: Awaited<ReturnType<typeof verifyCloudUploadSession>>;
   try {
-    session = await verifyCloudUploadSession(capsule, key as KeyObject, config.acceptedResources);
+    verified = await verifyCloudUploadSession(capsule, key as KeyObject, config.acceptedResources);
   } catch {
     return uploadUnavailable();
   }
 
   // 5. The capsule governs this one session and no other path.
+  if (verified.state === "expired") {
+    return verified.sessionId === sessionId ? uploadSessionAuthorityEnded() : uploadUnavailable();
+  }
+  const { session } = verified;
   if (session.session_id !== sessionId) return uploadUnavailable();
 
   // 6. The login as it is now: same family, grant and cell, cell still selected.
   const login = await currentUploadLogin(session, config, findLogin);
-  if (!login) return uploadUnavailable();
+  if (!login) {
+    const loginEnded = dependencies.uploadLoginEnded ?? cloudUploadLoginEnded;
+    const ended = await loginEnded({
+      familyId: session.family_id,
+      grantId: session.grant_id,
+      resource: session.resource,
+    });
+    return ended ? uploadSessionAuthorityEnded() : uploadUnavailable();
+  }
   const refused = refuseUploadWrite(login);
   if (refused) return refused;
 
@@ -1642,9 +1895,21 @@ async function relaySessionToCell(
     const value = upstream.headers.get(name);
     if (value !== null) relayed.set(name, value);
   }
-  if (!relayRenamed(upstream.headers, relayed, CLOUD_UPLOAD_STATE_HEADER)) {
+  // The capsule is verified by now. The cell marks a 404 or 410 only when it knows this
+  // session is gone (D9): its bare 404 may be a session route that is switched off. A
+  // marked answer becomes this gateway's own terminal refusal; the mark never crosses.
+  const mark = CLOUD_UPLOAD_SESSION_GONE_STATUSES.includes(upstream.status)
+    ? readRenamed(upstream.headers, CLOUD_UPLOAD_CELL_REFUSAL_HEADER)
+    : null;
+  if (
+    mark === RENAMED_HEADER_CONFLICT ||
+    !relayRenamed(upstream.headers, relayed, CLOUD_UPLOAD_STATE_HEADER)
+  ) {
     await upstream.body?.cancel().catch(() => undefined);
     return errorResponse(502, "CELL_ANSWER_INVALID");
+  }
+  if (mark === CLOUD_UPLOAD_SESSION_GONE) {
+    setRenamed(relayed, CLOUD_UPLOAD_SESSION_REFUSAL_HEADER, CLOUD_UPLOAD_SESSION_GONE);
   }
   // The body streams through untouched: the contract relays it byte for byte.
   return new Response(upstream.body, { status: upstream.status, headers: relayed });
@@ -1652,8 +1917,10 @@ async function relaySessionToCell(
 
 /**
  * The exact-original download route (add-cloud-media-store). The caller holds
- * its OAuth access token, as on the MCP route, or, from a signed-in browser, a
- * download ticket that the app minted for this path (add-cloud-media-access).
+ * its OAuth access token, as on the MCP route; or, from a signed-in browser, a
+ * download ticket that the app minted for this path (add-cloud-media-access);
+ * or, from an agent's shell, a ticket that its own cell made for this path
+ * (fetch-cloud-originals-with-a-ticket).
  * Every check below runs before the cell is contacted; each GET, range
  * requests included, gets its own proof.
  */
@@ -1665,7 +1932,7 @@ export async function handleCloudDownloadRequest(
   const key = config.artifactSigningKey;
 
   // 1. With no cell selected the route does not exist; the cell serves it only for the same key.
-  if (!key || !config.uploadCells?.size) {
+  if (!key || !cloudUploadsConfigured(config)) {
     return new Response(null, { status: 404, headers: CACHE_HEADERS });
   }
   if (request.method !== "GET") {
@@ -1679,8 +1946,15 @@ export async function handleCloudDownloadRequest(
   const requestUrl = new URL(request.url);
   const tickets = requestUrl.searchParams.getAll("ticket");
   if (tickets.length > 0) {
-    return forBrowser(
-      await serveTicketDownload(request, requestUrl, tickets, config, dependencies)
+    return forTicket(
+      await serveBrowserTicket(request, requestUrl, tickets, key, config, dependencies)
+    );
+  }
+  // 2b. An agent's ticket is a bearer, told apart by its prefix before the OAuth lookup.
+  const agentTicket = cloudDownloadTicketIn(request.headers.get("authorization"));
+  if (agentTicket !== null) {
+    return forTicket(
+      await serveAgentTicket(request, requestUrl, agentTicket, key, config, dependencies)
     );
   }
 
@@ -1696,16 +1970,16 @@ export async function handleCloudDownloadRequest(
   const { access } = admitted;
 
   // 3. The one query parameter, decoded once; the proof binds exactly this value.
-  const paths = requestUrl.searchParams.getAll("path");
-  if (paths.length !== 1 || paths[0] === "") return errorResponse(400, "PATH_REQUIRED");
-  const path = paths[0];
+  const path = requestedPath(requestUrl);
+  if (path === null) return errorResponse(400, "PATH_REQUIRED");
 
-  // 4. The rest is the ticket branch's too: the identity's limits, then the login as it is now.
+  // 4. The rest is the ticket branches' too: the identity's limits, then the login as it is now.
   return serveDownloadForLogin(
     request,
     path,
     {
       cellId: access.cellId,
+      tenantId: access.tenantId,
       identityKey: `${access.tenantId}:${access.clientId}`,
       selector: { familyId: access.familyId, grantId: access.grantId },
       // Re-check the login as it is now, as the upload relay does.
@@ -1785,7 +2059,7 @@ export async function handleCloudImportRecipientRequest(
     if (!(await budget.run(() => takeRateLimit(EXOMEM_RATE_LIMITS.mcpIdentity, identity)))) {
       return errorResponse(429, "RATE_LIMITED");
     }
-    release = acquireCloudConcurrency(identity);
+    release = acquireCloudConcurrency(`${identity}:${access.clientId}`, access.tenantId);
     if (!release) return errorResponse(429, "RATE_LIMITED");
     const findTarget = dependencies.findImportServingTarget ?? findImportServingTarget;
     const target = await budget.run(() => findTarget(access, parsed.data));
@@ -1850,77 +2124,109 @@ export async function handleCloudImportRecipientRequest(
   }
 }
 
+/** The route's one `path`, decoded; null when it is missing, empty or repeated. */
+function requestedPath(url: URL): string | null {
+  const paths = url.searchParams.getAll("path");
+  return paths.length === 1 && paths[0] !== "" ? paths[0] : null;
+}
+
 /**
- * The ticket branch of the download route. The ticket is the whole credential
+ * The browser branch of the download route. The ticket is the whole credential
  * and names a tenant, a cell, the owner's Home login and this exact path. It
  * is checked without a login lookup or a cell request first; then the login is
  * resolved as it is now, which is where a revoked grant, a blocked owner or a
  * deleting account ends it, and the same per-request limits apply as on the
  * OAuth branch.
  */
-async function serveTicketDownload(
+async function serveBrowserTicket(
   request: Request,
   url: URL,
   tickets: string[],
+  key: KeyObject,
   config: ExomemCloudConfig,
   dependencies: CloudGatewayDependencies
 ): Promise<Response> {
-  const key = config.artifactSigningKey as KeyObject;
-
   // A ticket in the URL plus a bearer is two answers to "who is asking".
   if (request.headers.has("authorization")) return errorResponse(400, "AMBIGUOUS_CREDENTIAL");
-  const paths = url.searchParams.getAll("path");
-  if (tickets.length !== 1 || paths.length !== 1 || paths[0] === "") {
-    return errorResponse(400, "PATH_REQUIRED");
-  }
-  const path = paths[0];
+  const path = requestedPath(url);
+  if (tickets.length !== 1 || path === null) return errorResponse(400, "PATH_REQUIRED");
 
   const claims = verifyDownloadTicket(
     tickets[0],
     path,
     dependencies.controlPlaneKey ?? controlPlaneKeyFromEnv()
   );
-  if (!claims) return errorResponse(401, "DOWNLOAD_TICKET_INVALID");
+  if (!claims) return downloadTicketInvalid();
 
-  return serveDownloadForLogin(
-    request,
-    path,
-    {
-      cellId: claims.cellId,
-      // Its own identity, so a long download never spends the Home channel's MCP bucket or slots.
-      identityKey: `${claims.tenantId}:media-download`,
-      selector: {
-        familyId: claims.familyId,
-        grantId: claims.grantId,
-        // The login lookup also requires the ticket's stored row.
-        ticket: { pathSha256: claims.pathSha256, expiresAt: claims.expiresAt },
-      },
-      // Only the app mints a ticket, and only from the owner's first-party login
-      // of this tenant and cell. Anything else is refused whatever its MAC says.
-      accepts: (login) =>
-        login.firstParty && login.tenantId === claims.tenantId && login.cellId === claims.cellId,
-      refuse: () => errorResponse(401, "DOWNLOAD_TICKET_INVALID"),
-      browser: true,
-    },
-    key,
-    config,
-    dependencies
-  );
+  // Only the app mints this ticket, and only from the owner's first-party login
+  // of this tenant and cell. Anything else is refused whatever its MAC says.
+  const caller = ticketCaller(claims, "media-download", (login) => login.firstParty);
+  // The web app signs this ticket, so the login lookup also requires the row that it stored.
+  // An agent's ticket needs none: the cell makes it with a key that the web app never holds.
+  caller.selector.ticket = { pathSha256: claims.pathSha256, expiresAt: claims.expiresAt };
+  return serveDownloadForLogin(request, path, caller, key, config, dependencies);
+}
+
+/**
+ * The agent branch of the download route. The cell made the ticket for this exact path with
+ * the key that the gateway sent it for one login. It is checked without a login lookup, a rate
+ * limit or a cell request first; then the login ends it as it ends a browser's ticket.
+ */
+async function serveAgentTicket(
+  request: Request,
+  url: URL,
+  ticket: string,
+  key: KeyObject,
+  config: ExomemCloudConfig,
+  dependencies: CloudGatewayDependencies
+): Promise<Response> {
+  const path = requestedPath(url);
+  if (path === null) return errorResponse(400, "PATH_REQUIRED");
+  const claims = verifyCloudDownloadTicket(ticket, path, key);
+  if (!claims) return downloadTicketInvalid();
+  // An agent's login is a third-party login, so any client's current login will do.
+  const caller = ticketCaller(claims, "agent-download", () => true);
+  return serveDownloadForLogin(request, path, caller, key, config, dependencies);
+}
+
+function downloadTicketInvalid(): Response {
+  return errorResponse(401, "DOWNLOAD_TICKET_INVALID");
+}
+
+/** What a verified ticket of either kind may use: the login it names, on that login's own cell. */
+function ticketCaller(
+  claims: DownloadTicketClaims,
+  budget: "media-download" | "agent-download",
+  acceptsClient: (login: ActiveCloudOAuthLogin) => boolean
+): DownloadCaller {
+  return {
+    cellId: claims.cellId,
+    tenantId: claims.tenantId,
+    // Its own identity, so a long download never spends the Home channel's MCP bucket or slots, and
+    // agents that download never take the slots of the owner who watches in the browser.
+    identityKey: `${claims.tenantId}:${budget}`,
+    selector: { familyId: claims.familyId, grantId: claims.grantId },
+    accepts: (login) =>
+      acceptsClient(login) && login.tenantId === claims.tenantId && login.cellId === claims.cellId,
+    refuse: downloadTicketInvalid,
+    ticket: true,
+  };
 }
 
 type DownloadCaller = {
+  tenantId: string;
   cellId: string;
   identityKey: string;
   selector: { familyId: string; grantId: string; ticket?: CloudDownloadTicketRow };
   /** Whether the login, as it is now, is the one this credential may use. */
   accepts(login: ActiveCloudOAuthLogin): boolean;
   refuse(): Response;
-  /** A browser's ticket: the stream counts in the media pool and is served as a download. */
-  browser?: boolean;
+  /** A ticket of either kind: the stream counts in the media pool and is served as a download. */
+  ticket?: boolean;
 };
 
 /**
- * What both download credentials share once the caller is identified: a selected
+ * What every download credential shares once the caller is identified: a selected
  * cell, the identity's rate limit and slot, the login as it is now, the cell's
  * state, and the relay with the slot held until the body ends. One function, so
  * the OAuth and ticket branches cannot drift apart.
@@ -1940,15 +2246,15 @@ async function serveDownloadForLogin(
   if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIdentity, caller.identityKey))) {
     return errorResponse(429, "RATE_LIMITED");
   }
-  const release = caller.browser
-    ? acquireCloudConcurrency(
+  const release = caller.ticket
+    ? acquirePoolSlot(
         caller.identityKey,
         mediaDownloadPool,
         dependencies.maxMediaDownloads ?? cloudMediaDownloadLimit()
       )
-    : acquireCloudConcurrency(caller.identityKey);
+    : acquireCloudConcurrency(caller.identityKey, caller.tenantId);
   if (!release) {
-    return caller.browser
+    return caller.ticket
       ? Response.json(
           { error: "RATE_LIMITED" },
           {
@@ -1960,9 +2266,15 @@ async function serveDownloadForLogin(
   }
   // The media pool bounds these streams, so they leave the server's in-flight count (cap
   // shared with MCP) rather than fill it for as long as a viewer keeps watching.
-  if (caller.browser) dependencies.serverSlot?.release();
+  if (caller.ticket) dependencies.serverSlot?.release();
   try {
+    // The slot stays held until the lookup ends, also when the caller leaves: a customer's downloads
+    // then never have more lookups running than slots.
     const login = await findLogin(caller.selector, config.acceptedResources);
+    if (request.signal.aborted) {
+      release();
+      return callerLeft();
+    }
     if (!login || !caller.accepts(login)) {
       release();
       return caller.refuse();
@@ -1979,7 +2291,7 @@ async function serveDownloadForLogin(
     }
     return releaseConcurrencyWhenBodyEnds(
       await relayDownloadFromCell(request, login, path, key, config, dependencies, {
-        browser: caller.browser,
+        ticket: caller.ticket,
       }),
       release
     );
@@ -1990,11 +2302,12 @@ async function serveDownloadForLogin(
 }
 
 /**
- * What every answer to a browser's ticket carries: the browser may not guess a
- * type for the owner's file, the ticket in the address it came from never leaves
- * in a Referer, and a sandboxed document runs with none of this origin's rights.
+ * What every answer to a ticket carries. The headers are for a browser, and do an
+ * agent no harm: the browser may not guess a type for the owner's file, the ticket
+ * in the address it came from never leaves in a Referer, and a sandboxed document
+ * runs with none of this origin's rights.
  */
-function forBrowser(response: Response): Response {
+function forTicket(response: Response): Response {
   response.headers.set("x-content-type-options", "nosniff");
   response.headers.set("referrer-policy", "no-referrer");
   response.headers.set("content-security-policy", "sandbox");
@@ -2023,7 +2336,7 @@ async function relayDownloadFromCell(
   key: KeyObject,
   config: ExomemCloudConfig,
   dependencies: CloudGatewayDependencies,
-  options: { browser?: boolean } = {}
+  options: { ticket?: boolean } = {}
 ): Promise<Response> {
   const fetchCell = dependencies.fetchCell ?? defaultFetchCell;
   const origin = cellOriginFor(dependencies, login);
@@ -2084,7 +2397,7 @@ async function relayDownloadFromCell(
     }
     if (value !== null) setRenamed(relayed, name, value);
   }
-  if (options.browser) {
+  if (options.ticket) {
     const disposition = browserDisposition(
       relayed.get("content-type"),
       relayed.get("content-disposition")
@@ -2133,7 +2446,7 @@ export async function handleCloudDiscoveryRequest(
   if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIdentity, identityKey))) {
     return errorResponse(429, "RATE_LIMITED");
   }
-  const release = acquireCloudConcurrency(identityKey);
+  const release = acquireCloudConcurrency(identityKey, access.tenantId);
   if (!release) return errorResponse(429, "RATE_LIMITED");
   try {
     return await relayDiscoveryFromCell(request, access, dependencies);

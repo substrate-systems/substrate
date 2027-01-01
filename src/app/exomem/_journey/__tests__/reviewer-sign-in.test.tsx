@@ -9,12 +9,14 @@ import { reviewerCopy, startCopy } from "../copy";
 before(() => {
   for (const path of [
     "../journey.module.css",
+    "../EmailField.module.css",
+    "../../landing/base.module.css",
+    "../../landing/Header.module.css",
     "../../_factors/factors.module.css",
     "../../../../components/exomem/phone.module.css",
     "../../../../components/exomem/Button.module.css",
     "../../../../components/exomem/TextField.module.css",
     "../../../../components/exomem/Notice.module.css",
-    "../../../../components/exomem/SourceOffer.module.css",
     "../../../../components/exomem/Transitions.module.css",
     "../../../../components/exomem/SegmentedSwitch.module.css",
     "../../../../components/exomem/CodeSlots.module.css",

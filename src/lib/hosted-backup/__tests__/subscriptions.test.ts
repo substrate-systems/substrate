@@ -18,7 +18,6 @@ describe('mapEventToStatus', () => {
     assert.ok(t);
     assert.equal(t!.status, 'active');
     assert.equal(t!.cancelStartedAt, null);
-    assert.equal(t!.graceStartedAt, null);
   });
 
   it('subscription.activated → active', () => {
@@ -27,11 +26,10 @@ describe('mapEventToStatus', () => {
     assert.equal(t!.status, 'active');
   });
 
-  it('subscription.past_due → grace with grace_started_at set', () => {
+  it('subscription.past_due → grace', () => {
     const t = mapEventToStatus(ev('subscription.past_due'));
     assert.ok(t);
     assert.equal(t!.status, 'grace');
-    assert.ok(t!.graceStartedAt instanceof Date);
   });
 
   it("Paddle's `canceled` (one l) maps to internal `cancelled` (two l's)", () => {
@@ -39,6 +37,20 @@ describe('mapEventToStatus', () => {
     assert.ok(t);
     assert.equal(t!.status, 'cancelled');
     assert.ok(t!.cancelStartedAt instanceof Date);
+  });
+
+  it('an ending is dated by Paddle, never by its arrival', () => {
+    const occurred_at = '2026-05-02T00:00:00.000Z';
+    const event = { ...ev('subscription.canceled'), occurred_at };
+    assert.equal(mapEventToStatus(event)!.cancelStartedAt!.toISOString(), occurred_at);
+    const canceled_at = '2026-05-01T00:00:00.000Z';
+    event.data = { ...event.data, canceled_at };
+    assert.equal(mapEventToStatus(event)!.cancelStartedAt!.toISOString(), canceled_at);
+  });
+
+  it('subscription.updated with status trialing → active', () => {
+    const t = mapEventToStatus(ev('subscription.updated', { status: 'trialing' }));
+    assert.equal(t!.status, 'active');
   });
 
   it('subscription.updated with status active → active', () => {
@@ -133,7 +145,6 @@ describe('mapEventToStatus', () => {
     const t = mapEventToStatus(ev('subscription.paused'));
     assert.ok(t);
     assert.equal(t!.status, 'paused');
-    assert.equal(t!.graceStartedAt, null);
     assert.equal(t!.cancelStartedAt, null);
   });
 
@@ -141,7 +152,6 @@ describe('mapEventToStatus', () => {
     const t = mapEventToStatus(ev('subscription.resumed'));
     assert.ok(t);
     assert.equal(t!.status, 'active');
-    assert.equal(t!.graceStartedAt, null);
   });
 
   it('subscription.updated with paddle status paused → paused', () => {

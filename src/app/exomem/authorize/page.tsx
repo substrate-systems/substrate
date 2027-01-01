@@ -79,6 +79,7 @@ function requestApp(app: ConsentApp): RequestApp {
     platform: app.platform,
     loopback: app.loopback,
     redirectHost: app.redirectHost,
+    ownScheme: app.ownScheme,
     vouchedHost: app.vouchedHost,
   };
 }
@@ -122,6 +123,8 @@ export default async function ExomemAuthorizePage({
         app: requestApp(view.app),
         scopes: view.scopes,
         email: view.signedInEmail,
+        alreadyConnected: view.alreadyConnected,
+        firstStart: view.firstStart,
         confirmation: view.confirmation,
         nonce: view.nonce,
         reviewerEnabled: view.reviewerEnabled,

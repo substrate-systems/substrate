@@ -337,10 +337,35 @@ export async function recordFactorCheck(tx: ExomemSql, sessionId: string, method
 }
 
 /**
+ * Ends the account's owner sessions except `sessionId`, and every approved app authorization that no app has
+ * exchanged yet. Connected apps keep their grants and tokens. The caller holds the tenant row, which
+ * a consent and a code exchange take first and then read the session or the code again, so either
+ * one finishes before this change or sees it.
+ */
+async function keepOnlySession(tx: ExomemSql, tenantId: string, sessionId: string | null): Promise<void> {
+  await tx`
+    /* exomem:first-factor-end-other-sessions */
+    UPDATE exomem_sessions SET revoked_at = now()
+    WHERE tenant_id = ${tenantId}::uuid AND revoked_at IS NULL
+      AND id IS DISTINCT FROM ${sessionId}::uuid
+  `;
+  // Expired codes too: an exchange that waits for the tenant row compares the expiry with the time it
+  // began.
+  await tx`
+    /* exomem:first-factor-end-other-authorizations */
+    UPDATE exomem_oauth_authorization_codes AS code SET consumed_at = now()
+    FROM exomem_oauth_grants AS oauth_grant
+    WHERE oauth_grant.id = code.grant_id AND oauth_grant.tenant_id = ${tenantId}::uuid
+      AND code.consumed_at IS NULL
+  `;
+}
+
+/**
  * After a new factor is stored. An owner session records the factor as a check. A recovery
  * session ends pending enrolment first, then is revoked and replaced by an owner session whose
- * methods name the factor (decision 7). Either way a pending email change from before the factor
- * is deleted, so it cannot complete under the factor's protection without its check.
+ * methods name the factor (decision 7). Either way a first factor deletes a pending email change
+ * from before it, so it cannot complete under the factor's protection without its check, and
+ * leaves the account only the session that added it.
  */
 export async function afterFactorAdded(
   tx: ExomemSql,
@@ -352,6 +377,7 @@ export async function afterFactorAdded(
       /* exomem:first-factor-drop-email-change */
       DELETE FROM exomem_email_changes WHERE tenant_id = ${account.tenantId}::uuid
     `;
+    await keepOnlySession(tx, account.tenantId, actor.kind === "owner" ? actor.sessionId : null);
   }
   if (actor.kind === "owner") {
     await recordFactorCheck(tx, actor.sessionId, method);

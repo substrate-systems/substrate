@@ -9,7 +9,8 @@ import {
   takeFragmentToken,
 } from "@/lib/exomem-hosted/hosted-browser";
 import { JourneyPage } from "../_journey/JourneyPage";
-import { StepActions, StepHeading, StepNotice } from "../_journey/parts";
+import { ONE_MOMENT } from "../_journey/copy";
+import { StepActions, StepHeading, StepNotice, WaitNote } from "../_journey/parts";
 
 // These states describe this page's fixed capability protocol, not account lifecycle data.
 type State = "checking" | "ready" | "submitting" | "complete" | "invalid";
@@ -81,13 +82,21 @@ export default function EmailChangeClient({ action }: { action: "confirm" | "can
 
   return (
     <JourneyPage
-      kind={completed ? "done" : invalid ? "stop" : "hold"}
-      tilesIdle
+      kind={
+        completed && action === "confirm"
+          ? "done"
+          : completed || invalid
+            ? "stop"
+            : state === "checking"
+              ? "hold"
+              : "live"
+      }
       stepKey={state}
       focusHeading={state !== "checking"}
     >
       <StepHeading title={title} lede={lede} />
-      <StepNotice visible={error !== null} alert>
+      {state === "checking" ? <WaitNote>{ONE_MOMENT}</WaitNote> : null}
+      <StepNotice visible={error !== null} attention announce>
         {error}
       </StepNotice>
       {state !== "checking" ? (

@@ -73,6 +73,7 @@ it("warns that an interrupted setup is replaced before starting fresh", async ()
     window: dom.window,
     document: dom.window.document,
     navigator: dom.window.navigator,
+    requestAnimationFrame: () => 1,
     IS_REACT_ACT_ENVIRONMENT: true,
   })) {
     originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -87,7 +88,7 @@ it("warns that an interrupted setup is replaced before starting fresh", async ()
         createElement(SetupDialog, {
           status,
           email: "owner@example.com",
-          onDone: () => Promise.resolve(),
+          onDone: () => Promise.resolve(null),
           onClose: () => undefined,
         })
       )

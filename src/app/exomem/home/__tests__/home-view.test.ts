@@ -7,19 +7,21 @@ import {
   type HomeAccount,
   type HomeActivity,
   type HomeApp,
+  type HomeBilling,
   type HomeExport,
 } from "../home-api";
 import type { Lifecycle } from "../home-state";
 import {
   activityFacts,
+  appGlyph,
   appMeta,
+  appState,
   banner,
   deletionLinkMinutes,
   exportPredecessor,
   exportView,
   homeMode,
   keepLiveRead,
-  appContextOptions,
   appsByContext,
   levelsView,
   liveLine,
@@ -27,10 +29,13 @@ import {
   notices,
   planView,
   showsUsualPrice,
+  signedOutApp,
   statusCopy,
   storageView,
   subscribeView,
   whatsNewView,
+  withoutLeftovers,
+  type HomeVariant,
 } from "../home-view";
 
 // Every case renders in UTC at a fixed moment, so dates read the same on any machine.
@@ -55,6 +60,7 @@ function account(overrides: Partial<HomeAccount> = {}): HomeAccount {
     nextPaymentAt: { value: "2026-10-31T09:00:00Z", reason: null },
     nextPaymentAmount: { value: null, reason: "not_reported" },
     readOnlyUntil: { value: null, reason: "not_past_due" },
+    endsAt: { value: null, reason: "not_ending" },
     endedAt: { value: null, reason: "not_ended" },
     keptUntil: { value: null, reason: "not_ended" },
     reviewerEndsAt: { value: null, reason: "not_reviewer" },
@@ -83,6 +89,7 @@ function app(overrides: Partial<HomeApp> = {}): HomeApp {
     kind: "web",
     context: "conversation",
     redirectHosts: ["claude.example.test"],
+    redirectSchemes: [],
     connectedAt: "2026-10-05T09:00:00Z",
     lastAuthorizedAt: "2026-10-05T09:00:00Z",
     lastUsedAt: null,
@@ -124,7 +131,7 @@ describe("which Home the owner sees", () => {
     const unread: Lifecycle = { state: "unread", code: "STATUS_UNREAD", retryable: true };
     assert.deepEqual(homeMode(unread, account(), "known"), { kind: "home", variant: "unread" });
     assert.deepEqual(statusCopy("unread", false, null, clock, false), {
-      headline: "Can’t reach Evermatter.",
+      headline: "Can’t reach Evermatter",
       statusLine: null,
     });
   });
@@ -329,6 +336,22 @@ describe("the live line and the note count", () => {
       liveLine(facts, [], NONE, clock)?.text,
       "On since 12 Oct, 08:00 · no assistant activity yet"
     );
+    const read = activityFacts(activity({ events: [], home_reads: true }), NOW);
+    assert.equal(liveLine(read, [], NONE, clock), null);
+  });
+});
+
+describe("a Home without an app", () => {
+  it("asks for the first app instead of saying that the memory is on", () => {
+    const facts = activityFacts(activity({ note_count: 0 }), NOW);
+    assert.deepEqual(statusCopy("on", false, facts, clock, false, true), {
+      headline: "Connect your first app",
+      statusLine: "Nothing saved yet",
+    });
+    assert.deepEqual(statusCopy("on", false, facts, clock, false), {
+      headline: "Your memory is on",
+      statusLine: "No notes yet · ask your assistant to remember something",
+    });
   });
 });
 
@@ -464,6 +487,62 @@ describe("the app rows", () => {
   });
 });
 
+describe("an app under its sign", () => {
+  it("says the day of the last use, and nothing when no use is recorded", () => {
+    assert.equal(appState(app({ lastUsedAt: "2026-10-12T09:00:00Z" }), clock), "today");
+    assert.equal(appState(app(), clock), null);
+  });
+
+  it("says signed out before anything about its use", () => {
+    const out = app({
+      session: { state: "signed_out", since: null },
+      lastUsedAt: "2026-10-12T09:00:00Z",
+    });
+    assert.equal(appState(out, clock), "signed out");
+  });
+
+  it("asks to connect a signed-out app again, unless it came back under the same name", () => {
+    const out = app({ id: "old", session: { state: "signed_out", since: null } });
+    assert.equal(signedOutApp([app({ id: "other", displayName: "ChatGPT" }), out]), out);
+    assert.equal(signedOutApp([out, app({ id: "new" })]), null);
+    const itself = { platform: null, displayNameSource: "client_metadata" } as const;
+    assert.equal(signedOutApp([out, app({ id: "stranger", ...itself })]), out);
+    assert.equal(signedOutApp([app({ ...out, ...itself }), app({ id: "new", ...itself })]), null);
+    // Its platform is checked, so it is the known app, also under a name from its own metadata.
+    const known = app({ id: "new", displayNameSource: "client_metadata" });
+    assert.equal(signedOutApp([out, known]), null);
+    assert.equal(signedOutApp([app()]), null);
+  });
+
+  it("lists one entry for an app that is signed out more than once, and every one in use", () => {
+    const out = (id: string, lastAuthorizedAt: string, more: Partial<HomeApp> = {}) =>
+      app({ id, lastAuthorizedAt, session: { state: "signed_out", since: null }, ...more });
+    const old = out("a", "2026-09-01T10:00:00Z");
+    const newer = out("b", "2026-09-05T10:00:00Z");
+    const other = out("c", "2026-09-01T10:00:00Z", { displayName: "ChatGPT" });
+    assert.deepEqual(withoutLeftovers([old, newer, other]), [newer, other]);
+    // An app that signed in again by its first registration keeps the day of that one.
+    const again = {
+      ...old,
+      lastAuthorizedAt: "2026-11-20T10:00:00Z",
+      connectedAt: "2026-08-01T10:00:00Z",
+    };
+    assert.deepEqual(withoutLeftovers([again, newer]), [again]);
+    // A day that cannot be read hides nothing.
+    const unread = { ...newer, lastAuthorizedAt: "" };
+    assert.deepEqual(withoutLeftovers([old, unread]), [old, unread]);
+    // Two entries of the same moment leave one, not none.
+    assert.deepEqual(withoutLeftovers([old, { ...old, id: "z" }]), [{ ...old, id: "z" }]);
+    const [here, there] = [app({ id: "here" }), app({ id: "there" })];
+    assert.deepEqual(withoutLeftovers([here, newer, there]), [here, there]);
+    const unknown = app({ id: "u", session: { state: "unknown", since: null } });
+    assert.deepEqual(withoutLeftovers([unknown, newer]), [unknown]);
+    const itself = { platform: null, displayNameSource: "client_metadata" } as const;
+    const stranger = out("s", "2026-10-01T10:00:00Z", itself);
+    assert.deepEqual(withoutLeftovers([old, stranger]), [old, stranger]);
+  });
+});
+
 describe("notices and the account banner", () => {
   const disk = (used: number) =>
     storageView(
@@ -482,29 +561,15 @@ describe("notices and the account banner", () => {
       []
     );
     const filling = notices("on", account(), disk(8_500_000_000), true, false);
-    assert.equal(filling[0]?.text, "Your Evermatter is 85% full. Everything works.");
+    assert.equal(filling[0]?.text, "Storage is 85% full.");
     assert.deepEqual(filling[0]?.actions, []);
     // A disk with room left never reads as 100% full.
     const nearly = notices("on", account(), disk(9_996_000_000), true, false);
-    assert.equal(nearly[0]?.text, "Your Evermatter is 99% full. Everything works.");
+    assert.equal(nearly[0]?.text, "Storage is 99% full.");
     const full = notices("on", account(), disk(10_000_000_000), true, false);
     assert.equal(full[0]?.attention, true);
-    assert.match(full[0]?.text ?? "", /^Your Evermatter is full \(10 GB\)\./);
+    assert.equal(full[0]?.text, "Storage is full. Nothing new is saved.");
     assert.deepEqual(full[0]?.actions, []);
-  });
-
-  it("asks for storage in words only beside the action that adds it", () => {
-    const filling = notices("on", account(), disk(8_500_000_000), true, true);
-    assert.equal(
-      filling[0]?.text,
-      "Your Evermatter is 85% full. Everything works. Add storage now."
-    );
-    assert.deepEqual(filling[0]?.actions, ["storage"]);
-    const full = notices("on", account(), disk(10_000_000_000), true, true);
-    assert.equal(
-      full[0]?.text,
-      "Your Evermatter is full (10 GB). Recall works; new saves wait for room. Add storage and they carry on. Nothing is ever deleted to make space."
-    );
   });
 
   for (const used of [8_500_000_000, 10_000_000_000]) {
@@ -525,6 +590,36 @@ describe("notices and the account banner", () => {
     assert.deepEqual(trouble?.actions, ["status_page"]);
   });
 
+  // A start has no deadline and no fault code, so Home cannot know that it ends well.
+  it("promises neither a moment nor the data while a memory starts again", () => {
+    const { headline, statusLine } = statusCopy("returning", false, null, clock, false);
+    assert.equal(headline, "Your Evermatter is coming back");
+    assert.equal(statusLine, "It is starting again. This usually takes a few minutes.");
+    const [notice] = notices("returning", account(), { state: "unknown" }, true, false);
+    assert.match(notice?.text ?? "", /Support reference: EX-7Q4M\./);
+    assert.deepEqual(notice?.actions, ["check_again", "copy_reference", "status_page"]);
+  });
+
+  it("keeps the account's banner while a memory starts again", () => {
+    const billing = {
+      source: "paddle",
+      checkoutAvailable: true,
+      portalAvailable: true,
+    } as HomeBilling;
+    const ended = account({
+      step: "ended",
+      keptUntil: { value: "2026-11-05T09:00:00Z", reason: null },
+    });
+    assert.deepEqual(
+      banner("returning", ended, billing, clock, true),
+      banner("ended", ended, billing, clock, true)
+    );
+    assert.match(banner("returning", ended, billing, clock, true)?.text ?? "", /Kept until/);
+    const failed = account({ step: "connect-read-only" });
+    assert.equal(banner("returning", failed, billing, clock, true)?.action, "fix_billing");
+    assert.equal(banner("returning", account(), billing, clock, true), null);
+  });
+
   it("drops a read-only end date it cannot know instead of guessing one", () => {
     const known = banner(
       "readonly",
@@ -535,7 +630,7 @@ describe("notices and the account banner", () => {
     );
     assert.equal(
       known?.text,
-      "Your last payment failed. Paddle tries again until 25 October. Fix it and saving starts again."
+      "Payment failed. Nothing new is saved. Paddle tries again until 25 October."
     );
     const unknown = banner(
       "readonly",
@@ -544,10 +639,7 @@ describe("notices and the account banner", () => {
       clock,
       true
     );
-    assert.equal(
-      unknown?.text,
-      "Your last payment failed. Paddle tries again. Fix it and saving starts again."
-    );
+    assert.equal(unknown?.text, "Payment failed. Nothing new is saved.");
   });
 
   it("offers Resubscribe only when checkout can take it", () => {
@@ -583,6 +675,18 @@ describe("notices and the account banner", () => {
     );
     const undated = account({ step: "ended", keptUntil: { value: null, reason: "not_reported" } });
     assert.equal(banner("ended", undated, null, clock, true)?.text, "Your memory is read-only.");
+  });
+
+  it("offers the export beside a memory that is ended or suspended, where there is one", () => {
+    const exports = (variant: HomeVariant, offered: boolean) =>
+      banner(variant, account(), null, clock, offered)?.exports;
+    for (const variant of ["ended", "suspended"] as const) {
+      assert.equal(exports(variant, true), true, variant);
+      assert.equal(exports(variant, false), false, variant);
+      assert.doesNotMatch(banner(variant, account(), null, clock, false)!.text, /export/i);
+    }
+    for (const variant of ["paused", "readonly"] as const)
+      assert.equal(exports(variant, true), false, variant);
   });
 
   it("dates an ended plan from the cancellation, in the reader's zone, and drops a date it does not know", () => {
@@ -671,6 +775,23 @@ describe("plan and storage", () => {
       nextPaymentAmount: { value: { amount: "1000", currencyCode: "EUR" }, reason: null },
     });
     assert.equal(planView("on", undated, portal, clock).meta, "next payment not reported yet");
+  });
+
+  it("says when a cancelled plan ends, with no amount, while it still runs", () => {
+    const cancelled = account({
+      nextPaymentAt: { value: null, reason: "ending" },
+      nextPaymentAmount: { value: null, reason: "ending" },
+      endsAt: { value: "2026-10-31T09:00:00Z", reason: null },
+    });
+    const plan = planView("on", cancelled, portal, clock);
+    assert.equal(plan.name, "Exomem · monthly");
+    assert.equal(plan.meta, "ends 31 October");
+    assert.equal(
+      planView("readonly", cancelled, portal, clock).meta,
+      "payment failed · retrying · ends 31 October"
+    );
+    assert.equal(planView("readonly", account(), portal, clock).meta, "payment failed · retrying");
+    assert.deepEqual(plan.action, { label: "Manage billing", kind: "portal" });
   });
 
   it("names the friend price and its inviter when the discount applies", () => {
@@ -831,14 +952,8 @@ describe("the export row", () => {
   it("says the assistants pause only when the export stops a cell that serves them", () => {
     const running = exportView({ state: "none", pauses_assistants: true }, clock);
     const stopped = exportView({ state: "none", pauses_assistants: false }, clock);
-    assert.match(
-      running.description,
-      /Your assistants pause for a few minutes while we pack it\.$/
-    );
-    assert.equal(
-      stopped.description,
-      "All your notes and files, as Markdown. Works in every state."
-    );
+    assert.equal(running.description, "Your assistants pause for a few minutes.");
+    assert.equal(stopped.description, null);
     const packing = exportView({ state: "packing", ...base, pauses_assistants: true }, clock);
     // The packing status carries the pause once the export has started.
     assert.equal(packing.description, stopped.description);
@@ -985,47 +1100,19 @@ describe("involvement levels", () => {
     });
   });
 
-  it("locks the switch while read-only or fixed by an operator", () => {
-    const live = (locked_by: "read_only" | "operator") =>
-      levelsView({
-        state: "live",
-        revision: "7",
-        writable: false,
-        locked_by,
-        levels: {
-          coding: { level: "balanced", source: "default" },
-          conversation: { level: "maximal", source: "env" },
-        },
-      });
-    for (const lock of ["read_only", "operator"] as const) {
-      const view = live(lock);
-      assert.ok(view.state === "live" && view.lockedText, `${lock} must lock the switch`);
-    }
+  it("locks the switch while read-only", () => {
+    const view = levelsView({
+      state: "live",
+      revision: "7",
+      writable: false,
+      locked_by: "read_only",
+      levels: { coding: { level: "balanced" }, conversation: { level: "maximal" } },
+    });
+    assert.ok(view.state === "live" && view.lockedText);
   });
 
   it("leaves the section out while the Home channel is not released", () => {
     assert.deepEqual(levelsView("not_released"), { state: "hidden" });
-  });
-
-  it("names on each app row the level that each kind of app gets, or only the kind when unknown", () => {
-    const view = levelsView({
-      state: "live",
-      revision: "7",
-      writable: true,
-      locked_by: null,
-      levels: {
-        coding: { level: "light", source: "env" },
-        conversation: { level: "balanced", source: "default" },
-      },
-    });
-    assert.deepEqual(appContextOptions(view), [
-      { value: "conversation", level: "Balanced", label: "Balanced, as a chat app" },
-      { value: "coding", level: "Light", label: "Light, as a coding agent" },
-    ]);
-    assert.deepEqual(
-      appContextOptions(levelsView(null)).map((option) => option.label),
-      ["As a chat app", "As a coding agent"]
-    );
   });
 
   it("lists under each level the connected apps it applies to, not a disconnected one", () => {
@@ -1081,10 +1168,59 @@ describe("a connected app's name", () => {
       "signed in · connected 5 October"
     );
   });
+
+  it("gives a letter only to a product or a name that we vouch for", () => {
+    const stranger = { platform: null, displayName: "Claude" };
+    assert.equal(appGlyph(app()), "C");
+    assert.equal(appGlyph(app({ platform: "openai", displayName: "ChatGPT" })), "G");
+    assert.equal(
+      appGlyph(app({ platform: null, displayName: "Notes", displayNameSource: "operator" })),
+      "N"
+    );
+    for (const displayNameSource of [
+      "client_metadata",
+      "redirect_scheme",
+      "redirect_host",
+    ] as const)
+      assert.equal(appGlyph(app({ ...stranger, displayNameSource })), "MCP", displayNameSource);
+    assert.equal(
+      appGlyph(app({ ...stranger, kind: "local", displayNameSource: "client_metadata" })),
+      ">_"
+    );
+  });
+
+  // As the consent page says it (destinationCopy): a scheme must not read as a web address.
+  it("says of a scheme that it is one, beside a host that is none", () => {
+    const claimed = { displayName: "Notes", displayNameSource: "client_metadata" as const };
+    assert.equal(
+      appMeta(
+        app({ ...claimed, redirectHosts: ["claude.ai"], redirectSchemes: ["claude.ai"] }),
+        clock,
+        false,
+        true
+      ),
+      "signed in · connected 5 October · name from the app" +
+        " · sends access to an app on this device (scheme “claude.ai:”)"
+    );
+    assert.equal(
+      appMeta(
+        app({
+          ...claimed,
+          redirectHosts: ["app.example.com", "xnotes"],
+          redirectSchemes: ["xnotes"],
+        }),
+        clock,
+        false,
+        true
+      ),
+      "signed in · connected 5 October · name from the app" +
+        " · sends access to app.example.com, an app on this device (scheme “xnotes:”)"
+    );
+  });
 });
 
 describe("what's new", () => {
-  type Note = { title: string | null; text: string };
+  type Note = { title: string | null; text: string; group?: string };
   const live = (releases: { version: string; released_on: string; notes: Note[] }[]) =>
     ({ state: "live", version: "1.3.0", releases }) as const;
   const note = (text: string, title: string | null = null): Note => ({ title, text });
@@ -1106,8 +1242,7 @@ describe("what's new", () => {
       ]),
       clock
     );
-    assert.equal(view?.line, "Updated 9 Oct · 4 changes");
-    assert.equal(view?.title, "What’s new · 8 – 9 Oct");
+    assert.equal(view?.days, "8 – 9 Oct");
     assert.deepEqual(
       view?.items.map(({ title, text }) => ({ title, text })),
       [
@@ -1118,7 +1253,7 @@ describe("what's new", () => {
       ]
     );
     assert.equal(new Set(view?.items.map((item) => item.key)).size, 4);
-    assert.equal(view?.older, null);
+    assert.deepEqual(view?.folds, []);
   });
 
   it("folds every day after the newest two into one row that counts its changes", () => {
@@ -1136,12 +1271,11 @@ describe("what's new", () => {
       ["A", "B"]
     );
     // An older year names its year.
-    assert.equal(view?.older?.label, "3 more · 30 Dec 2025 – 1 Oct");
+    assert.equal(view?.folds[0]?.label, "3 more · 30 Dec 2025 – 1 Oct");
     assert.deepEqual(
-      view?.older?.items.map((item) => item.title),
+      view?.folds[0]?.items.map((item) => item.title),
       ["C", "D", "E"]
     );
-    assert.equal(view?.line, "Updated 9 Oct · 5 changes");
   });
 
   it("orders days by date, so a backported release cannot turn the range around", () => {
@@ -1152,17 +1286,102 @@ describe("what's new", () => {
       ]),
       clock
     );
-    assert.equal(view?.line, "Updated 9 Oct · 2 changes");
-    assert.equal(view?.title, "What’s new · 5 – 9 Oct");
+    assert.equal(view?.days, "5 – 9 Oct");
   });
 
-  it("says one change, and names a single day once", () => {
+  const of = (group: string, ...titles: string[]): Note[] =>
+    titles.map((title) => ({ title, text: `${title}.`, group }));
+
+  it("keeps the newest four changes open, puts the rest behind their groups, and the fixes last", () => {
+    const view = whatsNewView(
+      live([
+        {
+          version: "1.3.0",
+          released_on: "2026-10-09",
+          notes: [
+            ...of("fix", "Fix 1"),
+            ...of("save", "Save 1"),
+            ...of("find", "Find 1", "Find 2"),
+          ],
+        },
+        {
+          version: "1.2.0",
+          released_on: "2026-10-01",
+          notes: [
+            ...of("lists", "List 1"),
+            ...of("save", "Save 2"),
+            ...of("find", "Find 3", "Find 4"),
+            ...of("fix", "Fix 2"),
+            ...of("a group from later", "Later"),
+            note("Written before groups.", "Old"),
+          ],
+        },
+      ]),
+      clock
+    );
+    assert.deepEqual(
+      view?.items.map((item) => item.title),
+      ["Save 1", "Find 1", "Find 2", "List 1"]
+    );
+    assert.deepEqual(
+      view?.folds.map(({ label, count, items }) => [label, count, items.map((item) => item.title)]),
+      [
+        ["Finding things", "2", ["Find 3", "Find 4"]],
+        ["Saving and editing", "1", ["Save 2"]],
+        ["Other changes", "2", ["Later", "Old"]],
+        ["Smaller fixes", "2", ["Fix 1", "Fix 2"]],
+      ]
+    );
+    const keys = view && [view.items, ...view.folds.map(({ items }) => items)].flat();
+    assert.equal(new Set(keys?.map(({ key }) => key)).size, 11);
+  });
+
+  it("opens every change when there are six or fewer, and still folds the fixes", () => {
+    const view = whatsNewView(
+      live([
+        {
+          version: "1.3.0",
+          released_on: "2026-10-09",
+          notes: [...of("find", "A", "B", "C"), ...of("fix", "Fix"), ...of("save", "D", "E", "F")],
+        },
+      ]),
+      clock
+    );
+    assert.deepEqual(
+      view?.items.map((item) => item.title),
+      ["A", "B", "C", "D", "E", "F"]
+    );
+    assert.deepEqual(
+      view?.folds.map(({ label, count }) => [label, count]),
+      [["Smaller fixes", "1"]]
+    );
+  });
+
+  it("opens the fixes of an update that brings nothing else", () => {
+    const fixes = (...titles: string[]) => {
+      const notes = of("fix", ...titles);
+      const view = whatsNewView(
+        live([{ version: "1.3.0", released_on: "2026-10-09", notes }]),
+        clock
+      );
+      return [
+        view?.items.map((item) => item.title),
+        view?.folds.map(({ label, count }) => [label, count]),
+      ];
+    };
+    assert.deepEqual(fixes("A"), [["A"], []]);
+    assert.deepEqual(fixes("A", "B", "C", "D", "E", "F", "G"), [
+      ["A", "B", "C", "D"],
+      [["Smaller fixes", "3"]],
+    ]);
+  });
+
+  it("names a single day once", () => {
     const view = whatsNewView(
       live([{ version: "1.3.0", released_on: "2026-10-09", notes: [note("Search finds more.")] }]),
       clock
     );
-    assert.equal(view?.line, "Updated 9 Oct · 1 change");
-    assert.equal(view?.title, "What’s new · 9 Oct");
+    assert.equal(view?.days, "9 October");
   });
 
   it("draws no section before the read, while unreleased, when unavailable, or with no release", () => {

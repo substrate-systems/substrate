@@ -1,20 +1,11 @@
-/* What changes on a phone, shared by the Exomem components.
+/* What changes on a phone, shared by the Evermatter components.
 
-   The phone layout covers narrow viewports and short landscape viewports.
-   PairedTiles reads --pair-w; FlowField reads --field-phone to lay out its web. */
-.pairLine {
-  --pair-w: 120px;
-}
-
+   FlowField reads --field-phone to lay out its web for a narrow window. */
 .fieldLayout {
   --field-phone: 0;
 }
 
-@media (max-width: 640px), (max-height: 480px) {
-  .pairLine {
-    --pair-w: 88px;
-  }
-
+@media (max-width: 699px) {
   .fieldLayout {
     --field-phone: 1;
   }

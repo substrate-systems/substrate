@@ -5,12 +5,18 @@ name: Exomem instruction blocks drift
 # the transfer tool contract (names, actions, input properties) the gateway compiles against. The failed
 # run is the signal; refresh both with
 # `npm run sync:instruction-blocks -- <path-to-exomem-repo>`.
+# Also fails when docs/assistant-instructions.json on Exomem main differs from
+# src/app/exomem/home/assistant-instructions.json; the same sync command refreshes it.
 # Also fails when docs/benchmarks.md on Exomem main differs from the copy the
 # landing's recall figures came from; refresh src/app/exomem/landing/recall-benchmarks.json.
 # Also fails when infra/contracts/cell-deletion-grants-v1.json on Exomem main differs from
 # contracts/cell-deletion-grants-v1.json; refresh the copy with `cp` from an Exomem checkout.
 # Also fails when infra/contracts/cloud-upload-sessions-v1.json on Exomem main differs from
 # contracts/cloud-upload-sessions-v1.json; refresh the copy the same way.
+# Also fails when infra/contracts/cloud-download-ticket-v1.json on Exomem main differs from
+# contracts/cloud-download-ticket-v1.json; refresh the copy the same way.
+# Also fails when infra/contracts/cloud-list-delivery-grant-v1.json on Exomem main differs from
+# contracts/cloud-list-delivery-grant-v1.json; refresh the copy the same way.
 on:
   schedule:
     - cron: "23 5 * * 1"
@@ -35,6 +41,11 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/prominence.md" https://raw.githubusercontent.com/substrate-systems/evermatter/main/docs/prominence.md
           curl -fsSL -o "$RUNNER_TEMP/mcp_cloud_only_tool_schemas.json" https://raw.githubusercontent.com/substrate-systems/evermatter/main/tests/fixtures/mcp_cloud_only_tool_schemas.json
       - run: node scripts/sync-exomem-instruction-blocks.mjs --check "$RUNNER_TEMP/prominence.md" "$RUNNER_TEMP/mcp_cloud_only_tool_schemas.json"
+      - name: Check the assistant instructions data
+        if: ${{ !cancelled() }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/assistant-instructions.json" https://raw.githubusercontent.com/substrate-systems/evermatter/main/docs/assistant-instructions.json
+          diff -u src/app/exomem/home/assistant-instructions.json "$RUNNER_TEMP/assistant-instructions.json"
       - name: Fetch the benchmark doc from Exomem main
         if: ${{ !cancelled() }}
         run: curl -fsSL -o "$RUNNER_TEMP/benchmarks.md" https://raw.githubusercontent.com/substrate-systems/evermatter/main/docs/benchmarks.md
@@ -51,3 +62,13 @@ jobs:
         run: |
           curl -fsSL -o "$RUNNER_TEMP/cloud-upload-sessions-v1.json" https://raw.githubusercontent.com/substrate-systems/evermatter/main/infra/contracts/cloud-upload-sessions-v1.json
           diff -u contracts/cloud-upload-sessions-v1.json "$RUNNER_TEMP/cloud-upload-sessions-v1.json"
+      - name: Check the download ticket contract
+        if: ${{ !cancelled() }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/cloud-download-ticket-v1.json" https://raw.githubusercontent.com/substrate-systems/evermatter/main/infra/contracts/cloud-download-ticket-v1.json
+          diff -u contracts/cloud-download-ticket-v1.json "$RUNNER_TEMP/cloud-download-ticket-v1.json"
+      - name: Check the list delivery grant contract
+        if: ${{ !cancelled() }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/cloud-list-delivery-grant-v1.json" https://raw.githubusercontent.com/substrate-systems/evermatter/main/infra/contracts/cloud-list-delivery-grant-v1.json
+          diff -u contracts/cloud-list-delivery-grant-v1.json "$RUNNER_TEMP/cloud-list-delivery-grant-v1.json"

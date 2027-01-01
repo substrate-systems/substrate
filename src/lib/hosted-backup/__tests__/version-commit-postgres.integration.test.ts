@@ -22,12 +22,15 @@ import {
   GRACE_WINDOW_DAYS,
   __setHostedBackupSqlForTests,
   commitVersion,
+  deleteBackupOwned,
+  deleteUserCascade,
   enableStrictGenerationVisibility,
   expireCancelledSubscriptions,
   findVersionByOperationOwned,
   findVersionOperationOwned,
   findLegacyUnverifiedVersions,
   findStaleUncommittedVersions,
+  getBackupOwned,
   getSubscriptionEntitlement,
   getSubscriptionStatus,
   getUserBackupStats,
@@ -40,10 +43,13 @@ import {
   listVersions,
   markLegacyVerificationFailed,
   publishVerifiedLegacyVersion,
+  softDeleteVersionOwned,
   softDeleteVersionsBeyondRetention,
   sumActiveStorageForUser,
+  updateBackupOwned,
   type HostedBackupSql,
 } from "../db";
+import { __resetPgSqlPoolForTests } from "../../db/pg-sql";
 import { ensureExomemPostgresTestExtensions } from "../../exomem-hosted/__tests__/postgres-test-extensions";
 
 const DATABASE_URL = process.env.EXOMEM_TEST_DATABASE_URL;
@@ -66,6 +72,7 @@ const COMMIT_MIGRATION = "0040_backup_version_commit.sql";
 const LIFECYCLE_COMPLETION_MIGRATION = "0041_endstate_cloud_lifecycle_completion.sql";
 const OUTBOX_RELIABILITY_MIGRATION = "0042_supporter_outbox_reliability.sql";
 const OPERATION_REPLAY_MIGRATION = "0043_backup_version_operation_replay.sql";
+const SUBSCRIPTION_RECORDS_MIGRATION = "0126_paddle_subscriptions.sql";
 
 const USER = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaa1";
 const OTHER_USER = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaa2";
@@ -705,11 +712,38 @@ describe("hosted-backup version commit (Postgres)", { skip: !DATABASE_URL }, () 
       "a schema-2.0 version is never reclaimed — it owes no commit"
     );
   });
+
+  it("lets nobody but its owner open, rename, trim or delete a backup", async () => {
+    const backupId = await newBackup(USER, "owner's laptop");
+    const versionId = await addVersion({ backupId, sizeBytes: 10, requiresCommit: true });
+    await commitVersion({ userId: USER, backupId, versionId });
+
+    assert.equal(await getBackupOwned(OTHER_USER, backupId), null);
+    assert.equal(await getVersionOwned({ userId: OTHER_USER, backupId, versionId }), null);
+    assert.equal(await updateBackupOwned(OTHER_USER, backupId, { name: "taken over" }), null);
+    assert.equal(await softDeleteVersionOwned({ userId: OTHER_USER, backupId, versionId }), 0);
+    assert.equal(await deleteBackupOwned(OTHER_USER, backupId), 0);
+    const { rows } = await pool!.query(
+      `SELECT backup.name, version.deleted_at,
+              (SELECT count(*)::int FROM r2_purge_queue WHERE r2_prefix LIKE '%' || backup.id || '%') AS purges
+         FROM backups AS backup JOIN backup_versions AS version ON version.backup_id = backup.id
+        WHERE backup.id = $1`,
+      [backupId]
+    );
+    assert.deepEqual(rows, [{ name: "owner's laptop", deleted_at: null, purges: 0 }]);
+
+    assert.ok(await getVersionOwned({ userId: USER, backupId, versionId }));
+    assert.equal((await updateBackupOwned(USER, backupId, { name: "renamed" }))?.name, "renamed");
+    assert.equal(await softDeleteVersionOwned({ userId: USER, backupId, versionId }), 1);
+    assert.equal(await deleteBackupOwned(USER, backupId), 1);
+  });
 });
 
 describe("hosted-backup subscription lifecycle (Postgres)", { skip: !DATABASE_URL }, () => {
   const LIFECYCLE_SCHEMA = "hosted_backup_lifecycle";
   let lifecyclePool: Pool | undefined;
+  let originalDatabaseUrl: string | undefined;
+  const nothingRuns = async () => [];
 
   async function apply(file: string): Promise<void> {
     await lifecyclePool!.query(readFileSync(resolve(process.cwd(), "migrations", file), "utf8"));
@@ -741,13 +775,21 @@ describe("hosted-backup subscription lifecycle (Postgres)", { skip: !DATABASE_UR
       LIFECYCLE_COMPLETION_MIGRATION,
       OUTBOX_RELIABILITY_MIGRATION,
       OPERATION_REPLAY_MIGRATION,
+      SUBSCRIPTION_RECORDS_MIGRATION,
     ])
       await apply(file);
+    // Single statements go through the seam, transactions through the shared pool.
     __setHostedBackupSqlForTests(taggedSql(lifecyclePool));
+    originalDatabaseUrl = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = url.toString();
+    await __resetPgSqlPoolForTests();
   });
 
   after(async () => {
     __setHostedBackupSqlForTests(null);
+    await __resetPgSqlPoolForTests();
+    if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = originalDatabaseUrl;
     await lifecyclePool?.end();
     const admin = new Pool({ connectionString: DATABASE_URL });
     try {
@@ -813,7 +855,7 @@ describe("hosted-backup subscription lifecycle (Postgres)", { skip: !DATABASE_UR
       [userId]
     );
 
-    const result = await expireCancelledSubscriptions({ limit: 25 });
+    const result = await expireCancelledSubscriptions({ limit: 25, findRunning: nothingRuns });
     assert.equal(result.graceExpired, 1);
     const { rows } = await lifecyclePool!.query<{
       status: string;
@@ -839,7 +881,7 @@ describe("hosted-backup subscription lifecycle (Postgres)", { skip: !DATABASE_UR
       [userId]
     );
 
-    const result = await expireCancelledSubscriptions({ limit: 25 });
+    const result = await expireCancelledSubscriptions({ limit: 25, findRunning: nothingRuns });
     assert.equal(result.graceExpired, 0);
     const { rows } = await lifecyclePool!.query<{ status: string }>(
       "SELECT status FROM subscriptions WHERE user_id = $1",
@@ -875,7 +917,7 @@ describe("hosted-backup subscription lifecycle (Postgres)", { skip: !DATABASE_UR
       [expiredBackups[0].id]
     );
 
-    const result = await expireCancelledSubscriptions({ limit: 25 });
+    const result = await expireCancelledSubscriptions({ limit: 25, findRunning: nothingRuns });
     assert.equal(result.downgraded, 1, "only the expired subscriber is downgraded");
     assert.equal(result.prefixesEnqueued, 1);
 
@@ -914,8 +956,31 @@ describe("hosted-backup subscription lifecycle (Postgres)", { skip: !DATABASE_UR
     assert.equal(userRows[0].count, "1");
 
     // Idempotent: the downgrade removes the row from the candidate set.
-    const second = await expireCancelledSubscriptions({ limit: 25 });
+    const second = await expireCancelledSubscriptions({ limit: 25, findRunning: nothingRuns });
     assert.equal(second.downgraded, 0);
     assert.equal(second.prefixesEnqueued, 0);
+  });
+
+  // Once the account row is gone, only the queue still knows where the person's files are.
+  it("deletes one account and queues exactly that person's stored files for removal", async () => {
+    const leaving = await makeUser("leaving@example.com");
+    const staying = await makeUser("staying@example.com");
+    await lifecyclePool!.query(
+      "INSERT INTO backups (user_id, name) VALUES ($1, 'theirs'), ($2, 'kept')",
+      [leaving, staying]
+    );
+
+    assert.equal(await deleteUserCascade(leaving), 1);
+
+    const { rows: backups } = await lifecyclePool!.query(
+      "SELECT user_id FROM backups WHERE user_id = ANY($1::uuid[])",
+      [[leaving, staying]]
+    );
+    assert.deepEqual(backups, [{ user_id: staying }]);
+    const { rows: queued } = await lifecyclePool!.query<{ r2_prefix: string }>(
+      "SELECT r2_prefix FROM r2_purge_queue WHERE r2_prefix LIKE ANY($1::text[])",
+      [[`users/${leaving}%`, `users/${staying}%`]]
+    );
+    assert.deepEqual(queued.map((row) => row.r2_prefix), [`users/${leaving}/`]);
   });
 });

@@ -112,7 +112,7 @@ describe("SEO crawl signals", () => {
     const blogRoute = source("src/app/blog/[slug]/page.tsx");
     const endstateLayout = source("src/app/endstate/layout.tsx");
     const endstatePage = source("src/app/endstate/page.tsx");
-    const exomemPage = source("src/app/exomem/page.tsx");
+    const exomemPage = source("src/app/exomem/(site)/page.tsx");
 
     assert.match(blogRoute, /getBlogRedirect\(slug\)/);
     assert.match(blogRoute, /permanentRedirect\(redirectTo\)/);
@@ -121,11 +121,16 @@ describe("SEO crawl signals", () => {
     assert.match(endstatePage, /FAQPage/);
     // The Exomem landing shows no FAQ, so it carries no FAQ structured data.
     assert.doesNotMatch(exomemPage, /FAQPage/);
+    // Search results and shared links show this title; it says what the product is.
+    assert.match(
+      exomemPage,
+      /title: "Evermatter — MCP memory server for a Markdown knowledge base"/
+    );
   });
 
   it("makes Endstate Cloud's bounded backup scope explicit", () => {
     const scopeDisclaimer =
-      "Endstate Cloud protects the application list and supported non-secret settings captured by Endstate; it is not personal-file backup.";
+      "Endstate Cloud protects the application list and supported settings captured by Endstate; it is not personal-file backup.";
 
     for (const path of ["src/app/endstate/page.tsx", "public/llms.txt", "public/llms-full.txt"]) {
       assert.ok(
@@ -216,9 +221,10 @@ describe("SEO crawl signals", () => {
     for (const path of routes) {
       if (path === "") continue;
 
-      const candidates = [`src/app${path}/page.tsx`, `src/app${path}/layout.tsx`].filter((file) =>
-        existsSync(resolve(process.cwd(), file))
-      );
+      // The Evermatter pages under one header stand in a route group, which no address shows.
+      const candidates = [path, path.replace(/^\/exomem/, "/exomem/(site)")]
+        .flatMap((route) => [`src/app${route}/page.tsx`, `src/app${route}/layout.tsx`])
+        .filter((file) => existsSync(resolve(process.cwd(), file)));
       assert.ok(candidates.length > 0, `${path} is in the sitemap but has no page or layout`);
 
       const declaresOwnPath = candidates.some((file) => source(file).includes(`path: "${path}"`));
@@ -236,7 +242,7 @@ describe("SEO crawl signals", () => {
   // ItemList carried ListItems with neither `item` nor `url`. An invalid item is
   // discarded whole, so the markup was inert — identical to the Article-image bug.
   it("keeps SoftwareSourceCode properties off SoftwareApplication items", () => {
-    for (const file of ["src/app/endstate/page.tsx", "src/app/exomem/page.tsx"]) {
+    for (const file of ["src/app/endstate/page.tsx", "src/app/exomem/(site)/page.tsx"]) {
       const text = source(file);
       const sourceCodeAt = text.indexOf('"@type": "SoftwareSourceCode"');
       assert.ok(
@@ -280,18 +286,18 @@ describe("SEO crawl signals", () => {
     // Inbound links from the product page and the shared sub-page nav — the pillar
     // shipped orphaned once already, so reachability is asserted rather than assumed.
     assert.match(
-      source("src/app/exomem/page.tsx"),
+      source("src/app/exomem/(site)/page.tsx"),
       /href=\{productHref\("\/exomem\/benchmarks"\)\}/
     );
     assert.match(
-      source("src/app/exomem/public-page.tsx"),
+      source("src/app/exomem/(site)/public-page.tsx"),
       /href=\{productHref\("\/exomem\/benchmarks"\)\}/
     );
     assert.match(source("public/llms.txt"), /evermatter\.ai\/benchmarks\)/);
 
     // The page's whole value is that it precedes results and admits the withdrawal.
     // If either disappears it has become marketing.
-    const page = source("src/app/exomem/benchmarks/page.tsx");
+    const page = source("src/app/exomem/(site)/benchmarks/page.tsx");
     assert.match(page, /withdrawn/i);
     assert.match(page, /competitor-authored/i);
     assert.match(page, /no replacement has been published|What is not here yet/i);

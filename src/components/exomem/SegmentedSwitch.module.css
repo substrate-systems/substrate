@@ -1,6 +1,5 @@
-/* Segmented switch (components.md: Controls). From the level switch on the Journey board (page)
-   and the compact rows on the Home board (row). Both boards draw an unselected segment and
-   the description in their muted ink, which is --fg-secondary. */
+/* Segmented switch (components.md: Controls), whose picked segment slides: a flow page's
+   (other-screens, .sg), and Home's (the approved Home, .sg). */
 .wrap {
   display: flex;
   flex-direction: column;
@@ -8,46 +7,68 @@
 }
 
 .track {
+  position: relative;
   display: flex;
-  padding: 3px;
-  border-radius: var(--r-card);
-  border: 1px solid var(--exo-border-card);
-  background: var(--bg-panel);
+  padding: 4px;
+  border-radius: 13px;
+  background: var(--bg-track);
+}
+
+.track[data-picked]::before {
+  position: absolute;
+  inset: 4px auto 4px 4px;
+  box-sizing: border-box;
+  width: calc((100% - 8px) / var(--segments));
+  border: 1px solid var(--exo-border-input);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  content: "";
+  transform: translateX(calc(var(--picked) * 100%));
+  transition: transform 0.3s var(--ease-settle);
 }
 
 .row .track {
-  background: var(--bg-base);
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--bg-hover);
+}
+
+.row .track[data-picked]::before {
+  inset: 3px auto 3px 3px;
+  width: calc((100% - 6px) / var(--segments));
+  border-color: var(--exo-border-strong);
+  border-radius: 7px;
+  background: var(--bg-panel);
+  transition-duration: 0.36s;
 }
 
 .segment {
-  flex: 1;
-  min-height: 38px;
+  position: relative;
+  flex: 1 0 0;
+  min-width: 0;
+  min-height: 42px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 10px;
   background: transparent;
   color: var(--fg-secondary);
-  font-family: var(--font-mono-exo);
-  font-size: 12.5px;
+  font-size: 15px;
   cursor: pointer;
 }
 
-/* A row label keeps one line ("Coding agent"); the segment grows to fit it. The 6 px padding
-   still fits Home's four-level switches at 320 px. */
 .row .segment {
   min-height: 36px;
-  padding: 0 6px;
-  font-size: 12px;
+  border-radius: 7px;
+  padding: 8px 2px;
+  color: var(--fg-body);
+  font-size: 14px;
+  line-height: 20px;
   white-space: nowrap;
 }
 
-.segment[aria-pressed="true"] {
-  background: var(--fg-primary);
-  color: var(--bg-base);
-}
-
+.segment[aria-pressed="true"],
 .row .segment[aria-pressed="true"] {
-  background: var(--level-selected-bg);
-  color: var(--level-selected-fg);
+  color: var(--fg-primary);
+  font-weight: 500;
 }
 
 /* Forced colours drop the fill that marks the selected segment, so it takes the system
@@ -67,12 +88,35 @@
 
 /* The description reserves its height, so switching levels moves nothing. */
 .description {
-  font-size: 12.5px;
-  line-height: 1.5;
+  font-size: 15px;
+  line-height: 23px;
   color: var(--fg-secondary);
   text-align: center;
-  min-height: 38px;
+  text-wrap: pretty;
+  min-height: 46px;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.row .description {
+  justify-content: start;
+  align-items: start;
+  min-height: 40px;
+  color: var(--fg-body);
+  font-size: 14px;
+  line-height: 20px;
+  text-align: start;
+}
+
+@media (max-width: 699px) {
+  .row .segment {
+    font-size: 13px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .track[data-picked]::before {
+    transition: none;
+  }
 }

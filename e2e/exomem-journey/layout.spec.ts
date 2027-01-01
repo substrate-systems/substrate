@@ -25,6 +25,7 @@ import {
   otherAppCopy,
   reviewerCopy,
   sentCopy,
+  sourceCopy,
   startCopy,
   signedInCopy,
   subscribeCopy,
@@ -46,6 +47,25 @@ type Step = {
   name: string;
   /** Brings the page to the step; it ends once the step shows. */
   open: (page: Page, context: BrowserContext) => Promise<void>;
+  /** One of the longest steps: its foot may lie below a laptop's window, its actions never. */
+  tall?: boolean;
+};
+
+/**
+ * Steps that a phone of 390 × 844 scrolls to the foot of, and why. Every other step fits it;
+ * "invite-covered" fits it with about 1 px to spare, so one more line there needs a place here.
+ */
+const TALL_ON_PHONE: Record<string, string> = {
+  "reviewer-failed": "two fields, a sentence under them and a way back",
+  "consent-reviewer": "two fields, a sentence under them and a way back",
+  "invite-friend": "the inviter's note, the price and the choice of a monthly email",
+  "setup-choose": "three apps, the way to Home and the signed-in line",
+  "setup-joined-without-plugin": "the levels and the instructions to paste",
+  "consent-connect": "the permissions with the app's origin, two actions and the signed-in line",
+  "consent-preparing": "the permissions with the app's origin, two actions and the signed-in line",
+  "consent-read-only": "the permissions, what read-only means, and three actions",
+  "consent-read-only-longest-email": "the permissions, what read-only means, and three actions",
+  "consent-long-name": "the longest name an app may have stands in the title and in the card",
 };
 
 const heading = (page: Page, name: string) =>
@@ -155,6 +175,8 @@ const STEPS: Step[] = [
       await page.getByLabel(startCopy.emailLabel).fill(uniqueEmail("sent"));
       await page.getByRole("button", { name: startCopy.web.primary }).click();
       await heading(page, sentCopy.title);
+      // The server has answered. A phone as low as 700 px leaves these words out.
+      await expect(page.getByText(sentCopy.sentTo, { exact: true })).toBeAttached();
     },
   },
   {
@@ -166,7 +188,9 @@ const STEPS: Step[] = [
     },
   },
   {
+    // Two fields, the failure over them, and a sentence and a way back under them.
     name: "reviewer-failed",
+    tall: true,
     open: async (page) => {
       await page.goto("/exomem/sign-in");
       await page.getByRole("button", { name: startCopy.reviewerLink }).click();
@@ -194,8 +218,10 @@ const STEPS: Step[] = [
   },
   {
     // A friend's invitation with their note. Paddle has no credentials here, so the
-    // amount says it shows at checkout.
+    // amount says it shows at checkout. The note, the price and the choice of a monthly
+    // email together are taller than a laptop's window.
     name: "invite-friend",
+    tall: true,
     open: async (page) => {
       const { link } = await seedInvitation({
         email: uniqueEmail("friend"),
@@ -339,6 +365,16 @@ const STEPS: Step[] = [
       await signedIn(context, "ready");
       await page.goto("/exomem/setup");
       await heading(page, chooseCopy.title);
+      // A phone draws a sign for what each choice does; its words stay in the button's name.
+      for (const name of ["Claude", "ChatGPT"])
+        await expect(
+          page.getByRole("button", { name: new RegExp(`^${name}.*${chooseCopy.open(name)}`) })
+        ).toBeVisible();
+      await expect(
+        page.getByRole("button", {
+          name: new RegExp(`^${chooseCopy.other.name}.*${chooseCopy.other.cta}`),
+        })
+      ).toBeVisible();
     },
   },
   {
@@ -371,6 +407,7 @@ const STEPS: Step[] = [
     // The tallest step: an app without the plugin gets the instructions to paste, and a
     // picked level that this server cannot save says so.
     name: "setup-joined-without-plugin",
+    tall: true,
     open: async (page, context) => {
       await signedIn(context, "ready");
       await answerApps(context);
@@ -441,6 +478,9 @@ const STEPS: Step[] = [
     open: async (page, context) => {
       await consentFor(page, context, "unpaid");
       await heading(page, subscribeCopy.title);
+      await expect(
+        page.getByText(consentCopy.requestFrom("claude-app.example.test"), { exact: true })
+      ).toBeVisible();
     },
   },
   {
@@ -477,6 +517,7 @@ const STEPS: Step[] = [
   },
   {
     name: "consent-read-only",
+    tall: true,
     open: async (page, context) => {
       await consentFor(page, context, "readonly");
       await expect(page.getByText(consentCopy.readOnly.lede)).toBeVisible();
@@ -486,6 +527,7 @@ const STEPS: Step[] = [
     // The tallest step with the longest address an email can have (254 characters): the
     // signed-in line takes at most two lines, so the step still fits.
     name: "consent-read-only-longest-email",
+    tall: true,
     open: async (page, context) => {
       const local = uniqueEmail("readonly").split("@")[0]!.padEnd(64, "x");
       const domain = `${"d".repeat(63)}.${"e".repeat(63)}.${"f".repeat(56)}.test`;
@@ -526,8 +568,10 @@ const STEPS: Step[] = [
     },
   },
   {
-    // The longest name an app may give itself, as one word: it wraps, whole, on a phone.
+    // The longest name an app may give itself, as one word: it wraps, whole, on a phone. It
+    // takes several lines in the title and in the card on every size.
     name: "consent-long-name",
+    tall: true,
     open: async (page, context) => {
       await signedIn(context, "ready");
       const client = await seedClient({
@@ -649,31 +693,43 @@ for (const step of STEPS) {
     expect(overflow.across).toBe(0);
     const viewport = page.viewportSize()!;
     const checkout = (await page.locator("[data-checkout-panel]").count()) > 0;
-    if (viewport.height >= 844 && !checkout) expect(overflow.down).toBe(0);
-    else {
+    // A desktop shows every step whole, or at least its actions; a phone shows all but the
+    // steps in the list above whole.
+    const phone = viewport.width < 700;
+    if (viewport.height >= 844 && !checkout && !(phone ? TALL_ON_PHONE[step.name] : step.tall))
+      expect(overflow.down).toBe(0);
+    if (viewport.height >= 844 && !phone && !checkout) {
+      for (const action of await page.locator('[class*="actions"]').getByRole("button").all()) {
+        const box = (await action.boundingBox())!;
+        expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+      }
+    } else {
       const lastControl = page.getByRole("main").getByRole("button").last();
       // Informational states, such as an expired request, have no action to scroll to.
       if (await lastControl.count()) await lastControl.scrollIntoViewIfNeeded();
     }
-    // Nothing of the step runs under the wordmark or over the request's origin at the foot,
-    // and the title and the origin, which name the app, are whole on the screen: the page
-    // hides what overflows its column, so the document's size alone would not show it.
+    // Nothing of the step runs under the wordmark or over the foot, and the title and the foot
+    // are whole on the screen: the page hides what overflows its column, so the document's size
+    // alone would not show it.
     const main = page.getByRole("main");
+    const header = page.locator("header");
     const width = page.viewportSize()!.width;
-    const wordmark = (await main.getByRole("img", { name: "Evermatter" }).first().boundingBox())!;
+    const wordmark = (await header.getByRole("img", { name: "Evermatter" }).first().boundingBox())!;
     const title = (await main.getByRole("heading", { level: 1 }).boundingBox())!;
     expect(title.y).toBeGreaterThanOrEqual(wordmark.y + wordmark.height);
     expect(title.x).toBeGreaterThanOrEqual(0);
     expect(title.x + title.width).toBeLessThanOrEqual(width);
-    const footer = main.getByText(/^evermatter · request from /);
-    if (await footer.isVisible()) {
-      const foot = (await footer.boundingBox())!;
-      expect(foot.x).toBeGreaterThanOrEqual(0);
-      expect(foot.x + foot.width).toBeLessThanOrEqual(width);
-      for (const control of await main.getByRole("button").all()) {
-        const box = await control.boundingBox();
-        if (box) expect(box.y + box.height).toBeLessThanOrEqual(foot.y);
-      }
+    // Every step has the way to the source offer, and it looks like a link.
+    const source = main.getByRole("link", { name: sourceCopy.title, exact: true });
+    await expect(source).toBeVisible();
+    await expect(source).toHaveAttribute("href", /\/source$/);
+    await expect(source).toHaveCSS("text-decoration-line", "underline");
+    const foot = (await source.boundingBox())!;
+    expect(foot.x).toBeGreaterThanOrEqual(0);
+    expect(foot.x + foot.width).toBeLessThanOrEqual(width);
+    for (const control of await main.getByRole("button").all()) {
+      const box = await control.boundingBox();
+      if (box) expect(box.y + box.height).toBeLessThanOrEqual(foot.y);
     }
     // Small phones check the fit. Theme checks also run on shorter desktops,
     // including the canonical 1280 × 820 viewport, and phones at 390 × 844.
@@ -695,6 +751,74 @@ for (const step of STEPS) {
     }
   });
 }
+
+test("a wide window gets a wider web and no larger page, up behind the header", async ({
+  page,
+  context,
+}) => {
+  test.skip(!!test.info().project.use.isMobile, "a phone has no wide window");
+  await page.setViewportSize({ width: 2560, height: 1280 });
+  await signedIn(context, "ready");
+  await page.goto("/exomem/setup");
+  const title = page.locator("main h1");
+  await expect(title).toHaveCSS("font-size", "38px");
+  await expect
+    .poll(async () => {
+      const parts = await page
+        .locator("header [data-field-header]")
+        .evaluateAll((all) => all.map((part) => part.getBoundingClientRect().toJSON()));
+      return page.locator("[data-node]").evaluateAll((notes, parts) => {
+        const seen = notes.filter((note) => !note.hasAttribute("data-away"));
+        const shown = seen.map((note) => note.getBoundingClientRect());
+        // The light that walks through the web makes its note larger for a moment.
+        const still = seen
+          .filter((note) => !note.hasAttribute("data-walker"))
+          .map((note) => note.getBoundingClientRect());
+        const near = (box: DOMRect, part: DOMRect) =>
+          box.right > part.left - 20 &&
+          box.left < part.right + 20 &&
+          box.bottom > part.top - 10 &&
+          box.top < part.bottom + 10;
+        return {
+          // The design's web has 96, for every width.
+          more: notes.length > 96,
+          behindHeader: shown.some((box) => box.bottom < 88),
+          // The largest note of the design is 9 px, and it grows to 1.25 times that.
+          large: still.filter((box) => box.width > 11.5).length,
+          nearControls: shown.filter((box) => parts.some((part) => near(box, part))).length,
+        };
+      }, parts);
+    })
+    .toEqual({ more: true, behindHeader: true, large: 0, nearControls: 0 });
+});
+
+test("the connect steps break their titles where the design does", async ({ page, context }) => {
+  test.skip(!!test.info().project.use.isMobile, "the phone's titles take two lines by design");
+  const lines = () =>
+    page.locator("main h1").evaluate((title) => {
+      const found = new Map<number, string>();
+      const text = document.createTreeWalker(title, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      for (let node = text.nextNode() as Text | null; node; node = text.nextNode() as Text | null)
+        for (let at = 0; at < node.length; at += 1) {
+          range.setStart(node, at);
+          range.setEnd(node, at + 1);
+          const top = Math.round(range.getBoundingClientRect().top);
+          found.set(top, (found.get(top) ?? "") + node.data[at]);
+        }
+      return [...found.values()].map((line) => line.replace(/\s+/g, " ").trim());
+    });
+
+  // The title is largest from about 1720 px.
+  await page.setViewportSize({ width: 1720, height: 1280 });
+  await signedIn(context, "ready");
+  await page.goto(authorizeRequest(await app("computer")).url);
+  await expect.poll(lines).toEqual([consentCopy.title("Claude Code")]);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/exomem/setup");
+  await expect.poll(lines).toEqual(["Add Evermatter to", "your assistant"]);
+});
 
 test("reduced motion stops the journey's motion", async ({ page, context }) => {
   // The waiting step blinks its live dot; the content fades in on every step.

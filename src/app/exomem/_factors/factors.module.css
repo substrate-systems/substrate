@@ -4,30 +4,6 @@
 
 /* --- Journey: the second step --- */
 
-/* "Lost your passkey or authenticator app?": the step's quiet link, as a button. */
-.stepLinkButton {
-  min-height: 32px;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  font-family: var(--font-sans-exo);
-  font-size: 13.5px;
-  line-height: 1.5;
-  color: var(--fg-secondary);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-
-.stepLinkButton:hover {
-  color: var(--fg-primary);
-}
-
-.stepLinkButton:focus-visible {
-  outline: 2px solid var(--fg-primary);
-  outline-offset: 2px;
-}
-
 /* The other ways in, one under another; recovery last, set apart by a rule. */
 .ways {
   width: 100%;
@@ -63,8 +39,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 14px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--exo-border-card);
+  padding: 8px 0;
 }
 
 .passkeyRow .text {
@@ -76,15 +51,13 @@
 }
 
 .name {
-  font-size: 14px;
+  font: 400 15px/22px var(--font-sans-exo);
   overflow-wrap: anywhere;
 }
 
 .facts {
-  font-family: var(--font-mono-exo);
-  font-size: 11.5px;
-  line-height: 1.45;
   color: var(--fg-secondary);
+  font: 400 13px/20px var(--font-mono-exo);
 }
 
 .actions {
@@ -97,27 +70,21 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 12px 0 14px;
-  border-bottom: 1px solid var(--exo-border-card);
+  padding: 2px 0 14px;
 }
 
 .line {
   margin: 0;
-  padding: 10px 0;
-  font-family: var(--font-mono-exo);
-  font-size: 12px;
-  line-height: 1.5;
+  padding: 2px 0 14px;
   color: var(--fg-secondary);
-  border-bottom: 1px solid var(--exo-border-card);
+  font: 400 13px/20px var(--font-mono-exo);
 }
 
 .warning {
   margin: 0;
-  padding: 12px 0;
-  font-size: 12.5px;
-  line-height: 1.5;
+  padding: 0 0 14px;
   color: var(--fg-primary);
-  border-bottom: 1px solid var(--exo-border-card);
+  font: 500 16px/24px var(--font-sans-exo);
 }
 
 /* --- Home: dialogs --- */

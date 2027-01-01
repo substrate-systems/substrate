@@ -2,13 +2,23 @@
  * Signed upload routing and login origin for Cloud cells
  * (bridge-cloud-agent-uploads). Neither object carries a bearer: the cell's
  * single-use ticket stays the upload authority, and these name whose it is.
+ * The agent download ticket is here too: its key header, which is a secret,
+ * and its check (fetch-cloud-originals-with-a-ticket).
  */
-import { createHash, createPublicKey, type KeyObject } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  createPublicKey,
+  sign as signBytes,
+  timingSafeEqual,
+  type KeyObject,
+} from "node:crypto";
 import { isIP } from "node:net";
-import { decodeJwt, jwtVerify, type JWTPayload } from "jose";
+import { decodeJwt, errors, jwtVerify, type JWTPayload } from "jose";
 import { z } from "zod";
 import { cloudImportRecipientBinding } from "../lib/exomem/cloud-import-contract";
 import type { ExomemCloudConfig } from "../lib/exomem-hosted/cloud-config";
+import type { DownloadTicketClaims } from "../lib/exomem-hosted/cloud-download-ticket";
 import { signCloudJwt } from "../lib/exomem-hosted/cloud-jwt";
 import type { ActiveCloudOAuthLogin } from "../lib/exomem-hosted/cloud-oauth";
 import { renamedBareHeader, renamedHeader } from "./renamed-headers";
@@ -31,9 +41,20 @@ export const CLOUD_DISCOVERY_PATH = "/.well-known/exomem-cell";
 // The resumable-session routes the gateway proxies
 // (add-cloud-upload-sessions); every path here is pinned by the wire contract.
 export const CLOUD_UPLOAD_SESSIONS_PATH = "/upload/sessions";
+export const CLOUD_UPLOAD_SESSION_SENDER_PATH = `${CLOUD_UPLOAD_SESSIONS_PATH}/sender`;
 // The wire contract's client-visible upload headers. Each is read under either
 // spelling and written under both, as the cell and the attach client already do.
 export const CLOUD_UPLOAD_SESSION_SECRET_HEADER = renamedBareHeader("exomem-upload-secret");
+// The gateway's own terminal refusal and its two codes (add-cloud-upload-sessions D9).
+// A client discards a kept upload only on these, so the gateway never copies the
+// header from a cell; it reads the cell's own mark from a separate header instead.
+export const CLOUD_UPLOAD_SESSION_REFUSAL_HEADER = renamedBareHeader("exomem-upload-refusal");
+export const CLOUD_UPLOAD_SESSION_AUTHORITY_ENDED = "UPLOAD_SESSION_AUTHORITY_ENDED";
+export const CLOUD_UPLOAD_SESSION_GONE = "UPLOAD_SESSION_GONE";
+export const CLOUD_UPLOAD_CELL_REFUSAL_HEADER = renamedBareHeader("exomem-upload-cell-refusal");
+// The statuses on which the cell's mark counts. Without the mark they prove nothing:
+// a cell whose session routes are off answers its framework's bare 404.
+export const CLOUD_UPLOAD_SESSION_GONE_STATUSES = [404, 410];
 export const CLOUD_UPLOAD_STATE_HEADER = renamedBareHeader("exomem-upload-state");
 // The contract's `tus_relayed` headers: the only ones a session request or
 // answer carries across the gateway either way.
@@ -46,14 +67,14 @@ export const CLOUD_UPLOAD_TUS_RELAYED_HEADERS = [
   "location",
   "content-type",
 ];
-// The methods the contract's session route serves; create is POST-only.
+// The methods the contract's session and sender routes serve; create is POST-only.
 export const CLOUD_UPLOAD_SESSION_METHODS = ["HEAD", "PATCH", "GET", "DELETE"];
+export const CLOUD_UPLOAD_SESSION_SENDER_METHODS = ["GET"];
 // The cell answers an upload route with one small JSON object (`cell_answer_max_bytes`).
 export const CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES = 64 * 1024;
 // The wire contract (contracts/cloud-upload-sessions-v1.json) names two envelope
-// kinds; each route accepts only its own, so a resumable ticket can never
-// spend on another route's authority.
-const CLOUD_UPLOAD_ENVELOPES = {
+// kinds. In particular, a resumable ticket can never spend on /upload.
+export const CLOUD_UPLOAD_ENVELOPES = {
   upload: { envelope: "exomem-cloud-upload:v1:", ticket: "exomem-upload:" },
   resumable: {
     envelope: "exomem-cloud-upload-resumable:v1:",
@@ -77,6 +98,15 @@ const CLOUD_UPLOAD_SESSION_MAX_LIFETIME_SECONDS = 259200;
 // The contract's session_id_pattern, and its patch_declared_body_max_bytes (65 MiB).
 export const CLOUD_SESSION_ID_PATTERN = /^(source-)?[0-9a-f]{32}$/;
 export const CLOUD_UPLOAD_PATCH_MAX_BYTES = 65 * 1024 * 1024;
+// The agent download ticket (fetch-cloud-originals-with-a-ticket). The wire contract
+// (contracts/cloud-download-ticket-v1.json) pins every value here. The key header has one
+// spelling, because no released cell reads an older one.
+export const CLOUD_DOWNLOAD_KEY_HEADER = "x-evermatter-cloud-download-key";
+// The same key signs JWTs. Their signing input is base64url text, so none begins with this label.
+const CLOUD_DOWNLOAD_KEY_LABEL = "evermatter-cloud-download:v1\0";
+const CLOUD_DOWNLOAD_TICKET_PREFIX = "evermatter-cloud-download:v1:";
+const CLOUD_DOWNLOAD_KEY_TTL_SECONDS = 900;
+const CLOUD_DOWNLOAD_MAX_TICKET_CHARS = 2048;
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const LOWER_HEX = /^(?:[0-9a-f]{2})+$/;
@@ -112,6 +142,14 @@ const sessionCapsuleSchema = z.strictObject({
   exp: z.number().int(),
   jti: z.uuid(),
 });
+// The login's origin without its client and resource: whose files the key opens, and until when.
+const downloadKeySchema = z.strictObject({
+  tenant_id: originFields.tenant_id,
+  cell_id: originFields.cell_id,
+  grant_id: originFields.grant_id,
+  family_id: originFields.family_id,
+  exp: z.number().int(),
+});
 const importRecipientReplySchema = cloudImportRecipientBinding.extend({
   aud: z.literal(IMPORT_RECIPIENT_REPLY_AUDIENCE),
   iat: z.int(),
@@ -138,7 +176,14 @@ class CloudUploadUnavailable extends Error {
 
 /** Whether the gateway issues and accepts upload handoffs for this cell. */
 export function cloudUploadEnabled(config: ExomemCloudConfig, cellId: string): boolean {
-  return Boolean(config.artifactSigningKey && config.uploadCells?.has(cellId));
+  return Boolean(
+    config.artifactSigningKey && (config.uploadAllCells || config.uploadCells?.has(cellId))
+  );
+}
+
+/** Whether any cell is selected for uploads, so the upload and download routes exist at all. */
+export function cloudUploadsConfigured(config: ExomemCloudConfig): boolean {
+  return Boolean(config.uploadAllCells || config.uploadCells?.size);
 }
 
 export function cloudOAuthOrigin(login: ActiveCloudOAuthLogin): CloudOAuthOrigin {
@@ -221,7 +266,9 @@ export async function signCloudUploadRoute(
 
 /**
  * Fresh origin for one forwarded request. An upload proof also names the
- * ticket it carries and a session proof the session. Download and import-recipient proofs each name one target.
+ * ticket it carries and a session proof the session. A sender proof names
+ * nothing: no proof that could spend a ticket travels on that read.
+ * Download and import-recipient proofs each name one target.
  * The payload field names are the wire contract's `proofs.purposes`.
  */
 export function signCloudOriginProof(
@@ -231,6 +278,7 @@ export function signCloudOriginProof(
     | { purpose: "mcp" }
     | { purpose: "upload"; ticket: string }
     | { purpose: "upload-session"; sessionId: string }
+    | { purpose: "upload-sender" }
     | { purpose: "download"; path: string }
     | {
         purpose: "import-recipient";
@@ -264,7 +312,8 @@ export function signCloudOriginProof(
         : {}),
     };
   } else {
-    payload = { purpose: "mcp" };
+    // `mcp` and `upload-sender` bind no target.
+    payload = { purpose: purpose.purpose };
   }
   return sign(payload, key, CLOUD_ORIGIN_AUDIENCE, login, ORIGIN_PROOF_TTL_SECONDS, now);
 }
@@ -365,15 +414,17 @@ export function signCloudUploadSession(
 
 /**
  * The session capsule a session request's composite secret carries: the same
- * checks the route capsule gets — signature, audience, issuer as an accepted
- * resource, a lifetime within the contract's bound, and exactly its fields.
+ * checks the route capsule gets, with an authenticated expiry result so a
+ * caller can retire a saved secret only when the gateway knows it expired.
  */
 export async function verifyCloudUploadSession(
   capsule: string,
   key: KeyObject,
   acceptedResources: readonly string[],
   now = nowSeconds()
-): Promise<CloudUploadSession> {
+): Promise<
+  { state: "active"; session: CloudUploadSession } | { state: "expired"; sessionId: string }
+> {
   try {
     const resource = decodeJwt(capsule).iss;
     if (typeof resource !== "string" || !acceptedResources.includes(resource)) {
@@ -386,6 +437,11 @@ export async function verifyCloudUploadSession(
       audience: CLOUD_UPLOAD_SESSION_AUDIENCE,
       requiredClaims: ["iat", "exp", "jti"],
       currentDate: new Date(now * 1000),
+    }).catch((error: unknown) => {
+      // Only this error supplies a payload already authenticated by jwtVerify.
+      if (error instanceof errors.JWTExpired && error.claim === "exp")
+        return { payload: error.payload };
+      throw error;
     });
     const session = sessionCapsuleSchema.parse(payload);
     if (
@@ -395,36 +451,101 @@ export async function verifyCloudUploadSession(
     ) {
       throw new CloudUploadUnavailable();
     }
-    return session;
+    return session.exp <= now
+      ? { state: "expired", sessionId: session.session_id }
+      : { state: "active", session };
   } catch {
     throw new CloudUploadUnavailable();
   }
 }
 
-/** The handoff an upload's Authorization header carries; RFC 6750 schemes are case-insensitive. */
-export function parseCloudUploadAuthorization(
-  header: string | null,
-  kind: CloudUploadEnvelopeKind = "upload"
-): CloudUploadHandoff {
-  const match = /^Bearer (\S+)$/i.exec(header ?? "");
-  if (!match) throw new CloudUploadUnavailable();
-  return parseCloudUploadEnvelope(match[1], kind);
+/**
+ * The secret that makes and checks one login's agent download tickets. Only the
+ * gateway holds the signing key and an Ed25519 signature is deterministic, so the
+ * gateway makes the secret again from a ticket's payload and stores nothing.
+ * Never log it: with it, anyone can make a ticket for any path of the login's cell.
+ */
+function cloudDownloadKey(payload: Buffer, key: KeyObject): Buffer {
+  return signBytes(null, Buffer.concat([Buffer.from(CLOUD_DOWNLOAD_KEY_LABEL), payload]), key);
+}
+
+/** The key header of one forwarded /mcp request, from which the cell makes this login's tickets. */
+export function signCloudDownloadKey(
+  login: ActiveCloudOAuthLogin,
+  key: KeyObject,
+  now = nowSeconds()
+): string {
+  const { tenant_id, cell_id, grant_id, family_id } = cloudOAuthOrigin(login);
+  const exp = now + CLOUD_DOWNLOAD_KEY_TTL_SECONDS;
+  const payload = Buffer.from(JSON.stringify({ tenant_id, cell_id, grant_id, family_id, exp }));
+  return `${payload.toString("hex")}:${cloudDownloadKey(payload, key).toString("hex")}`;
+}
+
+/** The bearer when its prefix says that it is an agent download ticket; otherwise null. */
+export function cloudDownloadTicketIn(header: string | null): string | null {
+  const value = bearerValue(header);
+  return value?.startsWith(CLOUD_DOWNLOAD_TICKET_PREFIX) ? value : null;
 }
 
 /**
- * Splits `<envelope prefix><capsule as lowercase hex>:<ticket nonce>` for the
- * route's own envelope kind (contract `envelope_grammar`). Hex keeps the compact
- * JWT intact through output scrubbing; the bytes must re-encode to the same
- * hex, so a decoded capsule is exactly what was signed.
+ * The login that an agent download ticket names, when the ticket is genuine, unexpired and
+ * made for exactly `path`; otherwise null, with no hint of which check failed. Like a
+ * browser's ticket it only points to a login, which the caller must still resolve.
  */
-function parseCloudUploadEnvelope(
-  value: string,
-  kind: CloudUploadEnvelopeKind
-): CloudUploadHandoff {
-  const { envelope, ticket } = CLOUD_UPLOAD_ENVELOPES[kind];
-  if (value.length > CLOUD_UPLOAD_MAX_TOKEN_CHARS || !value.startsWith(envelope)) {
-    throw new CloudUploadUnavailable();
+export function verifyCloudDownloadTicket(
+  ticket: string,
+  path: string,
+  key: KeyObject,
+  now = nowSeconds()
+): DownloadTicketClaims | null {
+  if (
+    ticket.length > CLOUD_DOWNLOAD_MAX_TICKET_CHARS ||
+    !ticket.startsWith(CLOUD_DOWNLOAD_TICKET_PREFIX)
+  ) {
+    return null;
   }
+  const parts = ticket.slice(CLOUD_DOWNLOAD_TICKET_PREFIX.length).split(":");
+  if (parts.length !== 2 || !LOWER_HEX.test(parts[0]) || !SHA256_HEX.test(parts[1])) return null;
+  // Every check covers these bytes as the caller sent them; nothing writes them again.
+  const payload = Buffer.from(parts[0], "hex");
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(payload.toString("utf8"));
+  } catch {
+    return null;
+  }
+  const parsed = downloadKeySchema.safeParse(decoded);
+  if (!parsed.success || parsed.data.exp <= now) return null;
+  const expected = createHmac("sha256", cloudDownloadKey(payload, key))
+    .update(path, "utf8")
+    .digest();
+  if (!timingSafeEqual(Buffer.from(parts[1], "hex"), expected)) return null;
+  const { tenant_id, cell_id, grant_id, family_id } = parsed.data;
+  return { tenantId: tenant_id, cellId: cell_id, grantId: grant_id, familyId: family_id };
+}
+
+/** The credential of a case-insensitive Bearer scheme (RFC 6750). */
+function bearerValue(header: string | null): string | undefined {
+  return /^Bearer (\S+)$/i.exec(header ?? "")?.[1];
+}
+
+/**
+ * Splits the bearer's envelope into a prefix, a hex capsule and a nonce
+ * (contract `envelope_grammar`).
+ * Hex keeps the JWT intact through output scrubbing. Re-encoding checks
+ * that the decoded capsule is exactly what was signed.
+ */
+export function parseCloudUploadAuthorization(
+  header: string | null,
+  kinds: readonly CloudUploadEnvelopeKind[]
+): CloudUploadHandoff {
+  const value = bearerValue(header);
+  if (!value || value.length > CLOUD_UPLOAD_MAX_TOKEN_CHARS) throw new CloudUploadUnavailable();
+  const kind = kinds.find((candidate) =>
+    value.startsWith(CLOUD_UPLOAD_ENVELOPES[candidate].envelope)
+  );
+  if (!kind) throw new CloudUploadUnavailable();
+  const { envelope, ticket } = CLOUD_UPLOAD_ENVELOPES[kind];
   const parts = value.slice(envelope.length).split(":");
   if (parts.length !== 2 || !LOWER_HEX.test(parts[0]) || !SHA256_HEX.test(parts[1])) {
     throw new CloudUploadUnavailable();

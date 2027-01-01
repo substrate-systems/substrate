@@ -6,10 +6,9 @@
   flex-direction: column;
   align-items: center;
   gap: 12px;
-  padding: 22px 16px 18px;
-  border-radius: 10px;
-  border: 1.5px dashed var(--exo-border-field);
-  background: var(--bg-base);
+  padding: 22px 18px;
+  border: 1px dashed var(--exo-border-strong);
+  border-radius: 11px;
   text-align: center;
   transition: border-color 150ms ease;
 }
@@ -23,13 +22,9 @@
   border-color: var(--fg-primary);
 }
 
-.mark {
-  color: var(--fg-muted);
-}
-
 .dropTitle {
-  font-size: 14.5px;
   color: var(--fg-primary);
+  font: 400 15px/22px var(--font-sans-exo);
 }
 
 .dropActions {
@@ -40,9 +35,8 @@
 }
 
 .dropNote {
-  font-family: var(--font-mono-exo);
-  font-size: 11.5px;
-  color: var(--fg-muted);
+  color: var(--fg-secondary);
+  font: 400 13px/20px var(--font-mono-exo);
 }
 
 .dropLink {
@@ -74,6 +68,16 @@
   font-family: var(--font-mono-exo);
   font-size: 15px;
   color: var(--fg-primary);
+  /* One line for each app export; a long word wraps. */
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.exportNotes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
 }
 
 .parts {

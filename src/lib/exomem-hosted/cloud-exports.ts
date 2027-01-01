@@ -347,7 +347,7 @@ async function createCloudExport(
   const predecessor =
     "supersedes_export_id" in request ? request.supersedes_export_id?.toLowerCase() : undefined;
   try {
-    return await withExomemTransaction(async (tx) => {
+    const outcome = await withExomemTransaction(async (tx) => {
       // The tenant row lock comes before the cell's, in the lock ceremonies' order, so a ceremony,
       // a wait and this export serialize per tenant. With the switch off it locks and reads nothing.
       const lockedCellId = await lockedLiveCell(tx, principal.tenantId);
@@ -371,7 +371,10 @@ async function createCloudExport(
           wait: "export",
           proof: "proof" in request ? (request.proof ?? null) : null,
           totpCode: "totpCode" in request ? (request.totpCode ?? null) : null,
+          nextTotpCode: "nextTotpCode" in request ? (request.nextTotpCode ?? null) : null,
         });
+        // Returned, not thrown: the app's counted try commits with the transaction.
+        if ("refusal" in authorized) return authorized;
         // A used wait queues its own notice; an unlocked export tells the owner here.
         if (authorized.via === "ceremony") {
           await queueTenantLockNotice(tx, authorized.account, {
@@ -450,6 +453,8 @@ async function createCloudExport(
       const row = await exportRow(tx, cell.cell_id, exportId);
       return { export: cloudExportSummary(row, cell, now), created: true };
     });
+    if ("refusal" in outcome) throw outcome.refusal;
+    return outcome;
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw (error as { constraint?: string }).constraint === "exomem_cloud_exports_open_cell_idx"
@@ -675,13 +680,14 @@ const CreateExportBody = z.union([
   z.strictObject(ENCRYPTED_EXPORT_FIELDS),
 ]);
 // With the tenant lock switch on, an encrypted export may carry the lock ceremony's proof and app
-// code; with it off the body is exactly the one above.
+// codes (the next one only for a locked app); with it off the body is exactly the one above.
 const LockCreateExportBody = z.union([
   z.strictObject({ export_id: z.uuid().optional() }),
   z.strictObject({
     ...ENCRYPTED_EXPORT_FIELDS,
     proof: CEREMONY_PROOF_BODY.optional(),
     totpCode: z.string().max(16).optional(),
+    nextTotpCode: z.string().max(16).optional(),
   }),
 ]);
 type CreateExportRequest = z.infer<typeof LockCreateExportBody>;

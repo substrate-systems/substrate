@@ -16,11 +16,14 @@ import {
 } from "../../exomem-hosted/public-origin";
 import nextConfig from "../../../../next.config";
 import { PRODUCT_APP_PAGES, PRODUCT_PUBLIC_PAGES } from "../product-pages";
+import { buildExomemMetadata } from "../metadata";
 import { productHref } from "../product-href";
 import {
   appOriginOnHost,
-  productPageUrl,
+  notFoundLinks,
+  productNotFoundRewrites,
   productPagesAtRoot,
+  productPageUrl,
   productSiteRoutes,
 } from "../product-site";
 
@@ -48,7 +51,7 @@ const PRODUCT_PATHS = [
 type Rule = {
   source: string;
   destination: string;
-  has: { type: "host"; value: string }[];
+  has?: { type: "host"; value: string }[];
   permanent?: boolean;
 };
 
@@ -200,6 +203,23 @@ describe("product site routing", () => {
     assert.equal(resolve(redirects, "substratesystems.io", "/exomem/mark/dot-e.svg"), null);
   });
 
+  it("answers every root icon address with the product's icon, on the product host only", () => {
+    const publicDir = new URL("../../../../public/", import.meta.url);
+    // Every icon file at the root of public/ holds the company's mark.
+    const icons = readdirSync(publicDir).filter((name) => /\.(ico|png|webmanifest)$/.test(name));
+    assert.ok(icons.includes("favicon.ico"));
+    for (const env of [ON, SWITCHED]) {
+      const { redirects, rewrites } = productSiteRoutes(env);
+      for (const name of icons) {
+        const served = resolve(rewrites, "evermatter.ai", `/${name}`);
+        assert.match(served ?? "", /^\/evermatter\/icons\//, name);
+        assert.ok(existsSync(new URL(`.${served}`, publicDir)), `${name} -> ${served}`);
+        assert.equal(resolve(redirects, "evermatter.ai", `/${name}`), null, name);
+        assert.equal(resolve(rewrites, "substratesystems.io", `/${name}`), null, name);
+      }
+    }
+  });
+
   it("never rewrites or redirects an API or well-known route", () => {
     for (const env of [ON, SWITCHED]) {
       const { redirects, rewrites } = productSiteRoutes(env);
@@ -302,12 +322,19 @@ describe("product site routing", () => {
         "/evermatter/directory-review-0.106.0.mp4"
       );
     }
-    assert.ok(existsSync(path.join(process.cwd(), "public/evermatter/directory-review-0.106.0.mp4")));
+    assert.ok(
+      existsSync(path.join(process.cwd(), "public/evermatter/directory-review-0.106.0.mp4"))
+    );
   });
 
   it("keeps the operator pages out of caches and search in both their forms", async () => {
     const rules = await nextConfig.headers!();
-    for (const path of ["/exomem/operator", "/operator", "/exomem/operator/whats-new", "/operator/whats-new"]) {
+    for (const path of [
+      "/exomem/operator",
+      "/operator",
+      "/exomem/operator/whats-new",
+      "/operator/whats-new",
+    ]) {
       const sent = rules
         .filter((rule) => getPathMatch(rule.source, { strict: true })(path))
         .flatMap((rule) => rule.headers);
@@ -316,6 +343,46 @@ describe("product site routing", () => {
         path
       );
     }
+  });
+
+  it("tells browsers to show every page only as a page of its own", async () => {
+    const rules = await nextConfig.headers!();
+    const framing = (path: string) =>
+      rules
+        .filter((rule) => getPathMatch(rule.source, { strict: true })(path))
+        .flatMap((rule) => rule.headers)
+        .filter(
+          (header) => header.key === "Content-Security-Policy" || header.key === "X-Frame-Options"
+        )
+        .map((header) => `${header.key}: ${header.value}`)
+        .sort();
+    const own = ["Content-Security-Policy: frame-ancestors 'none'", "X-Frame-Options: DENY"];
+    for (const page of PRODUCT_APP_PAGES) {
+      for (const path of [`/exomem/${page}`, `/${page}`, `/exomem/${page}/deeper/still`]) {
+        assert.deepEqual(framing(path), own, path);
+      }
+    }
+    for (const path of [
+      "/",
+      "/exomem",
+      "/exomem/docs",
+      "/blog/a-post",
+      "/account",
+      "/exomem/%68ome",
+    ]) {
+      assert.deepEqual(framing(path), own, path);
+    }
+  });
+
+  it("sends the claim page without a referrer", async () => {
+    const rules = await nextConfig.headers!();
+    const sent = rules
+      .filter((rule) =>
+        getPathMatch(rule.source, { strict: true })("/endstate/claim/made-up-token")
+      )
+      .flatMap((rule) => rule.headers)
+      .filter((header) => header.key === "Referrer-Policy");
+    assert.deepEqual(sent, [{ key: "Referrer-Policy", value: "no-referrer" }]);
   });
 
   it("refuses a public base URL that is not a bare HTTPS origin", () => {
@@ -378,11 +445,81 @@ describe("product site routing", () => {
       readdirSync(dir, { withFileTypes: true }).some(
         (entry) => entry.isDirectory() && hasPage(path.join(dir, entry.name))
       );
-    const folders = readdirSync(root, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && !entry.name.startsWith("_"))
-      .filter((entry) => hasPage(path.join(root, entry.name)))
+    // The pages under one header stand in a route group, which no address shows.
+    const folders = [root, path.join(root, "(site)")]
+      .flatMap((dir) => readdirSync(dir, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory() && !/^[_(]/.test(entry.name))
+      .filter((entry) => hasPage(path.join(entry.parentPath, entry.name)))
       .map((entry) => entry.name)
+      // Every wrong address shows it, so it has none of its own.
+      .filter((name) => name !== "page-not-found")
       .sort();
     assert.deepEqual(folders, [...PRODUCT_PUBLIC_PAGES, ...PRODUCT_APP_PAGES].sort());
+  });
+});
+
+describe("a wrong address", () => {
+  const PAGE = "/exomem/page-not-found";
+  const path = (to: string | null) => to?.split("?")[0] ?? null;
+
+  it("shows Evermatter's page under /exomem on every host", () => {
+    for (const env of [{}, ON, SWITCHED])
+      for (const host of ["substratesystems.io", "evermatter.ai"])
+        assert.equal(
+          path(resolve(productNotFoundRewrites(env), host, "/exomem/nothing/here")),
+          PAGE
+        );
+  });
+
+  it("shows it anywhere on the product site, and never on the company site", () => {
+    const rules = productNotFoundRewrites(SWITCHED);
+    assert.equal(path(resolve(rules, "evermatter.ai", "/nothing")), PAGE);
+    assert.equal(path(resolve(rules, "evermatter.ai", "/nothing/here")), PAGE);
+    assert.equal(resolve(rules, "substratesystems.io", "/nothing"), null);
+    assert.equal(resolve(productNotFoundRewrites({}), "evermatter.ai", "/nothing"), null);
+  });
+
+  // Catches "Go to Home" that opens the company's page: an address with a dot is not redirected, so
+  // the page stands on the host where it was asked for.
+  it("leads to the product, also from the company's host", () => {
+    const asked = { host: "substratesystems.io", url: "/exomem/nothing.txt" };
+    assert.deepEqual(follow(SWITCHED, asked.host, asked.url), { ...asked, hops: 0 });
+    assert.equal(path(resolve(productNotFoundRewrites(SWITCHED), asked.host, asked.url)), PAGE);
+    assert.deepEqual(notFoundLinks(SWITCHED), {
+      home: "https://evermatter.ai/home",
+      main: "https://evermatter.ai/",
+      source: "https://evermatter.ai/source",
+    });
+    for (const env of [{}, ON])
+      assert.deepEqual(notFoundLinks(env), {
+        home: "/exomem/home",
+        main: "/exomem",
+        source: "/exomem/source",
+      });
+    assert.equal(follow(ON, asked.host, "/exomem").host, "evermatter.ai");
+    assert.equal(follow(ON, "evermatter.ai", "/exomem/home").host, "substratesystems.io");
+  });
+
+  it("leaves a missing API, asset or well-known route to its own answer", () => {
+    for (const url of ["/api/nothing", "/_next/nothing.js", "/.well-known/nothing"])
+      assert.equal(resolve(productNotFoundRewrites(SWITCHED), "evermatter.ai", url), null, url);
+  });
+});
+
+describe("link previews", () => {
+  it("resolve their images on the product site, not the company host", () => {
+    const before = process.env.EVERMATTER_SITE_ORIGIN;
+    process.env.EVERMATTER_SITE_ORIGIN = ON.EVERMATTER_SITE_ORIGIN;
+    try {
+      const metadata = buildExomemMetadata({
+        title: "Support",
+        description: "Help",
+        path: "/exomem/support",
+      });
+      assert.equal(metadata.metadataBase?.toString(), "https://evermatter.ai/");
+    } finally {
+      if (before === undefined) delete process.env.EVERMATTER_SITE_ORIGIN;
+      else process.env.EVERMATTER_SITE_ORIGIN = before;
+    }
   });
 });

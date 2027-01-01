@@ -16,12 +16,19 @@ import type {
 } from "@/lib/exomem-hosted/cloud-home-mcp";
 import type { CloudExportSummary } from "@/lib/exomem-hosted/cloud-exports";
 import type { CeremonyProof } from "@/lib/exomem/ceremony-protocol";
+import {
+  SoundiizSwitch,
+  SourceConnectionOutcome,
+  SourceConnectionView,
+} from "@/lib/exomem/cloud-source-connection-contract";
 import { isExomemMoney } from "@/lib/exomem/money";
 import {
   isTenantLockNoticeChange,
   isTenantLockWaitOperation,
 } from "@/lib/exomem/tenant-lock-notice-copy";
+import type { LockAppCodes } from "@/lib/exomem-hosted/tenant-lock-totp";
 import type { TenantLockHomeNotice } from "@/lib/exomem-hosted/tenant-lock-notices";
+import type { TenantLockWait } from "@/lib/exomem-hosted/tenant-lock-waits";
 import type {
   CloudMediaFigure,
   CloudMediaStorage,
@@ -41,7 +48,9 @@ import {
   OAUTH_CLIENT_CONTEXTS,
   type OAuthClientContext,
 } from "@/lib/exomem-hosted/oauth-client-context";
+import { LOCK_REQUEST_MS } from "../_lock/lock-request";
 import { type Lifecycle, parseCloudConnectorUrl, parseLifecycleResponse } from "./home-state";
+import { inMemoryTurn } from "./memory-turn";
 import {
   CLOUD_ENCRYPTED_EXPORT_FORMAT,
   cloudProtectedExportLink,
@@ -57,6 +66,8 @@ export type HomeWhatsNew = CloudHomeWhatsNewView;
 export type HomeExport = CloudExportSummary;
 export type HomeStorage = CloudStorageObservation;
 export type LockNotice = TenantLockHomeNotice;
+/** The request on the locked memory that waits, or can run, now. */
+export type LockWait = Pick<TenantLockWait, "operation" | "state" | "dueAt" | "closesAt">;
 export type LevelContext = CloudHomeContext;
 export type LevelKey = CloudHomeLevel;
 
@@ -86,9 +97,9 @@ function isKnown(value: unknown): boolean {
   );
 }
 
-async function read(path: string): Promise<Record<string, unknown>> {
+async function read(path: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
   try {
-    return await getPrivateJson(path);
+    return await getPrivateJson(path, signal);
   } catch (error) {
     if (error instanceof HostedBrowserError && error.status === 401) throw new SignedOutError();
     throw error;
@@ -100,12 +111,14 @@ async function send(
   method: "POST" | "PUT",
   path: string,
   body: Record<string, unknown>,
-  ownerCsrf?: string
+  ownerCsrf?: string,
+  signal?: AbortSignal
 ): Promise<{ status: number; body: Record<string, unknown> | null; date: string | null }> {
   const csrf = csrfCookie();
   if (ownerCsrf !== undefined && (!ownerCsrf || csrf !== ownerCsrf))
     throw new ExportAccountChangedError();
   const response = await fetch(path, {
+    signal,
     method,
     headers: { "content-type": "application/json", ...csrfHeaders(csrf) },
     body: JSON.stringify(body),
@@ -117,6 +130,7 @@ async function send(
   try {
     parsed = await response.json();
   } catch {
+    signal?.throwIfAborted();
     parsed = null;
   }
   if (ownerCsrf !== undefined && csrfCookie() !== ownerCsrf) throw new ExportAccountChangedError();
@@ -147,6 +161,7 @@ export type StatusRead = {
   connectorUrl: string | null;
   tenantLock: boolean;
   lockNotices: LockNotice[];
+  lockWait: LockWait | null;
   /** The release this account's cell runs; null when none is recorded; absent when not read. */
   runningRelease?: string | null;
 };
@@ -243,8 +258,22 @@ function parseLockNotices(value: unknown): LockNotice[] {
   return notices;
 }
 
+function parseLockWait(value: unknown): LockWait | null {
+  const wait = record(value);
+  if (
+    !wait ||
+    !isTenantLockWaitOperation(wait.operation) ||
+    (wait.state !== "waiting" && wait.state !== "matured") ||
+    !validIso(wait.dueAt) ||
+    !validIso(wait.closesAt)
+  )
+    return null;
+  const { operation, state, dueAt, closesAt } = wait;
+  return { operation, state, dueAt, closesAt };
+}
+
 export async function readStatus(): Promise<StatusRead> {
-  const response = await read("/api/evermatter/status");
+  const response = await read("/api/evermatter/status", AbortSignal.timeout(LOCK_REQUEST_MS));
   const lifecycle = parseLifecycleResponse(response);
   if (!lifecycle) throw new Error("invalid status");
   return {
@@ -255,6 +284,7 @@ export async function readStatus(): Promise<StatusRead> {
     connectorUrl: parseCloudConnectorUrl(response),
     tenantLock: response.tenantLock === true,
     lockNotices: parseLockNotices(response.lockNotices),
+    lockWait: parseLockWait(response.lockWait),
     runningRelease:
       typeof response.runningRelease === "string"
         ? response.runningRelease
@@ -291,6 +321,7 @@ export async function readAccount(): Promise<{
       "nextPaymentAmount",
       "readOnlyUntil",
       "keptUntil",
+      "endsAt",
       "endedAt",
       "reviewerEndsAt",
     ].every((key) => isKnown(account[key])) &&
@@ -384,16 +415,19 @@ export async function requestEmailChange(
   return { requestId: response.requestId, expiresAt: response.expiresAt };
 }
 
-/** Turns the monthly update email on or off, or dismisses Home's invitation to it. `false` when the server did not take it. */
+/** The setting the server saved, including whether the invitation still applies. */
 export async function saveMonthlyUpdateEmail(
   change: { enabled: boolean } | { dismissInvitation: true }
-): Promise<boolean> {
+): Promise<HomeAccount["monthlyUpdateEmail"]> {
   const { status, body } = await send(
     "PUT",
     "/api/evermatter/account/monthly-update-email",
     change
   );
-  return status >= 200 && status < 300 && body?.success === true;
+  if (status < 200 || status >= 300 || body?.success !== true) return null;
+  const saved = record(body.monthlyUpdateEmail);
+  if (typeof saved?.enabled !== "boolean" || typeof saved.invited !== "boolean") return null;
+  return { enabled: saved.enabled, invited: saved.invited };
 }
 
 /** Opens Paddle checkout or the customer portal; resolves with the address to go to. */
@@ -442,7 +476,12 @@ export async function readApps(): Promise<HomeApp[] | null> {
     ) {
       continue;
     }
-    apps.push({ ...(candidate as unknown as HomeApp), session: appSessionOf(candidate.session) });
+    apps.push({
+      ...(candidate as unknown as HomeApp),
+      // An older server's answer has no such list.
+      redirectSchemes: Array.isArray(candidate.redirectSchemes) ? candidate.redirectSchemes : [],
+      session: appSessionOf(candidate.session),
+    });
   }
   return apps;
 }
@@ -474,6 +513,7 @@ export async function setAppContext(
 
 // --- The Home channel: levels and live activity, through the owner's cell ---
 
+const SOURCE_CONNECTION_PATH = "/api/evermatter/cloud/home/source-connection";
 const UNREACHABLE = { state: "unavailable", reason: "CELL_UNREACHABLE" } as const;
 
 function parseLevels(value: unknown): HomeLevels | null {
@@ -494,10 +534,11 @@ function parseLevels(value: unknown): HomeLevels | null {
 
 async function readChannel<T>(
   path: string,
-  parse: (value: unknown) => T | null
+  parse: (value: unknown) => T | null,
+  deadline?: AbortSignal
 ): Promise<T | typeof UNREACHABLE | typeof NOT_RELEASED> {
   try {
-    return parse(await read(path)) ?? UNREACHABLE;
+    return parse(await read(path, deadline)) ?? UNREACHABLE;
   } catch (error) {
     if (error instanceof SignedOutError) throw error;
     if (error instanceof HostedBrowserError && error.status === 404) return NOT_RELEASED;
@@ -506,7 +547,10 @@ async function readChannel<T>(
 }
 
 export function readLevels(): Promise<HomeLevels | typeof NOT_RELEASED> {
-  return readChannel("/api/evermatter/cloud/home/levels", parseLevels);
+  return inMemoryTurn(
+    (deadline) => readChannel("/api/evermatter/cloud/home/levels", parseLevels, deadline),
+    { behind: true }
+  );
 }
 
 export type LevelWrite =
@@ -557,7 +601,10 @@ function parseActivity(value: unknown): HomeActivity | null {
 }
 
 export function readActivity(): Promise<HomeActivity | typeof NOT_RELEASED> {
-  return readChannel("/api/evermatter/cloud/home/live", parseActivity);
+  return inMemoryTurn(
+    (deadline) => readChannel("/api/evermatter/cloud/home/live", parseActivity, deadline),
+    { behind: true }
+  );
 }
 
 function parseWhatsNew(value: unknown): HomeWhatsNew | null {
@@ -594,13 +641,79 @@ function parseWhatsNew(value: unknown): HomeWhatsNew | null {
 
 /** Read once when Home loads: the releases do not change while the page is open. */
 export function readWhatsNew(): Promise<HomeWhatsNew | typeof NOT_RELEASED> {
-  return readChannel("/api/evermatter/cloud/home/whats-new", parseWhatsNew);
+  return inMemoryTurn(
+    (deadline) => readChannel("/api/evermatter/cloud/home/whats-new", parseWhatsNew, deadline),
+    { behind: true }
+  );
 }
 
 /** Records "Got it" at the version Home showed; false when the server did not take it. */
 export async function dismissWhatsNew(version: string): Promise<boolean> {
   const { status } = await send("POST", "/api/evermatter/cloud/home/whats-new", { version });
   return status === 200;
+}
+
+// --- Listening history: the ListenBrainz connection ---
+
+export function readSourceConnection(): Promise<
+  SourceConnectionView | typeof UNREACHABLE | typeof NOT_RELEASED
+> {
+  return readChannel(
+    SOURCE_CONNECTION_PATH,
+    (value) => SourceConnectionView.safeParse(value).data ?? null
+  );
+}
+
+export type SourceConnectionChange =
+  | { action: "connect"; token: string; confirm?: string }
+  | { action: "start" }
+  | { action: "disconnect" };
+
+/** One change of the connection. "failed" is every answer that does not say what happened. */
+export async function changeSourceConnection(
+  change: SourceConnectionChange,
+  ownerCsrf: string
+): Promise<SourceConnectionOutcome | { state: "rate_limited" } | { state: "failed" }> {
+  const { status, body } = await send(
+    "POST",
+    SOURCE_CONNECTION_PATH,
+    change,
+    ownerCsrf,
+    // Outlasts the route's own limit, so its answer arrives first.
+    AbortSignal.timeout(35_000)
+  );
+  if (status === 429) return { state: "rate_limited" };
+  const outcome = SourceConnectionOutcome.safeParse(body);
+  return status === 200 && outcome.success ? outcome.data : { state: "failed" };
+}
+
+// --- Sending playlists to Soundiiz ---
+
+const SOUNDIIZ_PATH = "/api/evermatter/cloud/home/soundiiz";
+
+export function readSoundiiz(): Promise<SoundiizSwitch | typeof UNREACHABLE | typeof NOT_RELEASED> {
+  return readChannel(SOUNDIIZ_PATH, (value) => SoundiizSwitch.safeParse(value).data ?? null);
+}
+
+/** Turns it on or off; null is every answer that does not confirm a state, a lost one too. */
+export async function changeSoundiiz(
+  on: boolean,
+  ownerCsrf: string
+): Promise<SoundiizSwitch | null> {
+  try {
+    const { status, body } = await send(
+      "POST",
+      SOUNDIIZ_PATH,
+      { on },
+      ownerCsrf,
+      // Outlasts the route's own limit, so its answer arrives first.
+      AbortSignal.timeout(20_000)
+    );
+    return status === 200 ? (SoundiizSwitch.safeParse(body).data ?? null) : null;
+  } catch (error) {
+    if (error instanceof SignedOutError) throw error;
+    return null;
+  }
 }
 
 // --- Export ---
@@ -618,7 +731,7 @@ export async function startExport(
   protection?: ExportProtection,
   ownerCsrf?: string,
   // A locked cell's unlock proof and app code; absent to use a request that has waited.
-  lock?: { proof: CeremonyProof; totpCode?: string }
+  lock?: { proof: CeremonyProof } & LockAppCodes
 ): Promise<ExportStart> {
   const { status, body } = await send(
     "POST",
@@ -628,7 +741,8 @@ export async function startExport(
       ...(protection ? { format: CLOUD_ENCRYPTED_EXPORT_FORMAT, ...protection } : {}),
       ...lock,
     },
-    ownerCsrf
+    ownerCsrf,
+    AbortSignal.timeout(LOCK_REQUEST_MS)
   );
   if (status === 200 || status === 201) {
     const summary = parseExport(body?.export);

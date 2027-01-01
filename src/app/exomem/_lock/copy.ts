@@ -5,11 +5,16 @@ import type { HomeWaitOperation, TenantLockWait, TenantLockWaitOperation } from 
 
 export const lockCopy = {
   sectionTitle: "Tenant lock",
+  summaryOn: "On",
+  summaryWait: {
+    waiting: (until: string) => `On · a request waits until ${until}`,
+    matured: (until: string) => `On · a request can run until ${until}`,
+  } satisfies Record<TenantLockWait["state"], (until: string) => string>,
+  summaryOff: "Off",
   readFailed: "Tenant-lock settings can’t be read right now.",
   retry: "Try again",
-  offTitle: "Lock your vault keys away from the platform",
-  offBody:
-    "Only your unlock methods and recovery code will be able to open this vault. Evermatter keeps no copy of the keys.",
+  offBody: "Only you hold the keys. Evermatter keeps no copy.",
+  offWarning: "Lose every unlock method and the recovery code, and nobody can open your memory.",
   start: "Set up the lock",
   continueSetup: "Continue setup",
   interruptedSetup:
@@ -30,6 +35,9 @@ export const lockCopy = {
   download: "Download",
   working: "Working…",
   failed: "That didn’t finish. Try again.",
+  lostReply: "Can’t reach Evermatter. Check the status before trying again.",
+  /** After a lost answer: a read that lacks the change does not prove that it will not come. */
+  notSavedYet: "That isn’t saved yet, but it still may be. Try again.",
   retryAction: "Try again",
 
   warningTitle: "Before you lock your vault",
@@ -99,8 +107,9 @@ export const lockCopy = {
   totpLabel: "Authenticator app code",
   totpHint:
     "A fresh 6-digit code from your authenticator app. Each step needs its own code; if one was just accepted, wait for the next code.",
-  totpLockedBody:
-    "The authenticator app is locked. Remove it or re-enrol it under Sign-in before using the tenant lock.",
+  totpPairHint: "The app is locked. Enter the code it shows now.",
+  totpNextLabel: "The next code",
+  totpNextHint: "Wait for the app to show its next code, then type it.",
 
   enabledTitle: "Tenant lock is on",
   enabledBody:
@@ -144,6 +153,12 @@ export const lockCopy = {
   codeReplaceConfirm: (kind: "recovery" | "contact") =>
     kind === "recovery" ? "Type the new recovery code" : "Type the new contact code",
   codeSavedContinue: "I saved the new code",
+  newCodeNotConfirmed: "The new code isn’t confirmed yet. Keep every code you have and try again.",
+  lockNotOnYet:
+    "The lock isn’t on yet, but it may still turn on. Keep the codes you saved and try again.",
+  lockFromElsewhere:
+    "The lock was turned on in another window. Use the codes you saved there, not the ones from here.",
+  emailCodeSpent: "This code no longer works. Send a new one.",
   addMethodFailed: "The unlock method could not be added. Try again.",
   removeLastUnlock:
     "A locked vault needs at least one working unlock method. Add another before removing this one.",
@@ -151,14 +166,21 @@ export const lockCopy = {
   notReady:
     "The lock is not ready to turn on yet. Finish the recovery code and an unlock method first.",
   proofRefused: "The platform refused the proof. Start this step again.",
-  authenticatorLocked:
-    "The authenticator app is locked. Remove it or re-enrol it under Sign-in before using the tenant lock.",
+  authenticatorPairRequired:
+    "Your authenticator app is locked. Enter the code it shows now and the next one.",
   sessionInvalid: "Your sign-in expired. Sign in again.",
   notCurrent: "Not current: the last read failed.",
 
   // The request without an unlock secret: Home's state card, the lost path and the gate in
   // front of a locked cell's export and deletion. Dates arrive formatted from server fields.
   waitTitle: "Request without an unlock secret",
+  waitNotice: {
+    waiting: (operation: string, until: string) =>
+      `A request to ${operation} your locked Evermatter without an unlock secret waits until ${until}. Any unlock cancels it.`,
+    matured: (operation: string, until: string) =>
+      `A request to ${operation} your locked Evermatter without an unlock secret can run until ${until}. Any unlock still cancels it.`,
+  } satisfies Record<TenantLockWait["state"], (operation: string, until: string) => string>,
+  seeRequest: "See the request",
   waitOperation: {
     export: "Export the vault",
     delete: "Delete the account",
@@ -205,6 +227,7 @@ export const lockCopy = {
   waitNotNeeded: "The lock is off, so no request is needed.",
   unlockRequired: "Unlock the vault, or use a request that has finished waiting.",
   appCodeRefused: "That app code didn’t work. Wait for the next code and try again.",
+  tooManyTries: "Too many tries. Wait a while, then try again.",
   lockUnreadable: "The tenant lock can’t be read right now. Try again.",
   gateTitle: {
     export: "Unlock to export",
@@ -228,8 +251,10 @@ export function refusalCopy(code: string | null): string | null {
       return lockCopy.notReady;
     case "CEREMONY_PROOF_REFUSED":
       return lockCopy.proofRefused;
-    case "AUTHENTICATOR_LOCKED":
-      return lockCopy.authenticatorLocked;
+    case "AUTHENTICATOR_PAIR_REQUIRED":
+      return lockCopy.authenticatorPairRequired;
+    case "RATE_LIMITED":
+      return lockCopy.tooManyTries;
     case "EXOMEM_SESSION_INVALID":
       return lockCopy.sessionInvalid;
     case "TENANT_LOCK_WAIT_LIVE":

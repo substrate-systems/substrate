@@ -93,7 +93,7 @@ export async function POST(req: NextRequest) {
     // between consuming the recovery token and rotating credentials.
     // Replays and concurrent finalize calls collide on the PK constraint
     // for recovery_tokens_used and surface as tokenAlreadyUsed.
-    const { tokenAlreadyUsed } = await recoverFinalizeAtomic({
+    const recovery = await recoverFinalizeAtomic({
       jti,
       userId,
       serverPasswordHash: newServerPasswordHash,
@@ -101,13 +101,14 @@ export async function POST(req: NextRequest) {
       kdfParams: newKdfParams,
       wrappedDek: newWrappedDek,
     });
-    if (tokenAlreadyUsed) {
+    if (recovery.tokenAlreadyUsed) {
       throw errors.recoveryTokenExpired();
     }
 
     const subscriptionStatus = await getSubscriptionStatus(userId);
-    const access = await mintAccessToken({ userId, subscriptionStatus });
-    const refresh = await issueFreshChain(userId);
+    const { recoveryGeneration } = recovery;
+    const access = await mintAccessToken({ userId, recoveryGeneration, subscriptionStatus });
+    const refresh = await issueFreshChain(userId, recoveryGeneration);
 
     const responseBody: RecoverFinalizeResponse = {
       userId,

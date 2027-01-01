@@ -1,0 +1,18 @@
+.mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin: 1px;
+  border: 1px solid var(--exo-border-input);
+  border-radius: 6px;
+  background: var(--bg-panel-secondary);
+  color: var(--fg-primary);
+  font: 500 13px/1 var(--font-mono-exo);
+  letter-spacing: 0;
+}
+
+.plain {
+  font-size: 12px;
+}

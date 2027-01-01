@@ -37,9 +37,9 @@ Load target: `openspec/project.md` records 10,000 tenants. Neither `docs/runbook
 
 ## Decisions
 
-### D1. The lock and the log cover everything the gateway admits
+### D1. The lock and the log cover every credential that the account service issues for the gateway
 
-The stated problem was OAuth tokens. The gateway admits five kinds of credential, and each one reaches a tenant through rows that the web app's role can write today:
+The stated problem was OAuth tokens. The account service issues five kinds of credential that the gateway admits, and each one reaches a tenant through rows that the web app's role can write today:
 
 | Credential | What the gateway reads | How it reaches the tenant |
 |---|---|---|
@@ -265,9 +265,11 @@ Proof, on a disposable PostgreSQL:
 - **Result.** The run's outputs are kept as a private record outside this repository, and task 5.8 states the outcome and the commit that the run measured. The median must rise by less than one millisecond.
 - **Plans.** Run `EXPLAIN (ANALYZE, BUFFERS)` on one prune and on each current D12 query. The prune should read only the records it deletes. Each D12 read must use a bounded range or lookup on the log. The credential check pages through the source tables by primary key, then probes the log's credential index for eligible rows.
 
-### D8. A download ticket gets a stored row
+### D8. A browser's download ticket gets a stored row
 
-A download ticket is a signed message that names a token family, a grant and a path digest. The web app signs it with a key that the gateway shares. No row backs it. A compromised web app could sign a ticket against any tenant's live Home token family and leave no trace.
+In this change, a download ticket is the browser's ticket, which the web app signs. An agent's download ticket (`fetch-cloud-originals-with-a-ticket`) needs no row, so the check must not refuse it where the two share code.
+
+A download ticket is a signed message that names a token family, a grant and a path digest. The web app signs it with a key that the gateway shares.
 
 The web app now stores one row for each ticket in `exomem_cloud_download_tickets`: an identifier, the token family, the path digest and the expiry. A recording trigger writes the issuance record.
 
@@ -396,7 +398,7 @@ The claim is: the database records every credential that the gateway admits from
 7. **The schema owner, the trigger right and the create right.** Whoever holds the schema-owner credential, administers the database server, or lands a commit on `main` can change the lock and the log. So can a role that holds the trigger right on a table in the schema, or a create right on the database or on a schema (D2). So can an administrator of the repository: they can edit the protected environment or the ruleset and run code with the schema-owner credential without landing a commit. The rollout turns off the administrators' bypass of the environment's rules, which narrows that path but does not remove it. Each change through `main` is a public commit.
 8. **Retention.** The log keeps a record until 90 days after its credential expires. A token family's record ends earlier when the family is revoked or its row is deleted. A service credential, which has no expiry, ends the same way. The session policy sets a token family's expiry: 365 days from sign-in by default, at most 730. It sets a refresh token's expiry from its idle window, 30 days by default, at most 90, never past its family's expiry. The database bounds no expiry, so a role that writes a far expiry only lengthens retention. Deleting an account's last cell that is not deleted revokes its service credentials in the database, so after the deletion a token family's record and a service credential's record last 90 days. The migration revokes the credentials of accounts that were deleted before it, so no record stays open. An access token's record and a refresh token's record last until 90 days after its own expiry. The longest window after deletion is the refresh token's idle bound plus 90 days: 120 days by default, 180 at most. No flow but the schema owner deletes a record, and deleting an account does not.
 9. **Use, revocation and deletion.** The log records issuance only. It does not say when a credential was used, revoked or deleted.
-10. **The gateway's own keys.** The gateway signs cell tokens and upload capsules with its own keys. In this repository only gateway code loads them. Other services may hold them, and this change does not record what they sign. The rollout checks that no web deployment environment holds those keys.
+10. **The gateway's own keys.** The gateway signs cell tokens, upload capsules and the keys of agent download tickets with its own keys. In this repository only gateway code loads them. Other services may hold them, and this change does not record what they sign. The rollout checks that no web deployment environment holds those keys.
 11. **Credentials that the web app admits itself.** The web app issues and checks its own browser sessions. It does the same for the possession grants and sessions of the access record (`exomem_cloud_access_grants`, `exomem_cloud_access_sessions`). The gateway admits none of them, and the log records none.
 12. **Reviewer credentials.** The web app's role keeps update rights on every column of `exomem_marketplace_reviewer_credentials`. An existing guard fixes only its lineage columns: kind, candidate, assignment, assignment generation, staged client release and OAuth client. The role can therefore clear a reviewer credential's revocation time and revive it. The gateway then admits that credential's unrevoked families and tokens again. Their records exist from their inserts.
 13. **Detection is manual.** The operator runs the runbook's checks on demand. Nothing schedules them yet. The first check reads the five credential tables in full, because none has an index on `created_at`. Detecting a disabled recording trigger, a grant mismatch or a credential without a record is therefore best-effort until a scheduled job runs the checks. That job needs an index on `created_at` or a different first query, which is a later step.

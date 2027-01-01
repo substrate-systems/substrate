@@ -1,0 +1,102 @@
+/* The web behind every page of Home, as the approved Home draws it: over the whole page, behind
+   everything, and still. */
+.web {
+  --web-ink: var(--fg-secondary);
+  --web-note: 32%;
+
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 100%;
+  max-height: 1700px;
+  overflow: hidden;
+  pointer-events: none;
+  transition: opacity 0.5s ease;
+}
+
+/* With Live view on, it stands out a little more. */
+.live {
+  --web-ink: var(--fg-primary);
+  --web-note: 36%;
+}
+
+:global([data-theme="light"]) .live {
+  --web-note: 34%;
+}
+
+/* Where there is something to read, it clears: it stays beside the page's column and behind the
+   header. */
+.reading {
+  mask-image:
+    linear-gradient(
+      90deg,
+      var(--fg-primary) calc(50% - 660px),
+      transparent calc(50% - 570px),
+      transparent calc(50% + 570px),
+      var(--fg-primary) calc(50% + 660px)
+    ),
+    linear-gradient(180deg, var(--fg-primary) 0, transparent 150px);
+}
+
+@media (max-width: 699px) {
+  .reading {
+    mask-image: linear-gradient(180deg, var(--fg-primary) 0, transparent 150px);
+  }
+}
+
+/* What it stands for cannot be reached. */
+.lost {
+  opacity: 0.5;
+}
+
+.drawing {
+  position: absolute;
+  top: 0;
+}
+
+.drawing line {
+  stroke: var(--web-ink);
+  stroke-opacity: 0.17;
+}
+
+.drawing circle[data-graph-node] {
+  fill: color-mix(in srgb, var(--web-ink) var(--web-note), var(--bg-base));
+}
+
+/* The closest notes lean to the pointer. */
+.lean {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.lean line {
+  stroke: var(--fg-primary);
+  stroke-width: 1;
+}
+
+.lean circle {
+  fill: var(--fg-primary);
+}
+
+/* With Live view on, the closest one is lit, as in every live drawing. They come closest first. */
+.live .lean circle:first-of-type {
+  fill: var(--exo-amber);
+}
+
+/* Text straight on the page: its ground shows through the web, with a soft edge. */
+.clear {
+  position: relative;
+  isolation: isolate;
+}
+
+.clear::before {
+  position: absolute;
+  z-index: -1;
+  inset: -8px -18px;
+  background: var(--bg-base);
+  filter: blur(9px);
+  content: "";
+}

@@ -21,13 +21,11 @@
   text-underline-offset: 2px;
 }
 
-/* The journey page's foot places the line; the offer keeps only its side and bottom margins. */
-.pinned {
-  padding: 0 16px 6px;
+/* On its own page (src/app/exomem/source). */
+.page {
+  padding: 0;
+  font-size: 15px;
+  line-height: 28px;
   text-align: center;
-}
-
-/* On the journey field the text clears the field's ink, as the request's origin does. */
-.pinned .text {
-  background: var(--bg-base);
+  text-wrap: pretty;
 }

@@ -28,10 +28,10 @@ The link also covered three things that the code did not, and this change gives 
 - The code step is redrawn, code first:
   - six slots over one native text input (`autocomplete="one-time-code"`, `inputmode="numeric"`), so typing, paste, phone autofill and screen readers meet one field;
   - the step sends the code when the sixth digit lands, with no button;
-  - the heading is "Check your email", or "Check your email to connect Claude" for an assistant's sign-in, and above the slots the sender as an inbox lists it; both are true whatever the email says;
-  - under the slots, one line: what the field takes while it is empty, then the outcome; it is the field's description for screen readers;
-  - the address with Change, and a minute after the send, a quiet line that says to look in spam;
-  - a wrong code clears the slots and offers a new one; an expired code and the fifth refusal each lock the field, and "Send again" becomes the main action and takes the focus;
+  - the heading is "Check your email", or "Check your email to connect Claude" for an assistant's sign-in; it is true whatever the email says;
+  - under the slots, one line: to look in spam if nothing has come after a minute, then the outcome of a code, which is also the field's description for screen readers;
+  - the address with Change; the step opens with the press and says "Sending to" until the server has answered;
+  - a wrong code clears the slots and offers a new one; an expired code and the fifth refusal each take the field away, and "Send again" becomes the main action and takes the focus;
   - a reload opens the step again while the code works, with the address and the tries already spent (sessionStorage).
 - The page derives "expired" and "too many tries" from facts it already holds: when it sent the request, and how many of its own tries were refused. The server keeps one refusal for every cause.
 

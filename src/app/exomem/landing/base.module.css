@@ -1,0 +1,265 @@
+/* The landing's ground, type and controls (docs/exomem-design/reference/pages/evermatter-landing.html).
+   Widths: under 700 px is a phone, under 821 px the menu folds, under 1081 px the columns stack,
+   and from 1900 px everything grows.
+   Which file's styles come last is up to the bundler: a part that changes a shared class names its
+   element too (div.names). */
+.page {
+  --page-margin: max(clamp(20px, 5.5vw, 120px), calc((100vw - 1960px) / 2));
+  /* The product's shadow colour, as strong as the design has it under these large cards. */
+  --card-shadow: 0 40px 90px -40px rgb(from var(--shadow-color) r g b / 1);
+  --selection-bg: var(--exo-amber);
+  --selection-fg: var(--bg-base);
+
+  position: relative;
+  overflow-x: clip;
+  font-size: 18px;
+  line-height: 29px;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:global([data-theme="light"]) .page {
+  --card-shadow: 0 40px 90px -50px rgb(from var(--shadow-color) r g b / 0.5);
+}
+
+.width {
+  position: relative;
+  width: calc(100vw - 2 * var(--page-margin));
+  margin-inline: auto;
+}
+
+.above {
+  position: relative;
+  z-index: 1;
+}
+
+.section {
+  position: relative;
+  padding-top: clamp(96px, 12vw, 190px);
+}
+
+.title,
+.display {
+  font-family: var(--font-mono-exo);
+  font-weight: 400;
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+}
+
+.title {
+  font-size: clamp(31px, 4.3vw, 66px);
+  line-height: 1.13;
+}
+
+.lede {
+  max-width: 36em;
+  font-size: clamp(18px, 1.55vw, 23px);
+  line-height: 1.5;
+  color: var(--fg-body);
+  text-wrap: pretty;
+}
+
+.mono {
+  font: 14.5px/23px var(--font-mono-exo);
+  color: var(--fg-secondary);
+}
+
+.headline {
+  font: 500 clamp(20px, 1.6vw, 25px) / 1.35 var(--font-sans-exo);
+}
+
+.line {
+  display: block;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pill {
+  height: 46px;
+  padding: 0 20px;
+  border: 1px solid var(--exo-border-input);
+  border-radius: 23px;
+  background: var(--bg-base);
+  color: var(--fg-secondary);
+  font-size: 16.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.2s,
+    color 0.2s,
+    border-color 0.2s;
+}
+
+.pill[aria-pressed="true"] {
+  border-color: var(--fg-primary);
+  background: var(--fg-primary);
+  color: var(--bg-base);
+}
+
+.link {
+  text-decoration: underline;
+  text-decoration-color: var(--exo-border-strong);
+  text-underline-offset: 5px;
+  transition: text-decoration-color 0.2s;
+}
+
+.iconButton {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 11px;
+  background: var(--fg-primary);
+  color: var(--bg-base);
+  cursor: pointer;
+  transition: transform 0.2s;
+}
+
+.iconButton:active {
+  transform: scale(0.94);
+}
+
+.iconButton svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* What only a screen reader needs while the page runs, because the drawing beside it says it;
+   without scripts there is no drawing, and everybody reads it. */
+.spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The rest of a choice that the page shows one at a time: only for a page without scripts. */
+.unscripted {
+  display: none;
+}
+
+@media (scripting: none) {
+  .spoken {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    white-space: normal;
+  }
+
+  .unscripted {
+    display: block;
+  }
+
+  .spoken,
+  .unscripted {
+    margin-top: 24px;
+    color: var(--fg-secondary);
+  }
+
+  .scripted {
+    display: none;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(9px);
+  }
+}
+
+/* A sentence that arrives word by word. */
+.word {
+  display: inline-block;
+  white-space: pre;
+  animation: rise 0.45s var(--ease-settle) both;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pill:not([aria-pressed="true"]):hover {
+    border-color: var(--exo-border-strong);
+    color: var(--fg-primary);
+  }
+
+  .link:hover {
+    text-decoration-color: var(--fg-primary);
+  }
+}
+
+@media (max-width: 699px) {
+  .page {
+    font-size: 17px;
+    line-height: 27px;
+  }
+
+  .section {
+    padding-top: 84px;
+  }
+
+  /* One row under the thumb; it fades where more follows. */
+  .swipeRow {
+    width: calc(100% + 40px);
+    flex-wrap: nowrap;
+    justify-content: start;
+    margin-inline: -20px;
+    padding-inline: 20px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-padding: 0 20px;
+    scrollbar-width: none;
+    mask-image: linear-gradient(
+      90deg,
+      transparent 0,
+      var(--fg-primary) 22px,
+      var(--fg-primary) calc(100% - 44px),
+      transparent
+    );
+  }
+
+  .swipeRow::-webkit-scrollbar {
+    display: none;
+  }
+
+  .swipeRow .pill {
+    height: 42px;
+  }
+}
+
+@media (min-width: 1900px) {
+  .page {
+    font-size: 20px;
+    line-height: 32px;
+  }
+
+  .mono {
+    font-size: 16px;
+    line-height: 25px;
+  }
+
+  .pill {
+    height: 52px;
+    padding: 0 24px;
+    border-radius: 26px;
+    font-size: 18.5px;
+  }
+}

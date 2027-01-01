@@ -620,15 +620,3 @@ export async function revokePasskeyRow(
   if (rows.length !== 1) throw exomemErrors.notFound();
   return rows[0] as { id: string; name: string };
 }
-
-export async function removePasskey(actor: FactorActor, passkeyId: string, settings: SignInFactorSettings): Promise<void> {
-  if (actor.kind !== "owner") throw exomemErrors.recoverySessionInvalid();
-  const tenantId = await withExomemTransaction(async (tx) => {
-    const { account, session } = await lockFactorAccount(tx, actor);
-    await authorizeFactorChange(tx, { actor, account, session, change: "remove_factor", factorsOn: settings.factorsOn });
-    const removed = await revokePasskeyRow(tx, { tenantId: account.tenantId, where: { id: passkeyId }, cause: "owner" });
-    await queueFactorNotice(tx, account, { change: "passkey_removed", factorName: removed.name, dedupeKey: `passkey_removed:${removed.id}` });
-    return account.tenantId;
-  });
-  emitAccessEvent({ event: "access.factor.removed", outcome: "succeeded", tenantId, reason: "passkey" });
-}

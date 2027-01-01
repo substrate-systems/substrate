@@ -13,7 +13,7 @@ Owners need to inspect their memory in the browser. The approved viewer has no a
 
 ## Impact
 
-The web batch depends on the bounded `viewer_map` cell command. Existing `ask_memory` and `read_memory` supply search and note content.
+The web batch depends on the cell's bounded `graph.map` operation. The listed `search_memory` and `read_page` tools supply search and note content.
 The bridge reuses the current token mint, gateway checks and bounded MCP transport. It adds no SDK or database schema.
 The maintenance cost is three fixed request shapes, their response projections and the supplied viewer components.
 This change replaces the earlier viewer deferral only when its implementation and rollout are verified.

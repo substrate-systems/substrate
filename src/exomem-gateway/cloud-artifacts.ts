@@ -1,5 +1,6 @@
 /** Private, exact-handle download authority; never changes public tool arguments. */
 import { createHash, randomUUID, sign, type KeyObject } from "node:crypto";
+import { SOUNDIIZ } from "../lib/exomem/cloud-source-connection-contract";
 import type { ExomemCloudConfig } from "../lib/exomem-hosted/cloud-config";
 
 /** The one prepared-body cap: artifact inspection, transfer tools and the gateway hold (D5) share it. */
@@ -27,6 +28,9 @@ const CLOUD_ACQUIRE_WINDOW_SECONDS = 15 * 60;
 // url. The acquire grant carries only the url's hash, so this bound is not a header-size limit.
 const URL_MAX_CHARS = 8192;
 const OPERATIONS: ReadonlySet<string> = new Set(CLOUD_ARTIFACT_TOOLS);
+/** `deliver_list` asks the broker to hand one list to a provider. It is no tool name, as `acquire` is none. */
+const CLOUD_LIST_OPERATION = "deliver_list";
+const CLOUD_LIST_WINDOW_SECONDS = 60;
 
 /** Whether the gateway signs artifact grants for this cell. */
 export function cloudArtifactTransportEnabled(config: ExomemCloudConfig, cellId: string): boolean {
@@ -97,7 +101,7 @@ export async function readCloudArtifactBody(request: Request): Promise<{
         }
       },
       cancel(reason) {
-        return reader.cancel(reason);
+        return reader.cancel(reason).catch(() => undefined);
       },
     });
   }
@@ -191,8 +195,10 @@ function asksToFetchLink(args: Record<string, unknown>): boolean {
   return !absent(args.url) && blankContent && noFiles && emptyOptions;
 }
 
-/** OAuth cell identity, not MCP headers or caller-selected routing, owns this grant. */
-export function cloudArtifactGrant(body: Uint8Array, cell: string, key: KeyObject): string | null {
+export type CloudToolCall = { id: unknown; tool: string; args: Record<string, unknown> };
+
+/** The id, tool name and arguments of a `tools/call`; null for any other message. */
+export function cloudToolCall(body: Uint8Array): CloudToolCall | null {
   let call: unknown;
   try {
     call = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
@@ -200,9 +206,121 @@ export function cloudArtifactGrant(body: Uint8Array, cell: string, key: KeyObjec
     return null;
   }
   if (!object(call) || call.method !== "tools/call" || !object(call.params)) return null;
-  const operation = call.params.name;
-  const args = call.params.arguments;
-  if (typeof operation !== "string" || !OPERATIONS.has(operation) || !object(args)) return null;
+  const { name, arguments: args } = call.params;
+  return typeof name === "string" && object(args) ? { id: call.id, tool: name, args } : null;
+}
+
+const SOURCE_REFRESH_OPERATION = "records.refresh_source";
+
+/**
+ * Whether the call asks the cell to refresh a connected source. The operation alone decides: its
+ * own arguments, an object or JSON text, choose nothing here, and the cell explains a bad one.
+ *
+ * Only a body that holds the operation's name is parsed, so other calls cost one search of their
+ * bytes. JSON may write the name with escapes. Such a call gets no header, and the cell then
+ * answers that it could not check the connection, which is safe.
+ */
+export function asksForSourceRefresh(body: Uint8Array): boolean {
+  const bytes = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+  if (!bytes.includes(SOURCE_REFRESH_OPERATION)) return false;
+  const call = cloudToolCall(body);
+  return call?.tool === "manage_memory" && call.args.operation === SOURCE_REFRESH_OPERATION;
+}
+
+/** The arguments of a list delivery; null for any other call. The cell also reads them as JSON text. */
+function listDeliveryArguments({ tool, args }: CloudToolCall): Record<string, unknown> | null {
+  if (tool !== "manage_memory" || args.operation !== `records.${CLOUD_LIST_OPERATION}`) return null;
+  let given = args.arguments;
+  if (typeof given === "string") {
+    try {
+      given = JSON.parse(given);
+    } catch {
+      return null;
+    }
+  }
+  return object(given) ? given : null;
+}
+
+/** Whether the call sends a list to Soundiiz, the one provider that a list can go to. */
+export function deliversToSoundiiz(call: CloudToolCall): boolean {
+  const connection = listDeliveryArguments(call)?.connection;
+  return object(connection) && connection.provider === SOUNDIIZ;
+}
+
+const LIST_KEYS: ReadonlySet<string> = new Set(["connection", "title", "rows"]);
+const LIST_CONNECTION_KEYS: ReadonlySet<string> = new Set([
+  "provider",
+  "destination",
+  "description",
+]);
+const LIST_TRACK_KEYS: ReadonlySet<string> = new Set(["title", "artists", "album", "isrc"]);
+
+/**
+ * The digest of the texts that a delivery sends, exactly as the client wrote them: the broker
+ * computes it again and refuses any other list. A key that the digest does not cover, or a value
+ * of another shape, gives no digest, and the cell explains to the caller what is wrong with it.
+ */
+function listDigest(args: Record<string, unknown>): string | null {
+  const only = (value: Record<string, unknown>, keys: ReadonlySet<string>) =>
+    Object.keys(value).every((key) => keys.has(key));
+  const text = (value: unknown): value is string =>
+    typeof value === "string" && !/[\uD800-\uDFFF]/u.test(value);
+  const optional = (value: unknown) => value === undefined || value === null || text(value);
+  // An artist is one text or a list of them, and the cell reads the album and the ISRC the same way.
+  const names = (value: unknown) =>
+    optional(value) || (Array.isArray(value) && value.every((name) => text(name)));
+  const { connection, title, rows } = args;
+  // The cell reads an argument that is null as absent, but only at this level.
+  const given = Object.fromEntries(Object.entries(args).filter(([, value]) => value !== null));
+  if (!only(given, LIST_KEYS) || !object(connection) || !only(connection, LIST_CONNECTION_KEYS))
+    return null;
+  const { provider, destination, description } = connection;
+  if (!text(provider) || !text(title) || !optional(destination) || !optional(description))
+    return null;
+  if (!Array.isArray(rows) || rows.length < 1) return null;
+  const tracks: unknown[] = [];
+  for (const row of rows) {
+    if (!object(row) || !only(row, LIST_TRACK_KEYS) || !text(row.title)) return null;
+    if (!names(row.artists) || !names(row.album) || !names(row.isrc)) return null;
+    tracks.push([row.title, row.artists ?? null, row.album ?? null, row.isrc ?? null]);
+  }
+  const list = [provider, title, destination ?? null, description ?? null, tracks];
+  return createHash("sha256").update(JSON.stringify(list), "utf8").digest("hex");
+}
+
+/**
+ * OAuth cell identity, not MCP headers or caller-selected routing, owns this grant. A list is signed
+ * only for Soundiiz and only when `soundiizOn` says that the person's switch, read for this same
+ * parsed call, is on.
+ */
+export function cloudArtifactGrant(
+  call: CloudToolCall,
+  cell: string,
+  key: KeyObject,
+  soundiizOn: boolean
+): string | null {
+  const { tool: operation, args } = call;
+  const delivery = listDeliveryArguments(call);
+  if (delivery) {
+    if (!soundiizOn || !deliversToSoundiiz(call)) return null;
+    const digest = listDigest(delivery);
+    if (digest === null) return null;
+    const issued = Date.now();
+    return signGrant(
+      {
+        v: 1,
+        aud: GRANT_AUDIENCE,
+        sub: cell,
+        op: CLOUD_LIST_OPERATION,
+        jti: randomUUID(),
+        issued_ms: issued,
+        exp: Math.floor(issued / 1000) + CLOUD_LIST_WINDOW_SECONDS,
+        list_sha256: digest,
+      },
+      key
+    );
+  }
+  if (!OPERATIONS.has(operation)) return null;
   if (operation === "save_source" && asksToFetchLink(args)) {
     // The grant binds the exact string, never a trimmed or rewritten one, so a value that is
     // not a plain string within the bound signs nothing.

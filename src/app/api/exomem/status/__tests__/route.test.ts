@@ -9,6 +9,8 @@ let cloudStatusCalls = 0;
 let cloudResourceConfigured = true;
 let lockNoticeCalls = 0;
 let lockNotices: unknown[] = [];
+let lockWait: object | null = null;
+let lockWaitCalls = 0;
 let cloudStatus: LifecycleStatus = {
   state: "ready",
   code: "CELL_READY",
@@ -55,6 +57,15 @@ before(() => {
       },
     },
   });
+  mock.module("@/lib/exomem-hosted/tenant-lock-waits", {
+    namedExports: {
+      readTenantLockHomeWait: async (tenantId: string) => {
+        assert.equal(tenantId, TENANT);
+        lockWaitCalls += 1;
+        return lockWait;
+      },
+    },
+  });
 });
 
 after(() => {
@@ -68,6 +79,8 @@ beforeEach(() => {
   cloudStatusCalls = 0;
   cloudResourceConfigured = true;
   lockNoticeCalls = 0;
+  lockWait = null;
+  lockWaitCalls = 0;
   lockNotices = [];
   cloudStatus = { state: "ready", code: "CELL_READY", retryable: false };
 });
@@ -119,6 +132,7 @@ describe("GET /api/exomem/status", () => {
     assert.equal(body.tenantLock, false);
     assert.equal("lockNotices" in body, false);
     assert.equal(lockNoticeCalls, 0);
+    assert.equal(lockWaitCalls, 0);
     assert.equal(cloudStatusCalls, 1);
   });
 
@@ -145,6 +159,13 @@ describe("GET /api/exomem/status", () => {
     const body = (await response.json()) as { lockNotices?: unknown[] };
     assert.deepEqual(body.lockNotices, lockNotices);
     assert.equal(lockNoticeCalls, 1);
+  });
+
+  it("reports the request that waits on the lock, and none when none waits", async () => {
+    process.env.EXOMEM_TENANT_LOCK = "true";
+    assert.equal("lockWait" in (await (await getStatus()).json()), false);
+    lockWait = { operation: "export", state: "waiting" };
+    assert.deepEqual((await (await getStatus()).json()).lockWait, lockWait);
   });
 
   it("still answers with a status, and no connector URL, when the Cloud resource is unconfigured", async () => {

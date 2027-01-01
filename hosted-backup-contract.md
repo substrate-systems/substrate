@@ -2,7 +2,7 @@
 
 **Status:** Locked
 **Schema Version:** 2.1
-**Last Updated:** 2026-10-03
+**Last Updated:** 2026-12-29
 
 > **This file is a mirror. Do not edit it directly.**
 > The canonical copy is `docs/contracts/hosted-backup-contract.md` in the
@@ -153,6 +153,7 @@ Authentication tokens are JWTs signed with EdDSA (Ed25519) per RFC 8032 and RFC 
 | `nbf`                 | int    | Not-before, equal to `iat`                                                                                    |
 | `jti`                 | string | JWT ID (UUID) for revocation lookup                                                                           |
 | `subscription_status` | string | One of `none`, `active`, `grace`, `cancelled` — UI hint only, server is authoritative for write authorisation |
+| `recovery_generation` | int    | Recoveries the person had finished at issue; absent counts as `0`. Read by the issuing server only (§6)       |
 
 ### Browser-session token (audience `endstate-account`)
 
@@ -169,6 +170,7 @@ The token uses the same EdDSA infrastructure as access tokens (`kid` rotation aw
 | `exp` | int    | `iat + 60`                                                               |
 | `nbf` | int    | Equal to `iat`                                                           |
 | `jti` | string | Single-use; burned at redeem (replays return `BROWSER_SESSION_CONSUMED`) |
+| `recovery_generation` | int | As in the access token that asked for it |
 
 ### JWKS endpoint
 
@@ -176,7 +178,7 @@ The token uses the same EdDSA infrastructure as access tokens (`kid` rotation aw
 
 ### JWT lifecycle
 
-Access tokens expire after 15 minutes. Clients use the refresh token to obtain a new access token. JWT is never used for encryption-key derivation — encryption keys are derived solely from the user's passphrase.
+Access tokens expire after 15 minutes, or at once when the person finishes a recovery (§6): from then on the server answers a token from before it with `401` and `TOKEN_EXPIRED`, on every endpoint. Clients use the refresh token to obtain a new access token. JWT is never used for encryption-key derivation — encryption keys are derived solely from the user's passphrase.
 
 ---
 
@@ -210,6 +212,8 @@ All auth endpoints rate-limited at the substrate edge. Rate limits are documente
 
 The server stores `Argon2id(serverPassword, server_salt)`, the user's `salt`, the `kdfParams`, the `wrappedDEK`, and the recovery key materials. The server never sees the user's passphrase or `masterKey`.
 
+**Refusal:** `409` with `EMAIL_TAKEN` when the email has an account. A `4xx` with an error code in its body, here and at `/api/auth/claim` (the end of a sign-up that began with a purchase), means that this request stored no credentials. The client then deletes the recovery file that it wrote for the attempt. After it stored credentials, a server answers with `2xx` or `5xx`. After every answer other than such a refusal, and after none, the account can exist, so the client keeps the file and names it.
+
 ### POST /api/auth/login (step 1: pre-handshake)
 
 **Request:** `{ "email": "user@example.com" }`
@@ -234,13 +238,15 @@ The server verifies `serverPassword` against the stored hash and returns the wra
 
 Sliding window: each refresh issues a new refresh token; the old one is invalidated. Maximum lifetime of a single refresh chain is 30 days.
 
+Presenting a token that was already used revokes its whole chain. Everything that replaces or revokes a person's refresh tokens takes effect one step at a time per person: after a refused reuse no token of that chain is valid, and after a recovery none that was issued before it, also when a refresh was under way at that moment. A login whose `serverPassword` was checked before a recovery replaced it fails with `INVALID_CREDENTIALS`.
+
 ### POST /api/auth/logout
 
 **Request:** `{ "refreshToken": "<opaque>" }`
 
 **Response:** `{ "ok": true }`
 
-Invalidates the refresh token. Access tokens expire on their own; the server does not maintain an access-token blocklist.
+Ends the sign-in of the refresh token: its whole chain is revoked, also when the token was already replaced by a refresh. Other sign-ins stay. Access tokens expire on their own; the server does not maintain an access-token blocklist. Only a recovery ends them early (§4).
 
 ### POST /api/auth/recover
 
@@ -294,12 +300,14 @@ See Section 5. Recovery key is not involved.
 4. Server returns `{ recoveryToken, recoveryKeyWrappedDEK, ttlSeconds }`. The `recoveryToken` is single-use, audience-bound, and is the bearer credential for finalize. `ttlSeconds` is currently `600` (10 minutes); the server is authoritative for expiry but clients may surface this hint to the user.
 5. Client unwraps DEK with `recoveryKey` (using `recoveryKeyWrappedDEK`).
 6. User is prompted to set a new passphrase.
-7. Client generates a fresh 16-byte salt, derives new `serverPassword` and `masterKey` from the new passphrase + fresh salt, re-wraps the DEK as `newWrappedDEK`, and posts to `POST /api/auth/recover/finalize` with:
+7. Client derives new `serverPassword` and `masterKey` from the new passphrase and the account's existing salt and kdfParams (from pre-handshake), re-wraps the DEK as `newWrappedDEK`, and posts to `POST /api/auth/recover/finalize` with:
    - Header: `Authorization: Bearer <recoveryToken>`
-   - Body: `{ newServerPassword, newSalt, newKdfParams, newWrappedDEK }`
-8. Server verifies the bearer token, atomically updates password hash and wrappedDEK, **invalidates the recoveryToken** (replays return `RECOVERY_TOKEN_EXPIRED`), and returns `{ userId, accessToken, refreshToken, subscriptionStatus }`.
+   - Body: `{ newServerPassword, newSalt, newKdfParams, newWrappedDEK }`. `newSalt` and `newKdfParams` repeat the account's present values: `recoveryKeyVerifier` and `recoveryKeyWrappedDEK` depend on them and are not renewed here, so the recovery key keeps working after a recovery. Older clients sent a fresh salt. For an account that such a client recovered, the recovery key has no effect until new recovery material is stored.
+8. Server verifies the bearer token, atomically updates password hash and wrappedDEK, **invalidates the recoveryToken** (replays return `RECOVERY_TOKEN_EXPIRED`), ends every other sign-in of the person, and returns `{ userId, accessToken, refreshToken, subscriptionStatus }`.
 
 **Recovery token semantics.** The token is single-use: a successful finalize burns it. Replays return `RECOVERY_TOKEN_EXPIRED`. The `ttlSeconds` field is advisory — the server is authoritative for expiry — but lets clients show the user a sensible "you have N minutes" hint without parsing the JWT. The token's audience claim is distinct from the access-token audience, preventing cross-use.
+
+**What a recovery ends.** Recovery is how a person shuts out whoever holds a lost device. In the same step as the new password hash, the server revokes every refresh token of the person, ends every open account page, and raises the person's `recovery_generation`. An access token or browser-session token that carries an older generation is refused with `401` and `TOKEN_EXPIRED`. The tokens that finalize returns carry the new one and work at once.
 
 ### What the recovery key does not do
 
@@ -496,6 +504,12 @@ or retains the new target and removes the old tree when both exist. Journal
 paths are restricted to validated siblings of the target; links, special tar
 entries, and traversal paths are rejected before any local write.
 
+A backup can hold names that another system does not have (`a:b.txt` on Windows), or
+not beside each other (`Notes` and `notes` where a disk does not tell them apart). The
+client leaves such files out, writes the others, and names the missing ones
+(`backup pull` returns them in `leftOut`). When it could write no file at all, the pull
+fails and the present target stays.
+
 After the last blob is stored, a client whose create response has
 `requiresCommit: true` commits the version (§7). That call is what makes that
 generation durable. An absent or `false` field selects the documented legacy
@@ -632,10 +646,13 @@ self-hosted server may support the same additive capability under its own explic
 rollout control.
 
 Automatic scheduled delivery persists an existing `backupId`, operation ID and
-the encrypted create payload before the first create POST. If that capability
-is absent it records legacy create-started before the POST and never repeats an
-ambiguous request; definite pre-mutation failures such as subscription denial
-clear that marker. A first scheduled backup never calls `POST /api/backups`:
+the encrypted create payload before the first create POST. If a valid discovery
+document lacks that capability it records legacy create-started before the POST
+and never repeats an ambiguous request; definite pre-mutation failures such as
+subscription denial clear that marker. A failed discovery is not an absent
+capability: the delivery ends with the discovery error, records and sends
+nothing, and the next run tries the same queue item again, under its persisted
+operation ID when it has one. A first scheduled backup never calls `POST /api/backups`:
 the user must save the first version manually, yielding `BACKUP_SETUP_REQUIRED`.
 An ambiguous legacy create yields `BACKUP_UPLOAD_UNCERTAIN` / scheduled outcome
 `upload_uncertain`; the queue remains truthful and automatic retry is suppressed.
@@ -692,6 +709,17 @@ This is a deliberate kindness exception. Three reasons:
 
 `none` users have no backups to delete (purge has already run), so the gate is moot for them.
 
+### One record per subscription
+
+A person can hold more than one Paddle subscription for a while, for example when they change from monthly to yearly. The backend keeps one record per Paddle subscription, and the person's state is derived from their records:
+
+- A record follows the events of its own subscription only, newest first by Paddle's `occurred_at`, then by event id. An older event never changes a record's state, however late or often it is delivered.
+- The best record decides: `active`, then `grace` that still runs, then `paused`, then `cancelled`. Between two of the same kind, the one that ends later decides.
+- When every subscription has ended, `cancel_started_at` is the latest of the ends, by Paddle's time, not the time an event arrived.
+- An event belongs to the account that Paddle names in it. Without a name it belongs to the account its subscription is on record for. An unknown subscription belongs to the account of its Paddle customer, but only while a single account has that customer: accounts can share one, and then none is chosen. A first event is then resolved by the customer's email; any other is answered as a failure and logged.
+
+The transitions below are those of one subscription.
+
 ### Transitions (Paddle-driven)
 
 | Paddle event                                            | Transition                                    | Notes                            |
@@ -703,6 +731,8 @@ This is a deliberate kindness exception. Three reasons:
 | `subscription.canceled` (failed payment, grace expired) | `grace → cancelled`                           |                                  |
 | Internal: 30 days in `cancelled`                        | `cancelled → none`, schedule blob purge       |                                  |
 
+Grace starts with the first missed payment that was not settled since, by Paddle's time. Any event that shows the subscription in another state than past due settles everything missed before it. A further missed payment does not start the window again, and one missed after a payment starts its own window, in whatever order the events arrive.
+
 ### Restore-during-grace rationale
 
 A subscription lapse is the worst time to lock users out of their own data. Card declines, expired cards, billing email going to spam — all common. Allowing read/restore during grace is the kindest UX and the one users most need at exactly the moment their card needs attention.
@@ -711,10 +741,10 @@ A subscription lapse is the worst time to lock users out of their own data. Card
 
 These two durations are the only time-based state transitions in the subscription machine. Both are **30 days**, and both are enforced server-side; no client enforces or displays a locally computed deadline.
 
-| Window                 | Duration    | Starts at                                           | Ends with                                                      |
-| ---------------------- | ----------- | --------------------------------------------------- | -------------------------------------------------------------- |
-| Grace (payment failed) | **30 days** | `grace_started_at`, set on `subscription.past_due`  | `grace → active` on recovery, or `grace → cancelled` on expiry |
-| Cancellation retention | **30 days** | `cancel_started_at`, set on `subscription.canceled` | `cancelled → none`, then blob purge                            |
+| Window                 | Duration    | Starts at                                       | Ends with                                                      |
+| ---------------------- | ----------- | ----------------------------------------------- | -------------------------------------------------------------- |
+| Grace (payment failed) | **30 days** | `grace_started_at`, the first unsettled payment | `grace → active` on recovery, or `grace → cancelled` on expiry |
+| Cancellation retention | **30 days** | `cancel_started_at`, the latest end             | `cancelled → none`, then blob purge                            |
 
 Backups remain readable and restorable for the whole of both windows. Writes are blocked for the whole of both windows. Deletes and renames stay allowed throughout (see above).
 
@@ -726,16 +756,16 @@ Blobs are purged 30 days after entering `cancelled` — the end of the cancellat
 
 1. Day 0: `subscription.canceled` → state `cancelled`, `cancel_started_at` set. Reads and restores continue to work; writes are blocked.
 2. Days 1–30: unchanged. The user can re-subscribe at any point and keep all data.
-3. Day 30: `cancelled → none`, blob purge scheduled for the user's R2 prefix.
+3. Day 30: the backend asks Paddle whether a subscription of this person is active, trialing, past due or paused, by every known subscription and customer. Only when none is: `cancelled → none`, and blob purge is scheduled for each deleted backup's R2 prefix. When one is, nothing is deleted and its record takes Paddle's answer. One that is on record for another account of the same customer does not count; one that is on record for no account does. Without a complete answer nothing is deleted, and the next daily run asks again.
 4. After purge: all versions of all backups are unrecoverable, including any uncommitted ones.
 
 The user's account row survives the purge. They can re-subscribe at any time and start backing up again, but data from before the purge is gone. This is documented in Terms.
 
 ### Webhook reliability
 
-- Paddle retries webhooks on any non-2xx response
+- Paddle retries webhooks on any non-2xx response: on a live account up to 60 attempts over about two days, then no more. The state of a subscription that stays unresolved is therefore not updated
 - The webhook handler is idempotent on `event_id` (Paddle's deduplication key)
-- Out-of-order delivery is handled — `subscription.activated` arriving before `subscription.created` is rare but possible; the handler reconciles on `subscription_id`, not on event order
+- Out-of-order delivery is handled per subscription, by Paddle's event time and not by arrival (see "One record per subscription")
 
 ### Webhook signature verification
 
@@ -795,7 +825,7 @@ A user can delete their account at any time. Deletion is hard-delete by default;
 
 - All rows in `users`, `sessions`, `subscriptions`, `backups`, `backup_versions` for the userId
 - All R2 objects under `users/<userId>/`
-- Active Paddle subscription cancelled
+- Every Paddle subscription of the person that still runs is cancelled. One that is on record for no account, and that Paddle does not name this person for, is left running and logged while another account has the same Paddle customer
 
 ### What is retained
 
@@ -808,7 +838,7 @@ Confirmation dialog with explicit warning: _"This deletes your account, your sub
 
 ### Active subscription
 
-If the user has an active subscription at deletion, the subscription is cancelled. No prorated refund — the user has chosen to delete; their billing relationship ends. This is documented in Terms.
+Every subscription of the user that still runs at deletion is cancelled, also one that is unpaid or paused. No prorated refund — the user has chosen to delete; their billing relationship ends. This is documented in Terms.
 
 ### Timing
 
@@ -872,6 +902,10 @@ A schema bump triggers the breaking-change protocol from Section 11.
 
 ## Changelog
 
+- **2026-12-29 — what a recovery ends** (no wire change; Schema Version stays `2.1`). §6: a finished recovery ends every earlier sign-in at once, access tokens and open account pages included. §4: the additive claim `recovery_generation`, which clients ignore. §5: a login that a recovery overtakes fails.
+- **2026-12-28 — refusal of a sign-up** (no wire change; Schema Version stays `2.1`). §5: `EMAIL_TAKEN`, and what a refusal at sign-up and claim means for the recovery file of the client.
+- **2026-12-27 — subscription records** (no wire change; Schema Version stays `2.1`). §10: one record per Paddle subscription, how the person's state is derived from them, when grace and retention start, and the question to Paddle before backups are purged. How an event finds its account when several share a Paddle customer. §12: account deletion cancels every subscription of the person that still runs. §5: refresh, reuse, logout and recovery take effect one at a time per person; logout ends the whole sign-in.
+- **2026-12-27 — recovery keeps the salt** (no wire change; Schema Version stays `2.1`). §6: a client sends the account's present salt and KDF parameters when it finishes a recovery, so that the same recovery key works again. §8: a client leaves out files whose names its system does not have, and names them.
 - **2026-10-03 — documentation reconciliation** (no wire change; Schema Version stays `2.1`). The canonical file and the substrate mirror had drifted; both were checked against the server and engine code and merged. Added or corrected: full `GET /api/account/me` response shape including `retentionEndsAt`; create-version `operationId` / `alreadyCommitted` and the replay, fence and error semantics (§7); server-side staging-URL signing and the 2.0/absent/malformed vs 2.1+ negotiation table (§7); every-version-starts-pending in §8, the Release-A migration bridge, and quota reservation counting pending generations; the replay-capability rollout flag (§9).
 - **2026-08-08 — v2.1** (additive; minor bump).
   - **§7 API surface.** New endpoint `POST /api/backups/:backupId/versions/:versionId/commit`. Idempotent; sets `committed_at` only after R2 verifies the manifest and all expected chunks. Every new generation begins pending; `X-Endstate-API-Version` selects explicit client commit (2.1+) or bounded server reconciliation (older callers). `X-Endstate-Operation-ID` is the stable create-retry identity. `X-Endstate-API-Version` is now a request header as well as a response header.

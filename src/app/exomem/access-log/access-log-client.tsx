@@ -388,7 +388,8 @@ export default function AccessLogClient() {
                 <div className={styles.form}>
                   <p className={styles.muted}>
                     Save a recovery code before deleting your Evermatter. Deletion proceeds whether
-                    you save it. We keep no recovery email.
+                    you save it. We keep no recovery email. A new code replaces any earlier one for
+                    this log.
                   </p>
                   <Button working={busy} onClick={() => void saveRecovery()}>
                     Create recovery code

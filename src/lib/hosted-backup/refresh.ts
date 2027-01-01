@@ -24,7 +24,7 @@ type Store = {
   insertRefreshToken: typeof defaultStore.insertRefreshToken;
   findRefreshTokenByHash: typeof defaultStore.findRefreshTokenByHash;
   getChainRoot: typeof defaultStore.getChainRoot;
-  revokeRefreshToken: typeof defaultStore.revokeRefreshToken;
+  rotateRefreshTokenRow: typeof defaultStore.rotateRefreshTokenRow;
   revokeRefreshChain: typeof defaultStore.revokeRefreshChain;
 };
 let store: Store = defaultStore;
@@ -46,18 +46,27 @@ export type IssuedRefresh = {
   row: RefreshTokenRow;
 };
 
-/** Issues a fresh chain-root refresh token (e.g. after signup or login step 2). */
-export async function issueFreshChain(userId: string): Promise<IssuedRefresh> {
+/**
+ * Issues a fresh chain-root refresh token (e.g. after signup or login step 2).
+ * `recoveryGeneration` is the one under which the person's secret was checked: a
+ * recovery that finished since has replaced that secret, and the sign-in fails.
+ */
+export async function issueFreshChain(
+  userId: string,
+  recoveryGeneration: number,
+): Promise<IssuedRefresh> {
   const token = generateOpaqueToken();
   const tokenHash = hashToken(token);
   const expiresAt = new Date(Date.now() + CHAIN_LIFETIME_MS);
   const row = await store.insertRefreshToken({
     userId,
+    recoveryGeneration,
     chainId: randomUUID(),
     parentId: null,
     tokenHash,
     expiresAt,
   });
+  if (!row) throw errors.invalidCredentials();
   return { token, expiresAt, row };
 }
 
@@ -66,11 +75,12 @@ export async function issueFreshChain(userId: string): Promise<IssuedRefresh> {
  * - If the presented token is unknown → REFRESH_INVALID
  * - If the chain has exceeded its 30-day lifetime → REFRESH_EXPIRED (chain revoked)
  * - If the presented token is already revoked → REFRESH_REUSE_DETECTED (chain revoked)
- * - Otherwise: revoke the presented token, issue a child, return.
+ *   This includes a token that another request spends while this one runs.
+ * - Otherwise: revoke the presented token and issue a child in one step, return.
  */
 export async function rotateRefreshToken(
   presentedToken: string,
-): Promise<IssuedRefresh> {
+): Promise<IssuedRefresh & { row: { recovery_generation: number } }> {
   const presentedHash = hashToken(presentedToken);
   const presented = await store.findRefreshTokenByHash(presentedHash);
   if (!presented) {
@@ -95,28 +105,33 @@ export async function rotateRefreshToken(
     throw errors.refreshReuseDetected();
   }
 
-  await store.revokeRefreshToken(presented.id);
   const newToken = generateOpaqueToken();
   const newHash = hashToken(newToken);
   const newExpiresAt = new Date(rootIssuedAtMs + CHAIN_LIFETIME_MS);
-  const row = await store.insertRefreshToken({
-    userId: presented.user_id,
-    chainId: presented.chain_id,
-    parentId: presented.id,
+  const row = await store.rotateRefreshTokenRow({
+    presentedId: presented.id,
     tokenHash: newHash,
     expiresAt: newExpiresAt,
   });
+  if (!row) {
+    await store.revokeRefreshChain(presented.chain_id);
+    throw errors.refreshReuseDetected();
+  }
   return { token: newToken, expiresAt: newExpiresAt, row };
 }
 
-/** Idempotent logout: revokes the presented token if it exists and is unrevoked. */
+/**
+ * Idempotent logout: ends the sign-in of the presented token, its whole chain.
+ * A refresh during or just before the logout has already replaced that token,
+ * and its successor must not outlive the logout.
+ */
 export async function revokeRefreshTokenByValue(
   presentedToken: string,
 ): Promise<void> {
   const presentedHash = hashToken(presentedToken);
   const presented = await store.findRefreshTokenByHash(presentedHash);
-  if (presented && presented.revoked_at === null) {
-    await store.revokeRefreshToken(presented.id);
+  if (presented) {
+    await store.revokeRefreshChain(presented.chain_id);
   }
 }
 

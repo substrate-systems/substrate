@@ -71,6 +71,7 @@ before(async () => {
           userId: params.userId,
           expiresAt: params.expiresAt,
         });
+        return true;
       },
       findAccountSession: async (sessionId: string) => {
         const row = accountSessions.get(sessionId);
@@ -118,6 +119,7 @@ describe('mintBrowserSessionToken', () => {
     const { mintBrowserSessionToken } = await import('../jwt');
     const { token, jti, exp } = await mintBrowserSessionToken({
       userId: '00000000-0000-0000-0000-000000000007',
+      recoveryGeneration: 0,
     });
     const claims = decodeJwtPayload<{
       iss: string;
@@ -141,6 +143,7 @@ describe('mintBrowserSessionToken', () => {
     const { mintBrowserSessionToken } = await import('../jwt');
     const { token } = await mintBrowserSessionToken({
       userId: '00000000-0000-0000-0000-000000000007',
+      recoveryGeneration: 0,
     });
     const header = decodeJwtHeader<{ alg: string; typ: string; kid: string }>(
       token,
@@ -158,6 +161,7 @@ describe('verifyBrowserSessionToken', () => {
     );
     const { token } = await mintAccessToken({
       userId: '00000000-0000-0000-0000-000000000007',
+      recoveryGeneration: 0,
       subscriptionStatus: 'active',
     });
     await assert.rejects(
@@ -172,6 +176,7 @@ describe('verifyBrowserSessionToken', () => {
     );
     const { token, jti } = await mintBrowserSessionToken({
       userId: '00000000-0000-0000-0000-000000000007',
+      recoveryGeneration: 0,
     });
     const result = await verifyBrowserSessionToken(token);
     assert.equal(result.userId, '00000000-0000-0000-0000-000000000007');
@@ -184,6 +189,7 @@ describe('mintBrowserSession (lib)', () => {
     const { mintBrowserSession } = await import('../browser-session');
     const { sessionToken, accountUrl } = await mintBrowserSession(
       '00000000-0000-0000-0000-000000000007',
+      0,
     );
     assert.equal(
       accountUrl,
@@ -198,6 +204,7 @@ describe('mintBrowserSession (lib)', () => {
       const { mintBrowserSession } = await import('../browser-session');
       const { accountUrl } = await mintBrowserSession(
         '00000000-0000-0000-0000-000000000007',
+        0,
       );
       assert.equal(accountUrl, 'https://self.example/portal');
     } finally {
@@ -213,6 +220,7 @@ describe('redeemBrowserSession', () => {
     );
     const { sessionToken } = await mintBrowserSession(
       '00000000-0000-0000-0000-000000000007',
+      0,
     );
     const result = await redeemBrowserSession(sessionToken);
     assert.equal(result.userId, '00000000-0000-0000-0000-000000000007');
@@ -230,6 +238,7 @@ describe('redeemBrowserSession', () => {
     );
     const { sessionToken } = await mintBrowserSession(
       '00000000-0000-0000-0000-000000000007',
+      0,
     );
     await redeemBrowserSession(sessionToken);
     await assert.rejects(
@@ -243,6 +252,7 @@ describe('redeemBrowserSession', () => {
     const { redeemBrowserSession } = await import('../browser-session');
     const { token } = await mintAccessToken({
       userId: '00000000-0000-0000-0000-000000000007',
+      recoveryGeneration: 0,
       subscriptionStatus: 'active',
     });
     await assert.rejects(
@@ -262,6 +272,7 @@ describe('resolveAccountSession / invalidateAccountSession', () => {
     } = await import('../browser-session');
     const { sessionToken } = await mintBrowserSession(
       '00000000-0000-0000-0000-000000000007',
+      0,
     );
     const { cookieSessionId } = await redeemBrowserSession(sessionToken);
 

@@ -8,15 +8,22 @@ import type { UsePaddleResult } from "./paddle";
 
 const transactionId = "txn_01234567890123456789012345";
 const opened: CheckoutOpenOptions[] = [];
+let paddleSays: (event: Record<string, unknown>) => void = () => {};
 const originalToken = process.env.NEXT_PUBLIC_PADDLE_CLIENT_TOKEN;
 before(() => {
   process.env.NEXT_PUBLIC_PADDLE_CLIENT_TOKEN = "test_isolated_checkout";
   mock.module("@paddle/paddle-js", {
     namedExports: {
-      CheckoutEventNames: { CHECKOUT_COMPLETED: "checkout.completed" },
-      initializePaddle: async () => ({
-        Checkout: { open: (options: CheckoutOpenOptions) => opened.push(options) },
-      }),
+      CheckoutEventNames: {
+        CHECKOUT_COMPLETED: "checkout.completed",
+        CHECKOUT_ERROR: "checkout.error",
+      },
+      initializePaddle: async (settings: { eventCallback: typeof paddleSays }) => {
+        paddleSays = settings.eventCallback;
+        return {
+          Checkout: { open: (options: CheckoutOpenOptions) => opened.push(options), close() {} },
+        };
+      },
     },
   });
 });
@@ -185,5 +192,31 @@ it("validates and opens a returned checkout when the optional account email neve
   } finally {
     fetchMock.mock.restore();
     await close();
+  }
+});
+
+it("passes on Paddle's unnamed refusal only while the form is opening", async () => {
+  const cleanUp = await render(() => null);
+  try {
+    const { openInlineTransactionCheckout } = await import("./paddle");
+    const heard: unknown[] = [];
+    const close = await openInlineTransactionCheckout({
+      transactionId,
+      customerEmail: "owner@example.test",
+      frameTarget: "frame",
+      isCurrent: () => true,
+      onEvent: (event) => heard.push(event.name),
+    });
+    paddleSays({ name: "checkout.ping.size" });
+    paddleSays({ name: "checkout.error", data: { transaction_id: "txn_other" } });
+    paddleSays({ name: "checkout.error", code: "validation" });
+    assert.deepEqual(heard, ["checkout.error"]);
+    // Once this payment's form is up, an unnamed error says nothing about it.
+    paddleSays({ name: "checkout.loaded", data: { transaction_id: transactionId } });
+    paddleSays({ name: "checkout.error", code: "validation" });
+    assert.deepEqual(heard, ["checkout.error", "checkout.loaded"]);
+    close?.();
+  } finally {
+    await cleanUp();
   }
 });

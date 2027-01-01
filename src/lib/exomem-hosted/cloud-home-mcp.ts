@@ -8,16 +8,16 @@
  * logged. The gateway's own lookup re-checks revocation, account blocks and
  * deletion when the token arrives (`findCloudOAuthAccessToken`).
  *
- * Home calls only the cell's public tools: the `settings` operations of
- * `inspect_memory` and `manage_memory`, the `read_instructions` activity and
+ * Home calls only the cell's public tools: `memory_settings`, the `read_instructions` activity and
  * `whats_new` sections, and one import's filing through `inspect_memory`
- * `imports.status` and `manage_memory` `imports.file`. A cell refuses a name it
- * does not list.
+ * `imports.status` and `manage_memory` `imports.file`. Home saves pasted text
+ * through `save_source`. A cell refuses a name it does not list.
  * The viewer reuses the same transport for three fixed read operations.
  * Browser callers never choose a tool, tenant, gateway or cell.
  */
 
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { createParser } from "eventsource-parser";
 import { z } from "zod";
 import {
@@ -26,6 +26,12 @@ import {
   filingWakeCall,
   type FilingView,
 } from "../exomem/cloud-filing-contract";
+import {
+  HOME_PASTE_MAX_BYTES,
+  homePasteInputIssue,
+  HomePasteWarnings,
+  type HomePasteOutcome,
+} from "../exomem/cloud-home-paste-contract";
 import { loadExomemCloudResource, type EnvironmentSource } from "./cloud-config";
 import {
   isReleaseVersion,
@@ -34,16 +40,19 @@ import {
   selectWhatsNew,
   type WhatsNewRelease,
 } from "./cloud-home-whats-new";
+import { homePasteMarkup } from "./cloud-home-paste-markup";
 import {
   assertPrincipalOwnsCloudCell,
   CloudPrincipalHasNoCellError,
   REQUIRED_CLOUD_SCOPES,
 } from "./cloud-oauth";
+import { SOURCE_PROVIDER } from "./source-connections";
 import { tenantLockEnabled } from "./tenant-lock-switch";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { ERROR_CODE_FORMAT } from "./error-code-format";
 import { ExomemHostedError, exomemErrors, safeErrorResponse } from "./errors";
 import { readBoundedBytes, readBoundedJsonRequest } from "./http";
+import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "./rate-limit";
 import { digestSecret, generateExternalToken, SensitiveSecret } from "./security";
 import {
   resolveExomemSession,
@@ -53,7 +62,15 @@ import {
 
 const CLOUD_HOME_TOKEN_TTL_SECONDS = 120;
 const CELL_CALL_TIMEOUT_MS = 5_000;
+// About three seconds in all, which outlasts the few reads that Home sends together.
+const TURN_WAITS_MS = [200, 300, 400, 500, 600, 700];
+// A Source save answers after its files commit, which takes longer than a read on a large vault.
+// Only the paste save waits this long; a slower answer is still "unknown" and is never retried.
+const CELL_SAVE_TIMEOUT_MS = 15_000;
 const MAX_CELL_ANSWER_BYTES = 256 * 1024;
+type CallLimits = { timeoutMs: number; maxBytes?: number };
+/** A person waits for a list or a search of their own memory, and a large one takes longer. */
+export const LIBRARY_LIMITS: CallLimits = { timeoutMs: 12_000, maxBytes: 1024 * 1024 };
 // MCP 2026-07-28 carries the protocol metadata in each request, so a stateless
 // call needs no `initialize` round trip first.
 const MCP_PROTOCOL_VERSION = "2026-07-28";
@@ -61,23 +78,19 @@ const HOME_CLIENT_INFO = { name: "exomem-cloud-home", version: "1" };
 // D2's Cloud scope pair: the gateway refuses a token without both.
 const HOME_SCOPES = [...REQUIRED_CLOUD_SCOPES];
 
-// The cell's closed enums for `configure_memory` (prominence levels, contexts
-// and the precedence step that decided a level).
+// The cell's closed enums for the involvement setting of `memory_settings`.
 const Level = z.enum(["off", "light", "balanced", "maximal"]);
 const Context = z.enum(["coding", "conversation"]);
-const LevelSource = z.enum([
-  "env",
-  "preference:context",
-  "preference",
-  "config",
-  "preference:unavailable",
-  "default",
-]);
-const ContextLevel = z.object({ level: Level, source: LevelSource });
-const ConfigureMemoryAnswer = z.object({
-  revision: z.string().min(1).max(128),
-  levels: z.object({ coding: ContextLevel, conversation: ContextLevel }),
+// `value` is the level of the context that `applies`; `other_context` holds the levels of the others.
+const InvolvementSetting = z.object({
+  name: z.literal("involvement"),
+  value: Level,
+  applies: Context,
+  other_context: z.partialRecord(Context, Level),
 });
+const MemorySettingsAnswer = z.object({ settings: z.array(z.unknown()) });
+const Levels = z.object({ coding: Level, conversation: Level });
+type Levels = z.infer<typeof Levels>;
 
 /**
  * The client families an activity event can name. This is the cell's closed
@@ -116,8 +129,18 @@ const ActivityAnswer = z.union([z.object({ activity: ActivityPayload }), Activit
 // One titled note. A cell lists each release's sentences in `notes`; a newer one adds
 // `items`, the same notes with a short title each. Home reads `items` when present.
 const WhatsNewItem = z
-  .object({ title: z.string().nullable(), text: z.string() })
-  .transform(({ title, text }) => ({ title: title?.trim() ? title : null, text }));
+  // `group` says what the change is about. An older image has none, and a newer one may name a group
+  // that Home does not know; neither may cost the owner the notes.
+  .object({
+    title: z.string().nullable(),
+    text: z.string(),
+    group: z.string().nullish().catch(null),
+  })
+  .transform(({ title, text, group }) => ({
+    title: title?.trim() ? title : null,
+    text,
+    ...(group && { group }),
+  }));
 
 // The cell's release notes: the running version and the newest 20 releases that
 // have notes, newest first. The strings are text for a person; Home renders them
@@ -177,12 +200,16 @@ export type CloudHomeLiveLevels = {
   state: "live";
   revision: string;
   writable: boolean;
-  locked_by: null | "read_only" | "operator";
-  levels: z.infer<typeof ConfigureMemoryAnswer>["levels"];
+  locked_by: null | "read_only";
+  levels: Record<CloudHomeContext, { level: CloudHomeLevel }>;
 };
 export type CloudHomeLevelsView = CloudHomeLiveLevels | CloudHomeUnavailable;
 export type CloudHomeActivityView =
-  | ({ state: "live" } & z.infer<typeof ActivityPayload>)
+  | ({
+      state: "live";
+      /** The memory also lists what the owner read in Home, and the events here leave that out. */
+      home_reads?: true;
+    } & z.infer<typeof ActivityPayload>)
   | CloudHomeUnavailable;
 /** The releases the owner has not dismissed, newest first; none when nothing qualifies. */
 export type CloudHomeWhatsNewView =
@@ -216,45 +243,87 @@ export type CloudHomeDependencies = {
 
 type BootstrapSection = "activity" | "whats_new";
 
-type LevelsTool = "inspect_memory" | "manage_memory";
-
 type HomeToolCall =
-  | { name: "inspect_memory"; arguments: { operation: "settings.inspect"; arguments: object } }
+  | {
+      name: "memory_settings";
+      arguments:
+        | Record<string, never>
+        | { change: { involvement: CloudHomeLevel }; context: CloudHomeContext }
+        | { reset: ["involvement"]; context: CloudHomeContext };
+    }
   | {
       name: "manage_memory";
-      arguments:
-        | {
-            operation: "settings.set";
-            arguments: {
-              prominence: CloudHomeLevel;
-              expected_revision: string;
-              context: CloudHomeContext;
-            };
-          }
-        | {
-            operation: "settings.clear";
-            arguments: { context: CloudHomeContext; expected_revision: string };
-          };
+      arguments: {
+        operation: "records.refresh_source";
+        arguments: { connection: { provider: typeof SOURCE_PROVIDER }; schedule: object };
+      };
     }
   | { name: "read_instructions"; arguments: { profile: "compact"; section: BootstrapSection } }
   | ReturnType<typeof filingStatusCall>
-  | ReturnType<typeof filingWakeCall>;
-
-// These names and argument shapes are the existing cell protocol, not a browser-selected proxy.
-export type CloudViewerToolCall =
-  | { name: "viewer_map"; arguments: { max_nodes: 200; max_edges: 400 } }
+  | ReturnType<typeof filingWakeCall>
   | {
-      name: "ask_memory";
+      name: "save_source";
       arguments: {
-        query: string;
-        limit: 20;
-        detail: "compact";
-        deep: false;
-        graph_enrich: false;
-        continuation?: string;
+        title: string;
+        content: string;
+        source_kind: "pasted-text";
+        detail: "full";
+        options: { slug: string };
+      };
+    };
+
+/** The filters that Library's views stand for (cloud-library.ts). */
+export type LibraryFilters = {
+  types?: string[];
+  tags?: string[];
+  file_types?: string[];
+  projects?: string[];
+  filters?: Record<string, unknown>;
+};
+
+export type CollectionFilter = { column: string; op: string; value?: unknown };
+
+// The tools that a memory server lists, with fixed arguments. It refuses every other name.
+export type CloudViewerToolCall =
+  | {
+      name: "inspect_memory";
+      arguments:
+        | { operation: "graph.map"; arguments: { max_nodes: 200; max_edges: 400 } }
+        | {
+            operation: "schema.inspect";
+            arguments: { subject: "note-types" | "entity-types"; limit: 64 };
+          }
+        | { operation: "records.describe"; arguments: { collection: string } };
+    }
+  | {
+      name: "query_records" | "query_plan_items";
+      arguments: {
+        collection?: string;
+        limit?: number;
+        filters?: CollectionFilter[];
+        sort_by?: string;
+        descending?: boolean;
+        more?: string;
+        options?: Record<string, unknown>;
       };
     }
-  | { name: "read_memory"; arguments: { path: string; links: true; include_raw: false } };
+  | {
+      name: "search_memory";
+      arguments: LibraryFilters & {
+        query: string;
+        limit: 20 | 25 | 100;
+        detail: "compact" | "full";
+        deep: false;
+        more?: string;
+        options: { graph_enrich: false };
+      };
+    }
+  | {
+      name: "read_page";
+      arguments:
+        | { page: string; part: "text"; options: { include_raw: false } }
+        | { page: "evermatter://map" | `evermatter://map/topic/${string}`; more?: string };
+    };
 
 export type CellAnswer =
   | { kind: "result"; value: unknown }
@@ -303,13 +372,27 @@ export async function servingCell(
       AND tenant.status NOT IN ('deletion_pending', 'deleted')
     LIMIT 1
   `;
-  const row = rows[0] as { cell_id: string; desired_state: string; ready: boolean; rekey_new_cell_id: string | null; rekey_retry_at: Date | null } | undefined;
+  const row = rows[0] as
+    | {
+        cell_id: string;
+        desired_state: string;
+        ready: boolean;
+        rekey_new_cell_id: string | null;
+        rekey_retry_at: Date | null;
+      }
+    | undefined;
   if (!row) return unavailable("CELL_NOT_READY");
   if (row.desired_state !== "running" && row.desired_state !== "read_only") {
     return unavailable("CELL_STOPPED");
   }
   if (!row.ready) return unavailable("CELL_NOT_READY");
-  return { state: "serving", cellId: row.cell_id, desiredState: row.desired_state, rekeyNewCellId: row.rekey_new_cell_id, rekeyRetryAt: row.rekey_retry_at };
+  return {
+    state: "serving",
+    cellId: row.cell_id,
+    desiredState: row.desired_state,
+    rekeyNewCellId: row.rekey_new_cell_id,
+    rekeyRetryAt: row.rekey_retry_at,
+  };
 }
 
 /** Why the mint wrote no token; Home shows each as unavailable, never as an error. */
@@ -554,11 +637,26 @@ async function readCellAnswer(
   return answer;
 }
 
+/**
+ * The gateway serves only a few calls of one app at a time and refuses the next with 429 before it
+ * reaches the cell, so the same call, a write too, goes out again until it gets its turn.
+ */
+async function inTurn(send: () => Promise<Response>): Promise<Response> {
+  for (const wait of TURN_WAITS_MS) {
+    const response = await send();
+    if (response.status !== 429) return response;
+    await response.body?.cancel();
+    await delay(wait + randomInt(100));
+  }
+  return send();
+}
+
 /** One stateless `tools/call` through the gateway, read through a schema. */
 async function callHomeTool(
   principal: CloudHomePrincipal,
   call: HomeToolCall | CloudViewerToolCall,
-  dependencies: CloudHomeDependencies
+  dependencies: CloudHomeDependencies,
+  { timeoutMs, maxBytes: room }: CallLimits = { timeoutMs: CELL_CALL_TIMEOUT_MS }
 ): Promise<CellAnswer> {
   const { mcpUrl, acceptedResources } = loadExomemCloudResource(dependencies.env);
   const minted = await mintHomeAccessToken(principal, mcpUrl, acceptedResources);
@@ -570,35 +668,37 @@ async function callHomeTool(
   const requestId = randomUUID();
   let response: Response;
   try {
-    response = await (dependencies.fetchCell ?? fetch)(mcpUrl, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token.reveal()}`,
-        "content-type": "application/json",
-        // A Streamable HTTP server refuses a POST that does not accept both answer formats (406).
-        accept: "application/json, text/event-stream",
-        "mcp-protocol-version": MCP_PROTOCOL_VERSION,
-        "mcp-method": "tools/call",
-        "mcp-name": call.name,
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: requestId,
-        method: "tools/call",
-        params: {
-          name: call.name,
-          arguments: call.arguments,
-          _meta: {
-            "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
-            "io.modelcontextprotocol/clientCapabilities": {},
-            "io.modelcontextprotocol/clientInfo": HOME_CLIENT_INFO,
-          },
+    response = await inTurn(() =>
+      (dependencies.fetchCell ?? fetch)(mcpUrl, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token.reveal()}`,
+          "content-type": "application/json",
+          // A Streamable HTTP server refuses a POST that does not accept both answer formats (406).
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": MCP_PROTOCOL_VERSION,
+          "mcp-method": "tools/call",
+          "mcp-name": call.name,
         },
-      }),
-      signal: AbortSignal.timeout(CELL_CALL_TIMEOUT_MS),
-      // The bearer goes to the configured gateway and nowhere a redirect points.
-      redirect: "error",
-    });
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: requestId,
+          method: "tools/call",
+          params: {
+            name: call.name,
+            arguments: call.arguments,
+            _meta: {
+              "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
+              "io.modelcontextprotocol/clientCapabilities": {},
+              "io.modelcontextprotocol/clientInfo": HOME_CLIENT_INFO,
+            },
+          },
+        }),
+        signal: AbortSignal.timeout(timeoutMs),
+        // The bearer goes to the configured gateway and nowhere a redirect points.
+        redirect: "error",
+      })
+    );
   } catch {
     logUnavailable(call.name, "CELL_UNREACHABLE", "transport");
     return { kind: "unavailable", view: unavailable("CELL_UNREACHABLE") };
@@ -608,9 +708,13 @@ async function callHomeTool(
   try {
     // Viewer content needs more room; an oversized answer remains unavailable, never truncated JSON.
     const maxBytes =
-      call.name === "viewer_map" || call.name === "read_memory"
+      room ??
+      (call.name === "read_page" ||
+      call.name === "query_records" ||
+      call.name === "query_plan_items" ||
+      (call.name === "inspect_memory" && call.arguments.operation === "graph.map")
         ? 1024 * 1024
-        : MAX_CELL_ANSWER_BYTES;
+        : MAX_CELL_ANSWER_BYTES);
     body = await readCellAnswer(response, maxBytes, requestId);
   } catch {
     body = undefined;
@@ -643,53 +747,127 @@ async function callHomeTool(
     return { kind: "unavailable", view: unavailable("CELL_OUTDATED") };
   }
   const value = answer.data.result.structuredContent;
-  const refusal = CellRefusal.safeParse(value);
-  if (refusal.success) return { kind: "refused", code: refusal.data.error.code };
-  return { kind: "result", value };
+  // A search puts its refusal where its answer stands, under `result`.
+  const refusal = z.union([CellRefusal, z.object({ result: CellRefusal })]).safeParse(value);
+  if (!refusal.success) return { kind: "result", value };
+  const { error } = "result" in refusal.data ? refusal.data.result : refusal.data;
+  return { kind: "refused", code: error.code };
+}
+
+// The connection and its schedule are stored. Every other outcome, such as `retry_later` from a cell
+// that was busy or could not look the connection up, stored nothing.
+const RefreshScheduled = z.object({ outcome: z.literal("scheduled") });
+/** A cell answers these while it takes no writes, as in a move. They pass, unlike a refusal of the source. */
+const CELL_TAKES_NO_WRITES = new Set([
+  "CLOUD_CELL_READ_ONLY",
+  "CLOUD_CELL_REKEYING",
+  "VAULT_READ_ONLY",
+]);
+
+/**
+ * Asks the person's cell to keep their source connection with a schedule that is due now. The cell
+ * answers before any fetch. The gateway adds the connection's identifier to this call.
+ */
+export async function startSourceRefresh(
+  principal: CloudHomePrincipal,
+  dependencies: CloudHomeDependencies = {}
+): Promise<{ kind: "started" | "waits" | "not_started" } | { kind: "refused"; code: string }> {
+  let answer: CellAnswer;
+  try {
+    const cell = await servingCell(principal);
+    if (cell.state !== "serving") {
+      return { kind: cell.reason === "CELL_STOPPED" ? "waits" : "not_started" };
+    }
+    if (cell.desiredState !== "running") return { kind: "waits" };
+    answer = await callHomeTool(
+      principal,
+      {
+        name: "manage_memory",
+        arguments: {
+          operation: "records.refresh_source",
+          arguments: { connection: { provider: SOURCE_PROVIDER }, schedule: {} },
+        },
+      },
+      dependencies,
+      { timeoutMs: CELL_SAVE_TIMEOUT_MS }
+    );
+  } catch {
+    // The connection is made by now, so a failure here only means that the fetch has not started.
+    logUnavailable("manage_memory", "SOURCE_REFRESH_NOT_SENT");
+    return { kind: "not_started" };
+  }
+  if (answer.kind === "unavailable") return { kind: "not_started" };
+  if (answer.kind === "refused") {
+    logUnavailable(
+      "manage_memory",
+      "SOURCE_REFRESH_REFUSED",
+      ERROR_CODE_FORMAT.test(answer.code) ? answer.code : "refused"
+    );
+    return CELL_TAKES_NO_WRITES.has(answer.code)
+      ? { kind: "waits" }
+      : { kind: "refused", code: answer.code };
+  }
+  return { kind: RefreshScheduled.safeParse(answer.value).success ? "started" : "not_started" };
 }
 
 /** Fixed viewer reads share Home's owner checks, token mint and gateway boundary. */
 export async function callCloudViewerTool(
   principal: CloudHomePrincipal,
   call: CloudViewerToolCall,
-  dependencies: CloudHomeDependencies = {}
+  dependencies: CloudHomeDependencies = {},
+  limits?: CallLimits
 ): Promise<CellAnswer> {
   const cell = await servingCell(principal);
   if (cell.state !== "serving") return { kind: "unavailable", view: cell };
-  return callHomeTool(principal, call, dependencies);
+  return callHomeTool(principal, call, dependencies, limits);
 }
 
-function liveLevels(
-  value: unknown,
-  desiredState: ServingCell["desiredState"]
-): CloudHomeLiveLevels | null {
-  const parsed = ConfigureMemoryAnswer.safeParse(value);
-  if (!parsed.success) return null;
-  const { revision, levels } = parsed.data;
-  // `env` is the cell's operator override, which refuses every other value.
-  const lockedBy =
-    desiredState === "read_only"
-      ? "read_only"
-      : levels.coding.source === "env" || levels.conversation.source === "env"
-        ? "operator"
-        : null;
-  return { state: "live", revision, writable: lockedBy === null, locked_by: lockedBy, levels };
+/** Both levels from a `memory_settings` reply, or null when it holds no readable involvement setting. */
+function involvementLevels(value: unknown): Levels | null {
+  const answer = MemorySettingsAnswer.safeParse(value);
+  if (!answer.success) return null;
+  for (const setting of answer.data.settings) {
+    const involvement = InvolvementSetting.safeParse(setting);
+    if (!involvement.success) continue;
+    const { applies, value: level, other_context } = involvement.data;
+    return Levels.safeParse({ ...other_context, [applies]: level }).data ?? null;
+  }
+  return null;
+}
+
+/**
+ * The cell keeps no revision for a caller without a session, so the shown levels name themselves.
+ * A write compares this name with the levels it finds.
+ */
+function levelsRevision({ coding, conversation }: Levels): string {
+  return `coding=${coding};conversation=${conversation}`;
 }
 
 function levelsFromAnswer(
-  tool: LevelsTool,
   answer: CellAnswer,
   desiredState: ServingCell["desiredState"]
 ): CloudHomeLevelsView {
   if (answer.kind === "result") {
-    const view = liveLevels(answer.value, desiredState);
-    if (view) return view;
-    logUnavailable(tool, "CELL_OUTDATED", "levels_shape");
+    const levels = involvementLevels(answer.value);
+    if (levels) {
+      const readOnly = desiredState === "read_only";
+      return {
+        state: "live",
+        revision: levelsRevision(levels),
+        writable: !readOnly,
+        locked_by: readOnly ? "read_only" : null,
+        levels: {
+          coding: { level: levels.coding },
+          conversation: { level: levels.conversation },
+        },
+      };
+    }
+    logUnavailable("memory_settings", "CELL_OUTDATED", "levels_shape");
     return unavailable("CELL_OUTDATED");
   }
   if (answer.kind === "refused") {
     logUnavailable(
-      tool,
+      "memory_settings",
       "CELL_UNREACHABLE",
       ERROR_CODE_FORMAT.test(answer.code) ? answer.code : "refused"
     );
@@ -706,13 +884,13 @@ async function readCloudHomeLevels(
   if (cell.state !== "serving") return cell;
   const answer = await callHomeTool(
     principal,
-    { name: "inspect_memory", arguments: { operation: "settings.inspect", arguments: {} } },
+    { name: "memory_settings", arguments: {} },
     dependencies
   );
-  return levelsFromAnswer("inspect_memory", answer, cell.desiredState);
+  return levelsFromAnswer(answer, cell.desiredState);
 }
 
-/** Sets (`level`) or clears (`null`) one context's level, compare-and-set on `expectedRevision`. */
+/** Sets (`level`) or clears (`null`) one context's level, unless the levels are no longer those of `expectedRevision`. */
 async function writeCloudHomeLevel(
   principal: CloudHomePrincipal,
   change: { context: CloudHomeContext; level: CloudHomeLevel | null; expectedRevision: string },
@@ -724,28 +902,23 @@ async function writeCloudHomeLevel(
     // The cell refuses every writer while read-only; asking would only spend a call.
     return {
       kind: "refused",
-      code: tenantLockEnabled() && cell.rekeyNewCellId ? "CLOUD_CELL_REKEYING" : "CLOUD_CELL_READ_ONLY",
+      code:
+        tenantLockEnabled() && cell.rekeyNewCellId ? "CLOUD_CELL_REKEYING" : "CLOUD_CELL_READ_ONLY",
       current: await readCloudHomeLevels(principal, dependencies),
     };
   }
+  const current = await readCloudHomeLevels(principal, dependencies);
+  if (current.state !== "live") return { kind: "unavailable", view: current };
+  if (current.revision !== change.expectedRevision)
+    return { kind: "refused", code: "PREFERENCE_CONFLICT", current };
   const answer = await callHomeTool(
     principal,
     {
-      name: "manage_memory",
+      name: "memory_settings",
       arguments:
         change.level === null
-          ? {
-              operation: "settings.clear",
-              arguments: { context: change.context, expected_revision: change.expectedRevision },
-            }
-          : {
-              operation: "settings.set",
-              arguments: {
-                prominence: change.level,
-                expected_revision: change.expectedRevision,
-                context: change.context,
-              },
-            },
+          ? { reset: ["involvement"], context: change.context }
+          : { change: { involvement: change.level }, context: change.context },
     },
     dependencies
   );
@@ -756,7 +929,7 @@ async function writeCloudHomeLevel(
       current: await readCloudHomeLevels(principal, dependencies),
     };
   }
-  const view = levelsFromAnswer("manage_memory", answer, cell.desiredState);
+  const view = levelsFromAnswer(answer, cell.desiredState);
   return view.state === "live" ? { kind: "written", view } : { kind: "unavailable", view };
 }
 
@@ -809,7 +982,31 @@ async function readCloudHomeActivity(
     },
     dependencies
   );
-  return read.state === "live" ? { state: "live", ...read.value } : read;
+  if (read.state !== "live") return read;
+  const own = await homeGrants(principal, read.value.events);
+  // What the owner reads in Home is not an app that recalls. What they save there is a save.
+  const events = read.value.events.filter(
+    ({ app_id, action }) => action !== "recalled" || !app_id || !own.has(app_id)
+  );
+  const left = events.length < read.value.events.length;
+  return { state: "live", ...read.value, events, ...(left && { home_reads: true as const }) };
+}
+
+/** Home's own logins among the apps that these events name. */
+async function homeGrants(
+  principal: CloudHomePrincipal,
+  events: readonly { app_id?: string | null }[]
+): Promise<ReadonlySet<string>> {
+  const named = [...new Set(events.flatMap(({ app_id }) => app_id ?? []))];
+  if (named.length === 0) return new Set();
+  const { rows } = await executeExomemSql`
+    SELECT oauth_grant.id FROM exomem_oauth_grants AS oauth_grant
+    JOIN exomem_oauth_clients AS client ON client.id = oauth_grant.client_id
+    WHERE oauth_grant.tenant_id = ${principal.tenantId}::uuid
+      AND client.admission_mode = 'first_party'
+      AND oauth_grant.id = ANY(${named}::uuid[])
+  `;
+  return new Set((rows as { id: string }[]).map(({ id }) => id));
 }
 
 /**
@@ -909,11 +1106,11 @@ const LevelChangeBody = z.strictObject({
   expected_revision: z.string().min(1).max(128),
 });
 
-function respond(body: unknown, status = 200): Response {
+export function respond(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: HOME_HEADERS });
 }
 
-function errorResponse(error: unknown): Response {
+export function errorResponse(error: unknown): Response {
   const response = safeErrorResponse(error);
   for (const [name, value] of Object.entries(HOME_HEADERS)) response.headers.set(name, value);
   return response;
@@ -1003,6 +1200,135 @@ export async function handleCloudHomeFilingRequest(
     const parsed = ImportId.safeParse(importId);
     if (!parsed.success) throw exomemErrors.invalidRequest();
     return respond(await cloudHomeFiling(session, parsed.data, wake, dependencies));
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+const PasteBody = z.strictObject({ text: z.string().max(HOME_PASTE_MAX_BYTES) });
+// The writer's full detail carries canonical custody separately from graph sync.
+const PastedSourceReceipt = z.object({
+  id: z.string().min(1).max(128),
+  capture_outcome: z.literal("reused").optional(),
+  warnings: HomePasteWarnings.optional().catch(undefined),
+  source_projection: z.unknown().optional(),
+  diagnostics: z.object({
+    operational: z.object({
+      ok: z.literal(true),
+      terminal: z.literal(true),
+      state: z.enum(["committed", "settled"]),
+      mutated: z.boolean(),
+      receipt_id: z.string().min(1).max(128),
+      path: z.string().startsWith("Knowledge Base/Sources/").endsWith(".md"),
+      warnings_count: z.number().int().nonnegative(),
+    }),
+  }),
+});
+
+// Only a refused token mint comes before the call. The gateway's CELL_NOT_READY also covers a
+// connection lost after the request was written, and a cell refusal can carry an uncertain
+// outcome, so both stay unknown.
+const PASTE_NOT_SENT: ReadonlySet<CloudHomeUnavailableReason> = new Set([
+  "HOME_CLIENT_DISABLED",
+  "ACCOUNT_ACCESS_CLOSED",
+]);
+
+/** What the writer took out of the text. Its other notes about a save are for assistants. */
+const TAKEN_OUT = /^Removed .+ before saving\./;
+
+function pasteOutcome(answer: CellAnswer): HomePasteOutcome {
+  if (answer.kind === "unavailable" && PASTE_NOT_SENT.has(answer.view.reason)) {
+    return { state: "unavailable" };
+  }
+  if (answer.kind !== "result") return { state: "unknown" };
+  const receipt = PastedSourceReceipt.safeParse(answer.value);
+  if (!receipt.success || receipt.data.source_projection !== undefined) return { state: "unknown" };
+  const { state, mutated, warnings_count } = receipt.data.diagnostics.operational;
+  const sent = receipt.data.warnings ?? [];
+  const warnings = sent
+    .filter((warning) => TAKEN_OUT.test(warning))
+    .map((warning) => warning.replace("Tell the person; the", "The"));
+  // A note that did not arrive may be one of those, so it still counts.
+  const missing = Math.max(0, warnings_count - sent.length);
+  const warningSummary = { warnings, warningCount: warnings.length + missing };
+  if (state === "committed" && mutated && receipt.data.capture_outcome === undefined) {
+    return { state: "saved", ...warningSummary };
+  }
+  if (state === "settled" && !mutated && receipt.data.capture_outcome === "reused") {
+    return { state: "already_saved", ...warningSummary };
+  }
+  return { state: "unknown" };
+}
+
+/** `POST /api/exomem/cloud/home/paste`: store one piece of text on the owner's cell. */
+export async function handleCloudHomePasteRequest(
+  request: Request,
+  dependencies: CloudHomeDependencies = {}
+): Promise<Response> {
+  try {
+    if (!cloudHomeChannelEnabled(dependencies.env)) throw homeChannelOff();
+    const session = await resolveExomemSession(request);
+    validateMutationRequest(request, session);
+    if (session.reviewerCredentialId) throw exomemErrors.entitlementDenied();
+    // JSON can encode one ASCII character as six bytes, plus the object wrapper.
+    const parsed = PasteBody.safeParse(
+      await readBoundedJsonRequest(request, HOME_PASTE_MAX_BYTES * 6 + 64)
+    );
+    if (!parsed.success) throw exomemErrors.invalidRequest();
+    const issue = homePasteInputIssue(parsed.data.text);
+    if (issue && issue !== "markup") throw exomemErrors.invalidRequest();
+    const cell = await servingCell(session);
+    if (cell.state !== "serving" || cell.desiredState !== "running") {
+      return respond({ state: "unavailable" } satisfies HomePasteOutcome);
+    }
+    if (!(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.ownerHomePasteTenant, session.tenantId))) {
+      throw exomemErrors.rateLimited();
+    }
+    // The Source writer strips outer whitespace. Check and send the body it renders.
+    const text = parsed.data.text.trim();
+    const markup = issue === "markup" ? "markup" : await homePasteMarkup(text);
+    if (markup === "busy") throw exomemErrors.rateLimited();
+    if (markup === "unavailable") {
+      logUnavailable("save_source", "HOME_PASTE_CHECK_UNAVAILABLE");
+      throw new ExomemHostedError({
+        code: "HOME_PASTE_CHECK_UNAVAILABLE",
+        status: 503,
+        message: "the paste check is unavailable",
+        retryable: true,
+      });
+    }
+    if (markup === "markup") {
+      throw new ExomemHostedError({
+        code: "HOME_PASTE_MARKUP_UNSUPPORTED",
+        status: 400,
+        message: "this paste contains a web address or HTML",
+      });
+    }
+    if (markup === "too_complex") {
+      throw new ExomemHostedError({
+        code: "HOME_PASTE_TOO_COMPLEX",
+        status: 400,
+        message: "this paste is too complex to check",
+      });
+    }
+    const answer = await callHomeTool(
+      session,
+      {
+        name: "save_source",
+        // The route chooses the kind used by the Source registry. The text is never a title or path.
+        arguments: {
+          title: "Pasted text",
+          source_kind: "pasted-text",
+          content: text,
+          detail: "full",
+          // A fixed title does not need a same-day collision search.
+          options: { slug: `paste-${randomUUID()}` },
+        },
+      },
+      dependencies,
+      { timeoutMs: CELL_SAVE_TIMEOUT_MS }
+    );
+    return respond(pasteOutcome(answer));
   } catch (error) {
     return errorResponse(error);
   }

@@ -18,7 +18,7 @@ import { statusPageUrl } from "@/lib/exomem-hosted/status-page-url";
 import { passkeyAvailability } from "../_factors/availability";
 import { CHECKOUT_RETURN_PARAM } from "@/lib/paddle-transaction-id";
 import SetupClient, { type SetupFacts } from "./setup-client";
-import { setupScreen } from "./setup-screen";
+import { belongsOnHome, setupScreen } from "./setup-screen";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -29,7 +29,10 @@ export const metadata: Metadata = {
   referrer: "no-referrer",
 };
 
-async function setupFacts(sessionCookie: string | undefined): Promise<SetupFacts | null> {
+async function setupFacts(
+  sessionCookie: string | undefined,
+  returnedTransactionId: string | undefined
+): Promise<SetupFacts | "home" | null> {
   const digest = sessionCookie ? tokenDigest(sessionCookie) : null;
   if (!digest) return null;
   const session = await findExomemSessionByDigest(digest);
@@ -41,6 +44,7 @@ async function setupFacts(sessionCookie: string | undefined): Promise<SetupFacts
   ]);
   const screen = setupScreen(account.step, status.state);
   if (!screen) return null;
+  if (belongsOnHome(screen, status, returnedTransactionId !== undefined)) return "home";
   return {
     screen,
     email: account.email,
@@ -62,6 +66,7 @@ async function setupFacts(sessionCookie: string | undefined): Promise<SetupFacts
     exportOffered: cloudExportsEnabled(),
     checkoutAvailable: billing.checkoutAvailable,
     paidPlan: account.plan.source === "paddle",
+    returnedTransactionId,
   };
 }
 
@@ -72,12 +77,14 @@ export default async function SetupPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const cookieStore = await cookies();
-  const facts = await setupFacts(
-    renamedValue(SESSION_COOKIE, (name) => cookieStore.get(name)?.value) ?? undefined
-  );
-  if (!facts) redirect(appPagePathOn((await headers()).get("host"), "/exomem/sign-in"));
   const query = await searchParams;
   const returned = query._ptxn ?? query[CHECKOUT_RETURN_PARAM];
-  if (typeof returned === "string") facts.returnedTransactionId = returned;
+  const facts = await setupFacts(
+    renamedValue(SESSION_COOKIE, (name) => cookieStore.get(name)?.value) ?? undefined,
+    typeof returned === "string" ? returned : undefined
+  );
+  const host = (await headers()).get("host");
+  if (!facts) redirect(appPagePathOn(host, "/exomem/sign-in"));
+  if (facts === "home") redirect(appPagePathOn(host, "/exomem/home"));
   return <SetupClient facts={facts} statusPageUrl={statusPageUrl()} />;
 }

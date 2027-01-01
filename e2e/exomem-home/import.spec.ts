@@ -12,7 +12,7 @@ test("Home offers imports only while the cell permits starting one", async ({ pa
   const owner = await createOwner();
   await signIn(context, owner);
   await page.goto("/exomem/home");
-  const start = page.getByRole("button", { name: "Add files…", exact: true });
+  const start = page.getByRole("button", { name: "Add text or files", exact: true });
   await expect(start).toBeVisible();
 
   // These are C5's two retained cell states that refuse new imports.
@@ -26,7 +26,7 @@ test("Home offers imports only while the cell permits starting one", async ({ pa
     );
     await page.reload();
     await status;
-    await expect(page.getByRole("heading", { name: "Your data", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Apps", exact: true })).toBeVisible();
     await expect(start).toHaveCount(0);
   }
 
@@ -36,7 +36,7 @@ test("Home offers imports only while the cell permits starting one", async ({ pa
     [owner.cellId]
   );
   await page.reload();
-  await expect(start).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add files", exact: true })).toBeVisible();
 });
 
 test("an open import remains cancellable when billing stops new uploads", async ({
@@ -50,7 +50,7 @@ test("an open import remains cancellable when billing stops new uploads", async 
     await signIn(context, owner);
     await page.clock.install();
     await page.goto("/exomem/home");
-    await page.getByRole("button", { name: "Add files…", exact: true }).click();
+    await page.getByRole("button", { name: "Add text or files", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Folder to add").setInputFiles(folder);
     const created = page.waitForResponse(
@@ -81,7 +81,7 @@ test("an open import remains cancellable when billing stops new uploads", async 
     await expect(dialog.getByRole("button", { name: "Resume upload" })).toHaveCount(0);
     await expect(dialog.getByRole("button", { name: "Cancel import", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Status…", exact: true }).click();
+    await page.getByRole("button", { name: "Status of your upload", exact: true }).click();
     await dialog.getByRole("button", { name: "Cancel import", exact: true }).click();
     await expect(dialog.getByText("Cancellation requested.", { exact: false })).toBeVisible();
     const stored = await pool.query(
@@ -90,7 +90,7 @@ test("an open import remains cancellable when billing stops new uploads", async 
     );
     expect(stored.rows[0].requested_state).toBe("cancelled");
     await page.reload();
-    await page.getByRole("button", { name: "Status…", exact: true }).click();
+    await page.getByRole("button", { name: "Status of your upload", exact: true }).click();
     await expect(
       page.getByRole("dialog").getByText("Cancellation requested.", { exact: false })
     ).toBeVisible();
@@ -130,7 +130,7 @@ test("Home encrypts the selected folder, stages it and preserves observed status
     });
     await signIn(context, owner);
     await page.goto("/exomem/home");
-    await page.getByRole("button", { name: "Add files…", exact: true }).click();
+    await page.getByRole("button", { name: "Add text or files", exact: true }).click();
     const dialog = page.getByRole("dialog");
     const folderPicker = dialog.getByRole("button", { name: "Choose a folder", exact: true });
     await expect(folderPicker).toBeVisible();
@@ -216,7 +216,7 @@ test("Home encrypts the selected folder, stages it and preserves observed status
       [operation.import_id]
     );
     await page.reload();
-    await page.getByRole("button", { name: "Add files…", exact: true }).click();
+    await page.getByRole("button", { name: "Add text or files", exact: true }).click();
     await expect(
       page.getByRole("dialog").getByText("Files staged.", { exact: false })
     ).toBeVisible();
@@ -299,7 +299,7 @@ test("local ciphertext cleanup failure does not block cancellation or reuse a te
     });
     await signIn(context, owner);
     await page.goto("/exomem/home");
-    await page.getByRole("button", { name: "Add files…", exact: true }).click();
+    await page.getByRole("button", { name: "Add text or files", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Folder to add").setInputFiles(folder);
     const created = page.waitForResponse(
@@ -365,4 +365,77 @@ test("local ciphertext cleanup failure does not block cancellation or reuse a te
     await page.close();
     await rm(folder, { recursive: true, force: true });
   }
+});
+
+test("the same upload continues while the owner uses the account panel", async ({
+  page,
+  context,
+}) => {
+  const owner = await createOwner();
+  const recipient = await identityToRecipient(await generateIdentity());
+  await context.route("https://storage.example.test/**", (route) =>
+    route.fulfill({
+      status: 200,
+      headers: {
+        "access-control-allow-origin": homeE2eEnvironment().baseUrl,
+        "access-control-allow-methods": "PUT, OPTIONS",
+        "access-control-allow-headers": "content-type",
+        "access-control-expose-headers": "etag",
+        etag: '"synthetic-import-part"',
+      },
+      body: "",
+    })
+  );
+  await signIn(context, owner);
+  await page.goto("/exomem/home/settings");
+  const add = page.getByRole("button", { name: /^Add text or files/ });
+  const dialog = page.getByRole("dialog");
+  await add.click();
+  await dialog.getByLabel("Files to add").setInputFiles({
+    name: "note.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("A synthetic note."),
+  });
+  const imports = "/api/evermatter/cloud/imports";
+  const created = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === imports && response.request().method() === "POST"
+  );
+  await dialog.getByRole("button", { name: "Encrypt and upload" }).click();
+  const { import_id: id } = (await (await created).json()).import;
+  const prepared = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === `${imports}/${id}/prepare-upload`
+  );
+  await pool.query(
+    "UPDATE exomem_cloud_imports SET recipient=$2,observed_state='key_ready',updated_at=now() WHERE import_id=$1",
+    [id, recipient]
+  );
+  const transport = (await (await prepared).json()).import;
+  await expect(dialog.getByText("Waiting for the upload links…")).toBeVisible();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: /^Email/ }).click();
+  await expect(dialog.getByLabel("New email")).toBeVisible();
+
+  // Release the part only while another dialog has the focus.
+  const completed = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === `${imports}/${id}/complete`
+  );
+  await pool.query(
+    "UPDATE exomem_cloud_imports SET upload_id='synthetic-background-upload',part_urls=$2::jsonb,urls_expire_at=now()+interval '1 hour',updated_at=now() WHERE import_id=$1",
+    [
+      id,
+      JSON.stringify([
+        {
+          part_number: 1,
+          url: "https://storage.example.test/background",
+          part_size_bytes: transport.ciphertext_bytes,
+        },
+      ]),
+    ]
+  );
+  expect((await completed).ok()).toBe(true);
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.getByText("Uploaded · checking the files")).toBeVisible();
+  await add.click();
+  await expect(dialog.getByText("Encrypted upload accepted.", { exact: false })).toBeVisible();
 });

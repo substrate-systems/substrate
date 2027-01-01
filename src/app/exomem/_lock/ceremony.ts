@@ -1,6 +1,7 @@
 /**
- * The browser half of decision 10's ceremony proof for the tenant-lock operations. The table, the
- * argument hash and the signed bytes come from the shared contract module the server also imports.
+ * The browser half of decision 10's ceremony proof: the tenant-lock operations and the sign-in
+ * changes Home gates under the lock. The table, the argument hash and the signed bytes come from
+ * the shared contract module the server also imports.
  */
 
 import { signAsync } from "@noble/ed25519";
@@ -8,6 +9,7 @@ import {
   ceremonyArgumentHash as sharedArgumentHash,
   ceremonyProofMessage as sharedProofMessage,
   type CeremonyArguments,
+  type CeremonyOperation,
   type CeremonyProof,
   type IssuedCeremonyOperation,
   type LockCeremonyOperation,
@@ -20,8 +22,11 @@ export type { LockCeremonyOperation };
 /** The lock rows whose one-use challenge the browser picks itself (the table's `chosen` rows). */
 export type ChosenLockOperation = Exclude<LockCeremonyOperation, IssuedCeremonyOperation>;
 
+/** Every row whose challenge the browser picks: the lock's and the sign-in factor removals'. */
+type ChosenCeremonyOperation = Exclude<CeremonyOperation, IssuedCeremonyOperation>;
+
 /** SHA-256, lowercase hex, of the RFC 8785 JSON text of the operation's canonical arguments. */
-export function ceremonyArgumentHash<O extends LockCeremonyOperation>(
+export function ceremonyArgumentHash<O extends CeremonyOperation>(
   operation: O,
   args: CeremonyArguments[O]
 ): string {
@@ -30,7 +35,7 @@ export function ceremonyArgumentHash<O extends LockCeremonyOperation>(
 
 /** The exact bytes an Ed25519 ceremony proof signs. */
 export function ceremonyProofMessage(input: {
-  operation: LockCeremonyOperation;
+  operation: CeremonyOperation;
   argumentHash: string;
   cellId: string;
   sessionId: string;
@@ -54,7 +59,7 @@ export function ceremonyProofMessage(input: {
  * `now` is the issue time in the server's seconds: pass `serverSeconds(status)`, never the device
  * clock, which the server refuses when it runs over 60 seconds fast.
  */
-export async function signCeremonyProof<O extends LockCeremonyOperation>(input: {
+export async function signCeremonyProof<O extends CeremonyOperation>(input: {
   operation: O;
   arguments: CeremonyArguments[O];
   cellId: string;
@@ -90,7 +95,7 @@ export function serverSeconds(clock: Pick<LockStatus, "serverNow" | "readAt">): 
 }
 
 /** Signs a `chosen` operation over a fresh challenge of 32 random bytes, which the server records once. */
-export function signChosenCeremonyProof<O extends ChosenLockOperation>(input: {
+export function signChosenCeremonyProof<O extends ChosenCeremonyOperation>(input: {
   operation: O;
   arguments: CeremonyArguments[O];
   cellId: string;

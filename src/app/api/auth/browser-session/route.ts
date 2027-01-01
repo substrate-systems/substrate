@@ -17,8 +17,11 @@ export const dynamic = 'force-dynamic';
 // in the system browser. See hosted-backup-contract.md §5.
 export async function POST(req: NextRequest) {
   try {
-    const { userId } = await requireAuth(req);
-    const { sessionToken, accountUrl } = await mintBrowserSession(userId);
+    const { userId, recoveryGeneration } = await requireAuth(req);
+    const { sessionToken, accountUrl } = await mintBrowserSession(
+      userId,
+      recoveryGeneration,
+    );
     const body: BrowserSessionResponse = { sessionToken, accountUrl };
     return jsonWithApiVersion(body, 200);
   } catch (err) {

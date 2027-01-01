@@ -20,6 +20,8 @@ import {
   handleCloudHomeLiveRequest,
   handleCloudHomeWhatsNewRequest,
 } from "../cloud-home-mcp";
+import { handleCloudCollectionsRequest } from "../cloud-collections";
+import { cloudLibraryReleased, handleCloudLibraryRequest } from "../cloud-library";
 import { handleCloudViewerRequest } from "../cloud-viewer";
 import { findCloudOAuthAccessToken, resolveApprovedCloudOAuthClient } from "../cloud-oauth";
 import { getOwnerCloudHomeStatus } from "../cloud-status";
@@ -50,10 +52,25 @@ const ENV = {
   EXOMEM_CLOUD_EXPORTS_ENABLED: "true",
   EXOMEM_CLOUD_EXPORT_STAGING_ENDPOINT: "https://objects.example.test",
 };
-const LEVELS = {
-  coding: { level: "balanced", source: "default" },
-  conversation: { level: "balanced", source: "default" },
-};
+/**
+ * The parts of a real `memory_settings` reply that Home reads, in the shape that a cell of
+ * v0.262.0 gives a caller it answers in the conversation context.
+ */
+const memorySettings = (levels: { coding: string; conversation: string }) => ({
+  settings: [
+    {
+      name: "involvement",
+      value: levels.conversation,
+      meaning: "text",
+      choices: { off: "text", light: "text", balanced: "text", maximal: "text" },
+      applies: "conversation",
+      other_context: { coding: levels.coding },
+    },
+    { name: "notices", value: {}, applies: "every context" },
+  ],
+});
+const SETTINGS = memorySettings({ coding: "balanced", conversation: "balanced" });
+const REVISION = "coding=balanced;conversation=balanced";
 // The pool that production code runs on: the suite's own, or the web app role's.
 let flowPool: Pool;
 let pool: Pool;
@@ -191,7 +208,7 @@ type CellRelease = {
   version: string;
   released_on: string;
   notes: string[];
-  items?: { title: string | null; text: string }[];
+  items?: { title: string | null; text: string; group?: string | null }[];
 };
 
 /** A cell that runs `version` and serves `releases` for the `whats_new` section. */
@@ -782,7 +799,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
     it("mints a token that the gateway routes only to the session's own cell, for 120 seconds", async () => {
       const alice = await owner();
       const bob = await owner();
-      const cell = fakeCell(() => ({ revision: "r1", levels: LEVELS }));
+      const cell = fakeCell(() => SETTINGS);
 
       assert.equal((await getLevels(alice, cell.fetchCell)).status, 200);
       assert.equal((await getLevels(bob, cell.fetchCell)).status, 200);
@@ -812,7 +829,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
 
     it("records the Home family once and the access token of each mint", async () => {
       const alice = await owner();
-      const cell = fakeCell(() => ({ revision: "r1", levels: LEVELS }));
+      const cell = fakeCell(() => SETTINGS);
       const recorded = async () =>
         (
           await pool.query(
@@ -836,7 +853,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
     it("lets the gateway refuse a Home token minted before an account block or a started deletion", async () => {
       const blocked = await owner();
       const deleting = await owner();
-      const cell = fakeCell(() => ({ revision: "r1", levels: LEVELS }));
+      const cell = fakeCell(() => SETTINGS);
       await getLevels(blocked, cell.fetchCell);
       await getLevels(deleting, cell.fetchCell);
       const [blockedCall, deletingCall] = cell.calls;
@@ -881,7 +898,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
          FROM exomem_oauth_clients WHERE admission_mode = 'first_party' RETURNING id`,
         [alice.userId, alice.tenantId, RESOURCE, credential.rows[0].id]
       );
-      const cell = fakeCell(() => ({ revision: "r1", levels: LEVELS }));
+      const cell = fakeCell(() => SETTINGS);
 
       assert.equal((await getLevels(alice, cell.fetchCell)).status, 200);
       assert.equal(cell.calls[0]!.routedCellId, alice.cellId);
@@ -946,7 +963,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         accessIssuedSecondsAgo: 60,
       });
       assert.ok(await findCloudOAuthAccessToken(digestSecret(liveLineage.access), [RESOURCE]));
-      const cell = fakeCell(() => ({ revision: "r1", levels: LEVELS }));
+      const cell = fakeCell(() => SETTINGS);
 
       assert.equal((await getLevels(refreshable, cell.fetchCell)).status, 200);
       assert.equal((await getLevels(live, cell.fetchCell)).status, 200);
@@ -1091,57 +1108,85 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.equal(minted.rows[0].tokens, 0);
     });
 
-    it("writes a level with the revision it read, and answers a stale revision with the current levels", async () => {
+    it("writes a level over the levels it read, and answers a stale revision with the current levels", async () => {
       const alice = await owner();
-      let stored = { revision: "r1", conversation: "balanced" };
+      const stored = { coding: "off", conversation: "balanced" };
       const cell = fakeCell((call) => {
-        const { operation, arguments: args } = call.arguments as {
-          operation: string;
-          arguments: Record<string, string>;
+        const { change, reset, context } = call.arguments as {
+          change?: { involvement: string };
+          reset?: string[];
+          context?: keyof typeof stored;
         };
-        if (operation === "settings.set") {
-          if (args.expected_revision !== stored.revision) {
-            // The public door's refusal envelope carries no `success` field.
-            return { error: { code: "PREFERENCE_CONFLICT", message: "Preference changed." } };
-          }
-          stored = { revision: "r2", conversation: args.prominence! };
-        }
-        return {
-          revision: stored.revision,
-          levels: {
-            ...LEVELS,
-            conversation: { level: stored.conversation, source: "preference:context" },
-          },
-        };
+        if (change) stored[context!] = change.involvement;
+        if (reset) stored[context!] = "maximal";
+        return memorySettings(stored);
+      });
+      const shown = await json(await getLevels(alice, cell.fetchCell));
+      assert.deepEqual(shown, {
+        state: "live",
+        revision: "coding=off;conversation=balanced",
+        writable: true,
+        locked_by: null,
+        levels: { coding: { level: "off" }, conversation: { level: "balanced" } },
       });
 
       const written = await putLevel(alice, cell.fetchCell, {
         context: "conversation",
         level: "light",
-        expected_revision: "r1",
+        expected_revision: shown.revision,
       });
       assert.equal(written.status, 200);
       const view = await json(written);
-      assert.equal(view.revision, "r2");
-      assert.deepEqual((view.levels as typeof LEVELS).conversation, {
-        level: "light",
-        source: "preference:context",
-      });
-      assert.equal(cell.calls[0]!.tool, "manage_memory");
-      assert.deepEqual(cell.calls[0]!.arguments, {
-        operation: "settings.set",
-        arguments: { prominence: "light", expected_revision: "r1", context: "conversation" },
-      });
+      assert.equal(view.revision, "coding=off;conversation=light");
+      assert.deepEqual(view.levels, { coding: { level: "off" }, conversation: { level: "light" } });
+      assert.deepEqual(
+        cell.calls.map((call) => [call.tool, call.arguments]),
+        [
+          ["memory_settings", {}],
+          ["memory_settings", {}],
+          ["memory_settings", { change: { involvement: "light" }, context: "conversation" }],
+        ]
+      );
 
       const stale = await putLevel(alice, cell.fetchCell, {
         context: "conversation",
         level: "off",
-        expected_revision: "r1",
+        expected_revision: shown.revision,
       });
       assert.equal(stale.status, 409);
       const refusal = await json(stale);
       assert.equal((refusal.error as { code: string }).code, "PREFERENCE_CONFLICT");
-      assert.equal((refusal.current as { revision: string }).revision, "r2");
+      assert.equal((refusal.current as { revision: string }).revision, view.revision);
+      assert.equal(stored.conversation, "light", "a stale write changes nothing");
+
+      const cleared = await putLevel(alice, cell.fetchCell, {
+        context: "conversation",
+        level: null,
+        expected_revision: view.revision,
+      });
+      assert.equal(cleared.status, 200);
+      assert.deepEqual(cell.calls.at(-1)!.arguments, {
+        reset: ["involvement"],
+        context: "conversation",
+      });
+    });
+
+    it("reads the levels also when the cell answers in the coding context", async () => {
+      const alice = await owner();
+      const cell = fakeCell(() => ({
+        settings: [
+          {
+            name: "involvement",
+            value: "light",
+            applies: "coding",
+            other_context: { conversation: "maximal" },
+          },
+        ],
+      }));
+      assert.deepEqual((await json(await getLevels(alice, cell.fetchCell))).levels, {
+        coding: { level: "light" },
+        conversation: { level: "maximal" },
+      });
     });
 
     it("reads the cell's answer from an event stream, the way the cell's transport sends it", async () => {
@@ -1153,7 +1198,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
           id,
           result: {
             isError: false,
-            structuredContent: { revision: "r7", levels: LEVELS },
+            structuredContent: SETTINGS,
             content: [],
           },
         };
@@ -1172,12 +1217,12 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
 
       const shown = await json(await getLevels(alice, cell.fetchCell));
       assert.equal(shown.state, "live");
-      assert.equal(shown.revision, "r7");
+      assert.equal(shown.revision, REVISION);
     });
 
     it("refuses a level write on a read-only cell before calling the cell, and shows the switch locked", async () => {
       const alice = await owner({ desired: "read_only" });
-      const cell = fakeCell(() => ({ revision: "r1", levels: LEVELS }));
+      const cell = fakeCell(() => SETTINGS);
 
       const shown = await json(await getLevels(alice, cell.fetchCell));
       assert.equal(shown.writable, false);
@@ -1185,42 +1230,33 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       const refused = await putLevel(alice, cell.fetchCell, {
         context: "coding",
         level: null,
-        expected_revision: "r1",
+        expected_revision: REVISION,
       });
       assert.equal(refused.status, 409);
       assert.equal(((await json(refused)).error as { code: string }).code, "CLOUD_CELL_READ_ONLY");
       assert.equal(
-        cell.calls.some((call) => call.tool !== "inspect_memory"),
+        cell.calls.some((call) => Object.keys(call.arguments as object).length > 0),
         false,
         "a read-only cell receives no level write"
       );
     });
 
-    it("shows an operator override as locked and passes its refusal on as 409", async () => {
+    it("passes the refusal of an operator override on as 409, with the levels in use", async () => {
       const alice = await owner();
       const cell = fakeCell((call) =>
-        call.tool === "manage_memory"
+        "change" in (call.arguments as object)
           ? { error: { code: "PREFERENCE_OPERATOR_OVERRIDE" } }
-          : {
-              revision: "r1",
-              levels: {
-                coding: { level: "off", source: "env" },
-                conversation: { level: "off", source: "env" },
-              },
-            }
+          : SETTINGS
       );
-      const shown = await json(await getLevels(alice, cell.fetchCell));
-      assert.equal(shown.locked_by, "operator");
       const refused = await putLevel(alice, cell.fetchCell, {
         context: "coding",
         level: "maximal",
-        expected_revision: "r1",
+        expected_revision: REVISION,
       });
       assert.equal(refused.status, 409);
-      assert.equal(
-        ((await json(refused)).error as { code: string }).code,
-        "PREFERENCE_OPERATOR_OVERRIDE"
-      );
+      const refusal = await json(refused);
+      assert.equal((refusal.error as { code: string }).code, "PREFERENCE_OPERATOR_OVERRIDE");
+      assert.equal((refusal.current as { revision: string }).revision, REVISION);
     });
 
     it("passes only content-free activity and valid actor IDs, and keeps a zero note count", async () => {
@@ -1278,6 +1314,55 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.deepEqual(cell.calls[0]!.arguments, { profile: "compact", section: "activity" });
     });
 
+    it("leaves the owner's own reading in Home out of what the apps did", async () => {
+      const alice = await owner();
+      let events: unknown[] = [];
+      const live = async () => {
+        const cell = fakeCell(() => ({
+          section: "activity",
+          activity: {
+            since: "2026-10-12T08:00:00Z",
+            as_of: "2026-10-12T09:00:00Z",
+            note_count: 3,
+            events,
+          },
+        }));
+        const response = await handleCloudHomeLiveRequest(
+          browserRequest(alice, "GET", "/api/exomem/cloud/home/live"),
+          { fetchCell: cell.fetchCell, env: ENV }
+        );
+        return (await json(response)) as {
+          events: { app_id: string; action: string }[];
+          home_reads?: boolean;
+        };
+      };
+      // Home's first call makes its own login; the memory server names that one in its events.
+      assert.equal((await live()).home_reads, undefined);
+      const { rows } = await pool.query("SELECT id FROM exomem_oauth_grants WHERE tenant_id = $1", [
+        alice.tenantId,
+      ]);
+      assert.equal(rows.length, 1);
+      const another = "00000000-0000-4000-8000-000000000001";
+      events = [rows[0].id, another].map((app_id) => ({
+        app_id,
+        client: "other",
+        action: "recalled",
+        items: 25,
+        at: "2026-10-12T08:59:30Z",
+      }));
+      // What the owner saves in Home stays: Overview names the last save from this list.
+      events.push({ ...(events[0] as object), action: "saved", items: 1 });
+      const answer = await live();
+      assert.deepEqual(
+        answer.events.map(({ app_id, action }) => [app_id, action]),
+        [
+          [another, "recalled"],
+          [rows[0].id, "saved"],
+        ]
+      );
+      assert.equal(answer.home_reads, true);
+    });
+
     it("reports an older image as outdated and an unanswered call as unreachable, never as empty", async () => {
       const alice = await owner();
       const olderImage = fakeCell((call) =>
@@ -1287,7 +1372,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
               id: JSON.parse(call.rawBody).id,
               result: { isError: true, content: [{ type: "text", text: "unknown section" }] },
             })
-          : { revision: "r1" }
+          : { settings: [{ name: "notices", value: {} }] }
       );
       const live = await handleCloudHomeLiveRequest(
         browserRequest(alice, "GET", "/api/exomem/cloud/home/live"),
@@ -1309,7 +1394,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       const refusedWrite = await putLevel(alice, silent, {
         context: "coding",
         level: "light",
-        expected_revision: "r1",
+        expected_revision: REVISION,
       });
       assert.equal(refusedWrite.status, 503);
     });
@@ -1327,8 +1412,8 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
           released_on: "2026-11-26",
           notes: ["Search finds more.", "Faster saves."],
           items: [
-            { title: "Better search", text: "Search finds more." },
-            { title: null, text: "Faster saves." },
+            { title: "Better search", text: "Search finds more.", group: "find" },
+            { title: null, text: "Faster saves.", group: null },
           ],
         },
         { version: "1.9.0", released_on: "2026-11-20", notes: ["Already dismissed."] },
@@ -1341,7 +1426,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
             version: "1.10.0",
             released_on: "2026-11-26",
             notes: [
-              { title: "Better search", text: "Search finds more." },
+              { title: "Better search", text: "Search finds more.", group: "find" },
               { title: null, text: "Faster saves." },
             ],
           },
@@ -1560,7 +1645,21 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
             { path: "Takeout/tool.dmg", code: "ineligible" },
           ],
           truncated: false,
+          files: 2,
         },
+        exports: [
+          {
+            format: "chatgpt",
+            label: "ChatGPT",
+            item_names: { one: "conversation", other: "conversations" },
+            items: 30,
+            in_vault: 30,
+            failed: 0,
+            skipped: 0,
+            reading: false,
+            partial: false,
+          },
+        ],
         stop: null,
         needs: [],
         rate: null,
@@ -1669,7 +1768,8 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
 
       const woken = await wake(browserRequest(alice, "POST", path, {}));
       assert.equal(woken.status, 200);
-      assert.deepEqual(await json(woken), { state: "live", filing: record });
+      // This record comes from a cell that does not count app exports yet.
+      assert.deepEqual(await json(woken), { state: "live", filing: { ...record, exports: [] } });
       assert.equal(cell.calls[0]!.tool, "manage_memory");
       assert.deepEqual(cell.calls[0]!.arguments, {
         operation: "imports.file",
@@ -1691,7 +1791,6 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       state: "complete",
       available: true,
       reason: null,
-      snapshot: null,
       observed_at: "2026-10-15T00:00:00Z",
       nodes: [],
       edges: [],
@@ -1754,7 +1853,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
           drawn_edges: 1,
         },
       };
-      const cell = fakeCell(() => populatedMap);
+      const cell = fakeCell(() => ({ result: populatedMap }));
       const response = await handleCloudViewerRequest(
         browserRequest(alice, "POST", "/api/exomem/cloud/viewer/map", {}),
         "map",
@@ -1771,14 +1870,17 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.equal(cell.calls[0]!.routedTenantId, alice.tenantId);
       assert.notEqual(cell.calls[0]!.routedTenantId, bob.tenantId);
       assert.equal(cell.calls[0]!.firstParty, true);
-      assert.equal(cell.calls[0]!.tool, "viewer_map");
-      assert.deepEqual(cell.calls[0]!.arguments, { max_nodes: 200, max_edges: 400 });
+      assert.equal(cell.calls[0]!.tool, "inspect_memory");
+      assert.deepEqual(cell.calls[0]!.arguments, {
+        operation: "graph.map",
+        arguments: { max_nodes: 200, max_edges: 400 },
+      });
     });
 
     it("refuses a changed tenant binding before minting a token or contacting a cell", async () => {
       const alice = await owner();
       const bob = await owner();
-      const cell = fakeCell(() => emptyMap);
+      const cell = fakeCell(() => ({ result: emptyMap }));
       const response = await handleCloudViewerRequest(
         browserRequest(alice, "POST", "/api/exomem/cloud/viewer/map", { tenantId: bob.tenantId }),
         "map",
@@ -1795,7 +1897,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
 
     it("retains Origin and CSRF checks and refuses browser-selected tools", async () => {
       const alice = await owner();
-      const cell = fakeCell(() => emptyMap);
+      const cell = fakeCell(() => ({ result: emptyMap }));
       for (const kind of ["origin", "csrf", "tool"] as const) {
         const request = browserRequest(
           alice,
@@ -1814,19 +1916,23 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.equal(cell.calls.length, 0);
     });
 
-    it("uses assistant retrieval and returns only the declared search fields", async () => {
+    it("searches with the listed tool and returns only the declared search fields", async () => {
       const alice = await owner();
-      const hit = {
-        path: "Knowledge Base/Notes/example.md",
-        title: "Example",
-        ref: "exomem://memory/00000000-0000-4000-8000-000000000001",
-      };
+      const ref = "evermatter://memory/00000000-0000-4000-8000-000000000001";
+      // The compact answer of the memory server's public search, with invented notes.
       const cell = fakeCell(() => ({
         result: {
-          hits: [hit],
+          user_summary: "Found 3 matches; more may match.",
+          hits: [
+            { id: "abcdefg.hjkm", type: "insight", title: "Example", updated: "", ref },
+            { id: "bcdefgh.jkmn", type: "note", title: "Short name only", excerpt: "A line." },
+            { path: "Notes/unreadable.md", title: "", updated: "" },
+          ],
+          more_may_match: true,
           continuation: "next-page",
-          warming: { components: ["vector"], since_s: null },
-          due_state: { unrelated: "not a search result" },
+          notice: "Not everything was searched.",
+          next_action: { state: "more_results", say: "Call again." },
+          store: { kind: "cloud", name: "Example", vault_id: "example" },
         },
       }));
       const response = await handleCloudViewerRequest(
@@ -1840,86 +1946,170 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       );
       assert.equal(response.status, 200);
       assert.deepEqual((await json(response)).value, {
-        hits: [hit],
+        hits: [
+          { ref, title: "Example", excerpt: null },
+          { ref: "bcdefgh.jkmn", title: "Short name only", excerpt: "A line." },
+          { ref: "Notes/unreadable.md", title: null, excerpt: null },
+        ],
         continuation: "next-page",
         partial: true,
+        cutOff: false,
       });
-      assert.equal(cell.calls[0]!.tool, "ask_memory");
+      assert.equal(cell.calls[0]!.tool, "search_memory");
       assert.deepEqual(cell.calls[0]!.arguments, {
         query: "release plan",
         limit: 20,
         detail: "compact",
         deep: false,
-        graph_enrich: false,
-        continuation: "previous-page",
+        more: "previous-page",
+        options: { graph_enrich: false },
       });
     });
 
-    it("opens page and semantic-unit results from the actual MCP list shape", async () => {
+    it("tells a complete search from one that changed or was cut off", async () => {
       const alice = await owner();
-      const cell = fakeCell(() => ({
-        result: [
-          { path: "Notes/example.md", title: "Example" },
-          {
-            result_type: "semantic_unit",
-            parent_path: "Notes/other.md",
-            parent_title: "Other note",
-            parent_ref: "exomem://memory/00000000-0000-4000-8000-000000000002",
-            excerpt: "A specific finding.",
-          },
+      const answers = [
+        [
+          { hits: [{ withheld: true, level: 1 }] },
+          { continuation: null, partial: true, cutOff: false },
         ],
-      }));
-      const response = await handleCloudViewerRequest(
-        browserRequest(alice, "POST", "/api/exomem/cloud/viewer/search", {
-          tenantId: alice.tenantId,
-          query: "finding",
-        }),
-        "search",
-        { fetchCell: cell.fetchCell, env: viewerEnv }
-      );
-      assert.equal(response.status, 200);
-      assert.deepEqual((await json(response)).value, {
-        hits: [
-          { path: "Notes/example.md", title: "Example" },
-          {
-            path: "Notes/other.md",
-            title: "Other note",
-            ref: "exomem://memory/00000000-0000-4000-8000-000000000002",
-            excerpt: "A specific finding.",
-          },
+        [{ hits: [] }, { continuation: null, partial: false, cutOff: false }],
+        [
+          { hits: [], more_may_match: false },
+          { continuation: null, partial: false, cutOff: false },
         ],
-        continuation: null,
-        partial: false,
-      });
+        [
+          { hits: [], more_may_match: true, continuation: "next" },
+          { continuation: "next", partial: false, cutOff: false },
+        ],
+        // The ranking's end: more may match, but no further page exists.
+        [
+          { hits: [], more_may_match: true, offset: 80 },
+          { continuation: null, partial: false, cutOff: true },
+        ],
+        [
+          { hits: [], more_may_match: false, list_changed: true },
+          { continuation: null, partial: true, cutOff: false },
+        ],
+      ] as const;
+      for (const [result, shown] of answers) {
+        const response = await handleCloudViewerRequest(
+          browserRequest(alice, "POST", "/api/exomem/cloud/viewer/search", {
+            tenantId: alice.tenantId,
+            query: "finding",
+          }),
+          "search",
+          { fetchCell: fakeCell(() => ({ result })).fetchCell, env: viewerEnv }
+        );
+        assert.equal(response.status, 200);
+        assert.deepEqual((await json(response)).value, { hits: [], ...shown });
+      }
     });
 
-    it("reads the chosen reference through the same owner-bound channel", async () => {
+    it("reports a refused search, or a result without a page, as unavailable", async () => {
       const alice = await owner();
-      const note = {
+      for (const result of [
+        { error: { code: "INVALID_CONTINUATION", message: "Start again." } },
+        { hits: [{ title: "No page" }] },
+      ]) {
+        const response = await handleCloudViewerRequest(
+          browserRequest(alice, "POST", "/api/exomem/cloud/viewer/search", {
+            tenantId: alice.tenantId,
+            query: "finding",
+          }),
+          "search",
+          { fetchCell: fakeCell(() => ({ result })).fetchCell, env: viewerEnv }
+        );
+        assert.equal(response.status, 503);
+        assert.deepEqual(await json(response), { tenantId: alice.tenantId, state: "unavailable" });
+      }
+    });
+
+    it("reads the chosen page through the same owner-bound channel, in full or its first part", async () => {
+      const alice = await owner();
+      const page = {
+        title: "Example",
+        id: "abcdefg.hjkm",
         path: "Knowledge Base/Notes/example.md",
         body: "# Example\n\nA note.",
-        frontmatter: { title: "Example" },
+        frontmatter: { summary: "In short.", private_field: "not for the page" },
         content_hash: "example-hash",
-        ref: null,
       };
-      const cell = fakeCell(() => note);
-      const response = await handleCloudViewerRequest(
-        browserRequest(alice, "POST", "/api/exomem/cloud/viewer/read", {
-          tenantId: alice.tenantId,
-          ref: note.path,
-        }),
-        "read",
-        { fetchCell: cell.fetchCell, env: viewerEnv }
-      );
-      assert.equal(response.status, 200);
-      assert.deepEqual((await json(response)).value, note);
+      let answer: Record<string, unknown> = page;
+      const cell = fakeCell(() => answer);
+      const read = async () => {
+        const response = await handleCloudViewerRequest(
+          browserRequest(alice, "POST", "/api/exomem/cloud/viewer/read", {
+            tenantId: alice.tenantId,
+            ref: page.id,
+          }),
+          "read",
+          { fetchCell: cell.fetchCell, env: viewerEnv }
+        );
+        return { status: response.status, body: await json(response) };
+      };
+      const shown = {
+        path: page.path,
+        title: "Example",
+        summary: "In short.",
+        notes: null,
+        notesCut: false,
+        body: page.body,
+        leftOut: null,
+      };
+      const whole = await read();
+      assert.equal(whole.status, 200);
+      assert.deepEqual(whole.body.value, shown);
       assert.equal(cell.calls[0]!.routedTenantId, alice.tenantId);
-      assert.equal(cell.calls[0]!.tool, "read_memory");
+      assert.equal(cell.calls[0]!.tool, "read_page");
       assert.deepEqual(cell.calls[0]!.arguments, {
-        path: note.path,
-        links: true,
-        include_raw: false,
+        page: page.id,
+        part: "text",
+        options: { include_raw: false },
       });
+
+      // A long extracted text comes in parts, without the page's path and hash.
+      const part = { ...page, path: undefined, content_hash: undefined };
+      answer = {
+        ...part,
+        body_truncated: true,
+        window: { offset: 0, next_offset: 19, total_chars: 40, part: 1, parts: 1 },
+        notes: "A description.",
+        notes_cut: "Longer than shown.",
+      };
+      assert.deepEqual((await read()).body.value, {
+        ...shown,
+        path: null,
+        notes: "A description.",
+        notesCut: true,
+        leftOut: "later_parts",
+      });
+
+      // A rule can release an excerpt only, cut or whole: no path, frontmatter or further part.
+      for (const body_truncated of [true, false]) {
+        answer = {
+          title: "Example",
+          id: page.id,
+          body: "An excerpt.",
+          body_truncated,
+          release_level: 5,
+        };
+        assert.deepEqual((await read()).body.value, {
+          ...shown,
+          path: null,
+          summary: null,
+          body: "An excerpt.",
+          leftOut: "all_but_excerpt",
+        });
+      }
+
+      // A picture's page keeps its recognised text and leaves out the details of the reading.
+      answer = { ...part, id: undefined, readings_note: "Left out." };
+      assert.deepEqual((await read()).body.value, { ...shown, path: null, leftOut: "readings" });
+
+      // A reply that leaves the text out is not an empty note.
+      answer = { ...page, body: undefined };
+      assert.equal((await read()).status, 503);
     });
 
     it("preserves partial totals and never reports an unavailable map as empty", async () => {
@@ -1930,7 +2120,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         ranking_complete: false,
         counts: { ...emptyMap.counts, eligible_nodes: null, eligible_edges: null },
       };
-      const cell = fakeCell(() => answer);
+      const cell = fakeCell(() => ({ result: answer }));
       const call = () =>
         handleCloudViewerRequest(
           browserRequest(alice, "POST", "/api/exomem/cloud/viewer/map", {}),
@@ -1949,18 +2139,20 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
     it("rejects a dangling edge before it can crash graph placement", async () => {
       const alice = await owner();
       const cell = fakeCell(() => ({
-        ...emptyMap,
-        edges: [
-          {
-            edge_key: "edge-a",
-            src_key: "file:missing.md",
-            dst_key: "file:other.md",
-            relation_type: "links_to",
-            source_path: "missing.md",
-            relation_identity: { instance: "core", definition_key: "links_to" },
-          },
-        ],
-        counts: { ...emptyMap.counts, eligible_edges: 1, observed_edges: 1, drawn_edges: 1 },
+        result: {
+          ...emptyMap,
+          edges: [
+            {
+              edge_key: "edge-a",
+              src_key: "file:missing.md",
+              dst_key: "file:other.md",
+              relation_type: "links_to",
+              source_path: "missing.md",
+              relation_identity: { instance: "core", definition_key: "links_to" },
+            },
+          ],
+          counts: { ...emptyMap.counts, eligible_edges: 1, observed_edges: 1, drawn_edges: 1 },
+        },
       }));
       const response = await handleCloudViewerRequest(
         browserRequest(alice, "POST", "/api/exomem/cloud/viewer/map", {}),
@@ -1999,6 +2191,924 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.equal(response.status, 503);
       assert.equal(cancelled, true);
       assert.deepEqual(await json(response), { tenantId: alice.tenantId, state: "unavailable" });
+    });
+  });
+
+  describe("library collections", () => {
+    const env = {
+      ...ENV,
+      EXOMEM_CLOUD_LIBRARY_ENABLED: "true",
+      EXOMEM_CLOUD_COLLECTIONS_ENABLED: "true",
+    };
+    const id = "00000000-0000-4000-8000-00000000c0de";
+    const read = async (
+      reader: Owner,
+      operation: "list" | "fields" | "rows" | "groups" | "number",
+      body: Record<string, unknown>,
+      reply: unknown = {},
+      used: Record<string, string> = env
+    ) => {
+      const cell = fakeCell(() => reply);
+      const response = await handleCloudCollectionsRequest(
+        browserRequest(reader, "POST", `/api/exomem/cloud/collections/${operation}`, body),
+        operation,
+        { fetchCell: cell.fetchCell, env: used }
+      );
+      return { status: response.status, body: await json(response), calls: cell.calls };
+    };
+
+    it("waits longer for a list than for a page", async (t) => {
+      const alice = await owner();
+      const timeout = t.mock.method(AbortSignal, "timeout");
+      const longest = () => {
+        const waits = timeout.mock.calls.map((call) => call.arguments[0]!);
+        timeout.mock.resetCalls();
+        return Math.max(...waits);
+      };
+      await read(alice, "list", { of: "collections" }, { collections: [] });
+      assert.equal(longest(), 12_000);
+      for (const [handle, operation, path, body] of [
+        [handleCloudLibraryRequest, "pages", "library/pages", { view: { of: "newest" } }],
+        [
+          handleCloudViewerRequest,
+          "read",
+          "viewer/read",
+          { tenantId: alice.tenantId, ref: "Knowledge Base/Notes/example.md" },
+        ],
+      ] as const) {
+        await (handle as (...of: unknown[]) => Promise<Response>)(
+          browserRequest(alice, "POST", `/api/exomem/cloud/${path}`, body),
+          operation,
+          {
+            fetchCell: fakeCell(() => ({})).fetchCell,
+            env: { ...env, EXOMEM_CLOUD_VIEWER_ENABLED: "true" },
+          }
+        );
+        assert.equal(longest(), operation === "pages" ? 12_000 : 5_000, operation);
+      }
+    });
+
+    it("stays off where only Library is on, and needs Library", async () => {
+      const alice = await owner();
+      const bob = await owner();
+      const both = `${alice.tenantId}, ${bob.tenantId}`;
+      const list = { collections: [] };
+      for (const [library, collections, aliceSees, bobSees] of [
+        ["true", undefined, 404, 404],
+        ["true", "false", 404, 404],
+        [both, alice.tenantId, 200, 404],
+        ["false", "true", 404, 404],
+        [bob.tenantId, both, 404, 200],
+      ] as const) {
+        const used: Record<string, string> = { ...ENV, EXOMEM_CLOUD_LIBRARY_ENABLED: library };
+        if (collections) used.EXOMEM_CLOUD_COLLECTIONS_ENABLED = collections;
+        for (const [reader, status] of [
+          [alice, aliceSees],
+          [bob, bobSees],
+        ] as const) {
+          const answer = await read(reader, "list", { of: "collections" }, list, used);
+          assert.deepEqual(
+            [answer.status, answer.calls.length],
+            [status, status === 200 ? 1 : 0],
+            `${library} ${collections}`
+          );
+        }
+      }
+    });
+
+    it("lists collections by their folder, without a path", async () => {
+      const alice = await owner();
+      const collection = (path: string, more: object = {}) => ({
+        collection_id: id,
+        title: "Kites",
+        manifest_path: path,
+        lifecycle: "active",
+        committed: 3,
+        ...more,
+      });
+      const { body, calls } = await read(
+        alice,
+        "list",
+        { of: "collections" },
+        {
+          collections: [
+            collection("Knowledge Base/Records/Workshop/kites/_collection.md"),
+            collection("Knowledge Base/Records/kites/_collection.md", { committed: null }),
+            collection("Knowledge Base/Records/old/_collection.md", { lifecycle: "archived" }),
+          ],
+          truncated: { collections: false },
+        }
+      );
+      assert.deepEqual(body.value, {
+        partial: false,
+        collections: [
+          { id, title: "Kites", folder: "Workshop", count: 3 },
+          { id, title: "Kites", folder: null, count: null },
+        ],
+      });
+      assert.deepEqual(calls[0]!.arguments, {});
+      const plans = await read(alice, "list", { of: "plans" }, { collections: [] });
+      assert.equal(plans.calls[0]!.tool, "query_plan_items");
+    });
+
+    it("describes the fields, also one that is named like a part of every object", async () => {
+      const alice = await owner();
+      const { body } = await read(
+        alice,
+        "fields",
+        { id },
+        {
+          contract: { title: "Kites", semantic_profile: "records" },
+          natural_key: ["maker"],
+          fields: { maker: { type: "string" }, constructor: { type: "string", unit: "" } },
+          observed_values: { maker: { values: [{ value: "Ada" }], truncated: false } },
+        }
+      );
+      const field = { type: "string", unit: null, description: null };
+      assert.deepEqual(body.value, {
+        title: "Kites",
+        plan: false,
+        key: ["maker"],
+        fields: [
+          { name: "maker", ...field, values: ["Ada"] },
+          { name: "constructor", ...field, values: null },
+        ],
+      });
+    });
+
+    it("reads a plan with what was finished and put away", async () => {
+      const alice = await owner();
+      const { calls } = await read(
+        alice,
+        "rows",
+        { of: "plans", id, limit: 200 },
+        { rows: [], total_matched: 0 }
+      );
+      assert.equal(calls[0]!.tool, "query_plan_items");
+      assert.deepEqual(calls[0]!.arguments, {
+        collection: id,
+        limit: 200,
+        filters: [],
+        sort_by: "title",
+        options: { lifecycle: "all" },
+      });
+    });
+
+    it("turns filters, days and sorting into the server's own words, and hides its columns", async () => {
+      const alice = await owner();
+      const { body, calls } = await read(
+        alice,
+        "rows",
+        {
+          of: "collections",
+          id,
+          filters: [
+            { field: "maker", op: "icontains", value: "ada" },
+            { field: "sold", op: "missing" },
+            { field: "strength", op: "eq", value: "5 mg" },
+            { field: "wind", op: "eq", value: 5 },
+          ],
+          days: { field: "flown_at", timed: true, from: "2026-02-03", to: "2026-02-04" },
+          sort: { field: "maker", descending: true },
+          limit: 25,
+          continuation: "next",
+        },
+        {
+          rows: [
+            {
+              id: "kite.1234",
+              maker: "Ada Example",
+              sizes: [1, 2],
+              record_id: id,
+              collection_id: id,
+              item_version: "v",
+              inferred: false,
+              ambiguous: false,
+            },
+          ],
+          total_matched: 41,
+          continuation: "more",
+        }
+      );
+      assert.deepEqual(calls[0]!.arguments, {
+        collection: id,
+        limit: 25,
+        filters: [
+          { column: "maker", op: "icontains", value: "ada" },
+          { column: "sold", op: "missing" },
+          // The server's plain "eq" takes "5 mg" and "5 ml" for one number.
+          { column: "strength", op: "in", value: ["5 mg"] },
+          { column: "wind", op: "eq", value: 5 },
+          // The whole last day, and not only its first moment.
+          { column: "flown_at", op: "lt", value: "2026-02-05" },
+        ],
+        sort_by: "maker",
+        descending: true,
+        more: "next",
+        options: {
+          date_column: "flown_at",
+          date_from: "2026-02-03",
+          detail: "full",
+        },
+      });
+      assert.deepEqual(body.value, {
+        total: 41,
+        continuation: "more",
+        rows: [
+          {
+            id,
+            page: "kite.1234",
+            values: { maker: "Ada Example", sizes: [1, 2] },
+          },
+        ],
+        part: null,
+      });
+      // A table asks for its own columns, and a row that is too large comes in parts.
+      const part = { start: 0, end: 19, total: 60_000, text: '{"row":{"note":"long' };
+      const large = await read(
+        alice,
+        "rows",
+        { of: "collections", id, columns: ["maker"], limit: 7 },
+        { rows: [], total_matched: 1, continuation: "rest", fragment: { ...part, join: "how" } }
+      );
+      assert.deepEqual(large.calls[0]!.arguments, {
+        collection: id,
+        limit: 7,
+        filters: [],
+        columns: ["maker"],
+        options: {},
+      });
+      assert.deepEqual(large.body.value, { rows: [], total: 1, continuation: "rest", part });
+    });
+
+    it("asks for groups by size or by month, and for the plain form where files hold the rows", async () => {
+      const alice = await owner();
+      const count = { op: "count" };
+      const typed = async (body: object, reply: unknown = { groups: [], has_more: false }) => {
+        const answer = await read(alice, "groups", { id, ...body }, reply);
+        const options = answer.calls[0]?.arguments as { options: { query: object } } | undefined;
+        return { ...answer, query: options?.options.query };
+      };
+      const ranked = await typed(
+        { by: { field: "maker" }, measure: { op: "sum", field: "price" } },
+        {
+          groups: [
+            { maker: "Ada", home_rows: 2, home_measured: 8.5 },
+            // Without the field at all, as the server writes a row that does not have it.
+            { home_rows: 1, home_measured: null },
+          ],
+          has_more: true,
+          next_cursor: "on",
+        }
+      );
+      assert.deepEqual(ranked.query, {
+        version: 1,
+        group_by: [{ field: "maker" }],
+        aggregates: { home_rows: count, home_measured: { op: "sum", field: "price" } },
+        order_by: [{ field: "home_measured", direction: "desc" }],
+        page: { limit: 200 },
+      });
+      assert.deepEqual(ranked.body.value, {
+        groups: [
+          { value: "Ada", rows: 2, measured: 8.5 },
+          { value: null, rows: 1, measured: null },
+        ],
+        continuation: "on",
+        cut: false,
+        undated: 0,
+      });
+      const days = { field: "flown_at", timed: true, from: "2026-01-01", to: "2026-03-31" };
+      const combined = { count: 420, unresolved_rows: 0 };
+      const monthly = await typed(
+        {
+          by: { field: "flown_at", bucket: "month" },
+          measure: count,
+          days,
+          filters: [{ field: "maker", op: "eq", value: "Ada" }],
+        },
+        {
+          groups: [{ flown_at: "2026-02-01", home_rows: 420, home_measured: 420, combined }],
+          combined,
+          has_more: true,
+          next_cursor: "rows",
+          flagged_rows: 3,
+        }
+      );
+      // With a filter the cursor leads through the rows, and following it repeats the groups.
+      assert.deepEqual(monthly.body.value, {
+        groups: [{ value: "2026-02-01", rows: 420, measured: 420 }],
+        continuation: null,
+        cut: false,
+        undated: 3,
+      });
+      assert.deepEqual(monthly.query, {
+        version: 1,
+        where: { all: [{ field: "maker", op: "eq", value: "Ada" }] },
+        group_by: [{ field: "flown_at", bucket: "month", from: "2026-01-01", to: "2026-03-31" }],
+        aggregates: { home_rows: count, home_measured: count },
+        order_by: [{ field: "flown_at", direction: "asc" }],
+        page: { limit: 1 },
+      });
+      // A group that Home cannot read is not left out without a word.
+      const odd = [{ maker: ["Ada"], home_rows: 1, home_measured: 1 }];
+      const part = await typed(
+        { by: { field: "maker" }, measure: count },
+        { groups: odd, has_more: false }
+      );
+      assert.equal((part.body.value as { cut: boolean }).cut, true);
+      const long = { by: { field: "maker" }, measure: count, long: true };
+      const { query } = (await typed(long)) as { query: { execution_profile?: string } };
+      assert.equal(query.execution_profile, "analytics");
+      assert.equal((await typed({ ...long, plain: true })).status, 400);
+      const plain = await read(
+        alice,
+        "groups",
+        { id, by: { field: "maker" }, measure: count, plain: true },
+        { aggregate: { groups: [{ value: "Ada", count: 2 }], n: 21, truncated: true } }
+      );
+      assert.deepEqual((plain.calls[0]!.arguments as { options: object }).options, {
+        aggregate: "group:maker",
+      });
+      assert.deepEqual(plain.body.value, {
+        groups: [{ value: "Ada", rows: 2, measured: 2 }],
+        continuation: null,
+        cut: true,
+        undated: 0,
+      });
+      // Whole days of a field with times have no typed form beside another group.
+      const mixed = { by: { field: "maker" }, measure: count, days };
+      const refused = await typed(mixed);
+      assert.deepEqual([refused.status, refused.calls.length], [400, 0]);
+      // A name with a dot leads the server to the collection behind a link.
+      const sold = { filters: [{ field: "maker.town", op: "eq", value: "Hall" }] };
+      for (const linked of [
+        { by: { field: "maker.town" }, measure: count },
+        { by: { field: "maker" }, measure: { op: "sum", field: "maker.age" } },
+        { by: { field: "maker" }, measure: count, ...sold },
+      ]) {
+        const { status, calls } = await typed(linked);
+        assert.deepEqual([status, calls.length], [400, 0]);
+      }
+    });
+
+    it("gives one number with the rows that hold it", async () => {
+      const alice = await owner();
+      const { body, calls } = await read(
+        alice,
+        "number",
+        { id, measure: { op: "avg", field: "price" } },
+        { total_matched: 9, aggregate: { avg: 4.5, n: 6 } }
+      );
+      assert.deepEqual(body.value, { value: 4.5, held: 6, total: 9 });
+      assert.deepEqual((calls[0]!.arguments as { options: object }).options, {
+        aggregate: "avg:price",
+      });
+      const none = await read(
+        alice,
+        "number",
+        { id, measure: { op: "count" } },
+        { total_matched: 0, aggregate: {} }
+      );
+      assert.deepEqual(none.body.value, { value: null, held: 0, total: 0 });
+    });
+
+    it("passes on only the refusals that a page can act on", async () => {
+      const alice = await owner();
+      const rows = { of: "collections", id, limit: 25 };
+      for (const [code, refused] of [
+        ["QUERY_UNAVAILABLE", "plain_only"],
+        ["QUERY_BUSY", "busy"],
+        ["QUERY_FIELD_UNAVAILABLE", "plain_only"],
+        ["QUERY_GROUP_LIMIT", "too_many"],
+        ["QUERY_TIMEOUT", "too_long"],
+        ["INVALID_RECORD_QUERY_FIELD", "no_field"],
+        ["STALE_RECORD_SNAPSHOT", "changed"],
+        ["STALE_PLAN_SNAPSHOT", "changed"],
+        ["COLLECTION_NOT_FOUND", "absent"],
+      ]) {
+        const answer = await read(alice, "rows", rows, { error: { code, message: "private" } });
+        assert.deepEqual(answer.body.value, { refused });
+      }
+      const other = await read(alice, "rows", rows, {
+        error: { code: "BAD_COLUMN", message: "x" },
+      });
+      assert.equal(other.status, 503);
+      assert.equal(JSON.stringify(other.body).includes("BAD_COLUMN"), false);
+    });
+
+    it("refuses what the browser may not choose, another account, and an account without the page", async () => {
+      const alice = await owner();
+      const bob = await owner();
+      const rows = { of: "collections", id, limit: 25 };
+      for (const [operation, body] of [
+        ["rows", { ...rows, limit: 5000 }],
+        ["rows", { ...rows, id: "../other" }],
+        ["rows", { ...rows, options: { query: { sql: "SELECT 1" } } }],
+        ["rows", { ...rows, filters: [{ field: "a", op: "regex", value: "x" }] }],
+        [
+          "rows",
+          { ...rows, days: { field: "a", timed: false, from: "2026-02-02", to: "2026-02-01" } },
+        ],
+        ["number", { id, measure: { op: "sum" } }],
+        [
+          "groups",
+          { id, by: { field: "a", bucket: "month" }, measure: { op: "count" }, plain: true },
+        ],
+        ["list", { of: "everything" }],
+      ] as const) {
+        const refused = await read(alice, operation, body);
+        assert.deepEqual([refused.status, refused.calls.length], [400, 0], JSON.stringify(body));
+      }
+      const changed = await read(alice, "rows", { ...rows, tenantId: bob.tenantId });
+      assert.deepEqual([changed.status, changed.calls.length], [403, 0]);
+      const hidden = await read(alice, "rows", rows, {}, ENV);
+      assert.deepEqual([hidden.status, hidden.calls.length], [404, 0]);
+    });
+  });
+
+  describe("library", () => {
+    const libraryEnv = { ...ENV, EXOMEM_CLOUD_LIBRARY_ENABLED: "true" };
+    const read = async (
+      reader: Owner,
+      operation: "counts" | "topics" | "pages" | "page",
+      body: Record<string, unknown>,
+      reply: unknown,
+      env: Record<string, string> = libraryEnv
+    ) => {
+      const cell = fakeCell(() => reply);
+      const response = await handleCloudLibraryRequest(
+        browserRequest(reader, "POST", `/api/exomem/cloud/library/${operation}`, body),
+        operation,
+        { fetchCell: cell.fetchCell, env }
+      );
+      return { status: response.status, body: await json(response), calls: cell.calls, response };
+    };
+    const noPages = { result: { hits: [] } };
+    /** The gateway before the cell: it refuses a call while it already serves `limit` of them. */
+    const gateway = (cell: ReturnType<typeof fakeCell>, limit: number) => {
+      let serving = 0;
+      let refused = 0;
+      const fetchCell = (async (...call: Parameters<typeof fetch>) => {
+        if (serving >= limit) {
+          refused += 1;
+          return Response.json({ error: "RATE_LIMITED" }, { status: 429 });
+        }
+        serving += 1;
+        try {
+          await new Promise((done) => setTimeout(done, 300));
+          return await cell.fetchCell(...call);
+        } finally {
+          serving -= 1;
+        }
+      }) as typeof fetch;
+      return { fetchCell, refused: () => refused };
+    };
+
+    it("answers every read that Home sends together, though the gateway serves four at a time", async () => {
+      const alice = await owner();
+      const cell = fakeCell(() => noPages);
+      const busy = gateway(cell, 4);
+      const answers = await Promise.all(
+        Array.from({ length: 9 }, () =>
+          handleCloudLibraryRequest(
+            browserRequest(alice, "POST", "/api/exomem/cloud/library/pages", {
+              view: { of: "newest" },
+            }),
+            "pages",
+            { fetchCell: busy.fetchCell, env: libraryEnv }
+          )
+        )
+      );
+      assert.deepEqual(
+        answers.map((answer) => answer.status),
+        Array.from({ length: 9 }, () => 200)
+      );
+      assert.ok(busy.refused() > 0);
+      assert.equal(cell.calls.length, 9);
+    });
+
+    it("gives up on a gateway that keeps refusing, and never reaches the cell", async () => {
+      const alice = await owner();
+      const cell = fakeCell(() => noPages);
+      const full = gateway(cell, 0);
+      const answer = await handleCloudLibraryRequest(
+        browserRequest(alice, "POST", "/api/exomem/cloud/library/pages", {
+          view: { of: "newest" },
+        }),
+        "pages",
+        { fetchCell: full.fetchCell, env: libraryEnv }
+      );
+      assert.equal(answer.status, 503);
+      assert.deepEqual(await json(answer), { tenantId: alice.tenantId, state: "unavailable" });
+      assert.equal(full.refused(), 7);
+      assert.equal(cell.calls.length, 0);
+    });
+
+    it("reads the counts of the session's own memory, and no number the memory does not give", async () => {
+      const alice = await owner();
+      const reply = {
+        subject: "note-types",
+        counts: "available",
+        entries: [
+          {
+            key: "insight",
+            label: "Insight",
+            count: 4,
+            attributes: { role: "note", folder: "Insights", cue_nouns: ["x"] },
+          },
+          { key: "recipe", label: null, attributes: null },
+        ],
+        continuation: null,
+      };
+      const counts = await read(alice, "counts", { of: "note-types" }, reply);
+      assert.equal(counts.status, 200);
+      assert.match(counts.response.headers.get("cache-control")!, /no-store/);
+      assert.deepEqual(counts.body, {
+        tenantId: alice.tenantId,
+        state: "live",
+        value: {
+          counted: true,
+          complete: true,
+          entries: [
+            { key: "insight", label: "Insight", role: "note", folder: "Insights", count: 4 },
+            { key: "recipe", label: null, role: null, folder: null, count: null },
+          ],
+        },
+      });
+      assert.equal(counts.calls[0]!.routedTenantId, alice.tenantId);
+      assert.equal(counts.calls[0]!.tool, "inspect_memory");
+      assert.deepEqual(counts.calls[0]!.arguments, {
+        operation: "schema.inspect",
+        arguments: { subject: "note-types", limit: 64 },
+      });
+
+      const uncounted = await read(
+        alice,
+        "counts",
+        { of: "entity-types" },
+        { ...reply, counts: "unavailable", continuation: "more" }
+      );
+      assert.deepEqual(uncounted.body.value, {
+        counted: false,
+        complete: false,
+        entries: [
+          { key: "insight", label: "Insight", role: "note", folder: "Insights", count: null },
+          { key: "recipe", label: null, role: null, folder: null, count: null },
+        ],
+      });
+    });
+
+    it("reads topics and projects from the memory's own map", async () => {
+      const alice = await owner();
+      const anchor = { kind: "anchor", title: "Example", path: "Private/path.md" };
+      const topics = await read(
+        alice,
+        "topics",
+        { continuation: "previous" },
+        {
+          ref: "evermatter://map",
+          state: "ready",
+          items: [
+            { ...anchor, ref: "project:example-one", anchor_kind: "project", description: "Why." },
+            { ...anchor, ref: "evermatter://memory/example", anchor_kind: "entity" },
+            { kind: "topic", title: "Gardening", ref: "evermatter://map/topic/gardening" },
+            { kind: "topic", title: "Unusable", ref: "evermatter://map/topic/a b" },
+          ],
+          continuation: "more",
+          store: { name: "Example" },
+        }
+      );
+      assert.deepEqual(topics.body.value, {
+        ready: true,
+        continuation: "more",
+        topics: [{ key: "gardening", title: "Gardening", description: null }],
+        projects: [{ key: "example-one", title: "Example", description: "Why." }],
+      });
+      assert.equal(topics.calls[0]!.tool, "read_page");
+      assert.deepEqual(topics.calls[0]!.arguments, { page: "evermatter://map", more: "previous" });
+    });
+
+    it("turns each view into the server's own filter", async () => {
+      const alice = await owner();
+      const tag = "page.tags";
+      const cases = [
+        [{ of: "everything" }, {}, "full"],
+        [{ of: "newest" }, { filters: { $not: { "page.type": { $eq: "source" } } } }, "full"],
+        [{ of: "type", type: "research-note" }, { types: ["research-note"] }, "compact"],
+        [{ of: "entities" }, { types: ["entity"] }, "full"],
+        [{ of: "entities", kind: "person" }, { types: ["entity"] }, "full", 100],
+        [{ of: "files", file: "pdf" }, { types: ["source"], file_types: ["pdf"] }, "full"],
+        [
+          { of: "sources" },
+          { types: ["source"], filters: { $not: { [tag]: { $contains: "evidence" } } } },
+          "full",
+        ],
+        [
+          { of: "evidence", file: "image" },
+          { types: ["source"], tags: ["evidence"], file_types: ["image"] },
+          "full",
+        ],
+        [{ of: "project", key: "example" }, { projects: ["example"] }, "full"],
+      ] as const;
+      for (const [view, filter, detail, limit = 25] of cases) {
+        const pages = await read(alice, "pages", { view }, noPages);
+        assert.equal(pages.status, 200);
+        assert.equal(pages.calls[0]!.tool, "search_memory");
+        assert.deepEqual(pages.calls[0]!.arguments, {
+          query: "",
+          ...filter,
+          limit,
+          detail,
+          deep: false,
+          options: { graph_enrich: false },
+        });
+      }
+    });
+
+    // A served memory answers only the fields that it indexes. Another one it refuses, or reads every
+    // page for, which a large memory does not do in time.
+    it("asks for no field that the memory has to open every page for", async () => {
+      const alice = await owner();
+      for (const view of [
+        { of: "everything" },
+        { of: "newest" },
+        { of: "type", type: "insight" },
+        { of: "entities" },
+        { of: "entities", kind: "person" },
+        { of: "files", file: "pdf" },
+        { of: "sources", file: "pdf" },
+        { of: "evidence", file: "pdf" },
+        { of: "project", key: "example" },
+      ]) {
+        const { calls } = await read(alice, "pages", { view, until: "2026-10-12" }, noPages);
+        const named = JSON.stringify(calls[0]!.arguments).match(/page\.[^"]+/g);
+        for (const field of named ?? [])
+          assert.ok(["page.type", "page.tags", "page.updated"].includes(field), field);
+      }
+    });
+
+    it("lists a topic from the memory's own view of it", async () => {
+      const alice = await owner();
+      const view = { of: "topic", key: "gardening" };
+      const { body, calls } = await read(
+        alice,
+        "pages",
+        { view, continuation: "previous" },
+        {
+          ref: "evermatter://map/topic/gardening",
+          state: "ready",
+          stale: true,
+          items: [
+            {
+              kind: "note",
+              title: "Example",
+              description: "A line.",
+              ref: "evermatter://memory/example",
+              activity: "2026-10-15",
+              path: "Private/path.md",
+            },
+          ],
+          continuation: "next",
+        }
+      );
+      assert.equal(calls[0]!.tool, "read_page");
+      assert.deepEqual(calls[0]!.arguments, {
+        page: "evermatter://map/topic/gardening",
+        more: "previous",
+      });
+      assert.deepEqual(body.value, {
+        hits: [
+          {
+            ref: "evermatter://memory/example",
+            title: "Example",
+            type: "note",
+            updated: "2026-10-15",
+            media: null,
+            folder: null,
+            excerpt: "A line.",
+          },
+        ],
+        continuation: "next",
+        partial: false,
+        behind: true,
+        cutOff: false,
+      });
+      const refused = (code: string) => ({ error: { code } });
+      const none = await read(alice, "pages", { view }, refused("NOT_FOUND"));
+      assert.deepEqual([none.status, (none.body.value as { hits: unknown }).hits], [200, []]);
+      assert.equal((await read(alice, "pages", { view }, refused("BUSY"))).status, 503);
+      const nested = { result: refused("UNSUPPORTED_FILTER_FIELD") };
+      const everything = { view: { of: "everything" } };
+      assert.equal((await read(alice, "pages", everything, nested)).status, 503);
+      const people = { view: { of: "entities", kind: "person" } };
+      assert.equal((await read(alice, "pages", people, refused("NOT_FOUND"))).status, 503);
+      assert.equal((await read(alice, "pages", { view, query: "x" }, noPages)).status, 400);
+    });
+
+    it("opens one page with what it is, and no vault path", async () => {
+      const alice = await owner();
+      const body = { ref: "abcdefg.hjkm" };
+      const page = await read(alice, "page", body, {
+        path: "Private/path.md",
+        title: "Ada Example",
+        body: "# Ada Example",
+        frontmatter: { type: "entity", entity_type: "person", updated: "2026-10-15", tags: ["x"] },
+      });
+      assert.deepEqual(page.body.value, {
+        title: "Ada Example",
+        summary: null,
+        notes: null,
+        notesCut: false,
+        body: "# Ada Example",
+        leftOut: null,
+        type: "entity",
+        kind: "person",
+        updated: "2026-10-15",
+      });
+      assert.equal(page.calls[0]!.tool, "read_page");
+      assert.deepEqual(page.calls[0]!.arguments, {
+        page: "abcdefg.hjkm",
+        part: "text",
+        options: { include_raw: false },
+      });
+    });
+
+    it("pages through a kind and finds inside it, with only the fields Library shows", async () => {
+      const alice = await owner();
+      const pages = await read(
+        alice,
+        "pages",
+        { view: { of: "type", type: "insight" }, query: "lantern", continuation: "previous-page" },
+        {
+          result: {
+            hits: [
+              {
+                id: "abcdefg.hjkm",
+                type: "insight",
+                title: "Example",
+                updated: "2026-10-15",
+                excerpt: "A line.",
+                media_type: "pdf",
+                path: "Private/Entities/People/ada.md",
+                score: 1,
+              },
+            ],
+            continuation: "next-page",
+          },
+        }
+      );
+      assert.deepEqual(pages.body.value, {
+        hits: [
+          {
+            ref: "abcdefg.hjkm",
+            title: "Example",
+            type: "insight",
+            updated: "2026-10-15",
+            media: "pdf",
+            folder: "People",
+            excerpt: "A line.",
+          },
+        ],
+        continuation: "next-page",
+        partial: false,
+        cutOff: false,
+      });
+      assert.equal(pages.calls[0]!.arguments.query, "lantern");
+      assert.equal(pages.calls[0]!.arguments.more, "previous-page");
+    });
+
+    it("carries a list on from a day, beside the view's own filter", async () => {
+      const alice = await owner();
+      const day = { "page.updated": { $lte: "2026-10-12" } };
+      const notEvidence = { $not: { "page.tags": { $contains: "evidence" } } };
+      for (const [view, filters] of [
+        [{ of: "type", type: "insight" }, day],
+        [{ of: "entities", kind: "person" }, day],
+        [{ of: "sources" }, { $and: [notEvidence, day] }],
+      ]) {
+        const { calls } = await read(alice, "pages", { view, until: "2026-10-12" }, noPages);
+        assert.deepEqual((calls[0]!.arguments as { filters: unknown }).filters, filters);
+      }
+    });
+
+    it("does not take a full answer that says nothing about more for the end of a list", async () => {
+      const alice = await owner();
+      const hits = Array.from({ length: 25 }, (_, number) => ({ id: `page${number}.abcd` }));
+      const body = { view: { of: "everything" } };
+      for (const [result, cutOff] of [
+        [{ hits }, true],
+        [{ hits, more_may_match: false }, false],
+        [{ hits: hits.slice(1) }, false],
+        [{ hits, more_may_match: true, continuation: "next" }, false],
+      ] as const) {
+        const pages = await read(alice, "pages", body, { result });
+        assert.equal((pages.body.value as { cutOff: boolean }).cutOff, cutOff);
+      }
+    });
+
+    it("can be on for one account alone", async () => {
+      const alice = await owner();
+      const bob = await owner();
+      const env = { ...ENV, EXOMEM_CLOUD_LIBRARY_ENABLED: `${alice.tenantId}, another` };
+      const body = { view: { of: "everything" } };
+      assert.equal((await read(alice, "pages", body, noPages, env)).status, 200);
+      const hidden = await read(bob, "pages", body, noPages, env);
+      assert.deepEqual([hidden.status, hidden.calls.length], [404, 0]);
+      const off = { ...ENV, EXOMEM_CLOUD_LIBRARY_ENABLED: "false" };
+      assert.equal(cloudLibraryReleased(off), false);
+      assert.equal((await read(alice, "pages", body, noPages, off)).status, 404);
+    });
+
+    it("refuses an undeclared field, another account, a foreign origin and a missing CSRF proof without a call", async () => {
+      const alice = await owner();
+      const bob = await owner();
+      const everything = { view: { of: "everything" } };
+      for (const [operation, body, status] of [
+        ["counts", { of: "vaults" }, 400],
+        ["counts", { of: "relations", limit: 5000 }, 400],
+        ["topics", { page: "evermatter://memory/example" }, 400],
+        // A brief is no page, and a read of one can write.
+        ["page", { ref: "evermatter://brief/example" }, 400],
+        ["page", { ref: "skill://example" }, 400],
+        ["page", { ref: " skill://example" }, 400],
+        ["page", { ref: "\u001fskill://example" }, 400],
+        ["page", { ref: "example.page\n" }, 400],
+        ["pages", { ...everything, until: "yesterday" }, 400],
+        ["pages", { ...everything, query: "example", until: "2026-10-12" }, 400],
+        ["pages", { ...everything, tool: "create_note" }, 400],
+        ["pages", { view: { of: "type", type: "../secret" } }, 400],
+        ["pages", { view: { of: "type", type: "insight", tags: ["x"] } }, 400],
+        ["pages", { view: { of: "sources", file: "exe" } }, 400],
+        ["pages", { ...everything, tenantId: bob.tenantId }, 403],
+      ] as const) {
+        const refused = await read(alice, operation, body, noPages);
+        assert.equal(refused.status, status, `${operation} ${JSON.stringify(Object.keys(body))}`);
+        assert.equal(refused.calls.length, 0);
+      }
+      for (const kind of ["origin", "csrf"] as const) {
+        const cell = fakeCell(() => noPages);
+        const request = browserRequest(
+          alice,
+          "POST",
+          "/api/exomem/cloud/library/pages",
+          everything
+        );
+        if (kind === "origin") request.headers.set("origin", "https://foreign.example.test");
+        else request.headers.delete("x-exomem-csrf");
+        const response = await handleCloudLibraryRequest(request, "pages", {
+          fetchCell: cell.fetchCell,
+          env: libraryEnv,
+        });
+        assert.equal(response.status, 403);
+        assert.equal(cell.calls.length, 0);
+      }
+    });
+
+    it("stays hidden while its switch is off, also when the viewer is on", async () => {
+      const alice = await owner();
+      const env = { ...ENV, EXOMEM_CLOUD_VIEWER_ENABLED: "true" };
+      const hidden = await read(alice, "topics", {}, {}, env);
+      assert.equal(hidden.status, 404);
+      assert.equal(hidden.calls.length, 0);
+    });
+
+    it("logs the read, its outcome and its duration, never what was asked or found", async () => {
+      const alice = await owner();
+      const lines: unknown[] = [];
+      const info = mock.method(console, "info", (line: unknown) => void lines.push(line));
+      const warn = mock.method(console, "warn", (line: unknown) => void lines.push(line));
+      try {
+        const body = { view: { of: "everything" }, query: "private phrase" };
+        const hit = { id: "abcdefg.hjkm", title: "Private title" };
+        assert.equal((await read(alice, "pages", body, { result: { hits: [hit] } })).status, 200);
+        assert.equal(
+          (await read(alice, "pages", body, { result: { hits: ["Private", 1, 2] } })).status,
+          503
+        );
+      } finally {
+        info.mock.restore();
+        warn.mock.restore();
+      }
+      const reads = lines.filter(
+        (line) => (line as { event?: string }).event === "exomem_cloud_read"
+      ) as { ms: number }[];
+      assert.deepEqual(
+        reads.map(({ ms, ...line }) => ({ ...line, timed: Number.isInteger(ms) && ms >= 0 })),
+        ["live", "answer_shape"].map((outcome) => ({
+          event: "exomem_cloud_read",
+          surface: "library",
+          operation: "pages",
+          outcome,
+          timed: true,
+        }))
+      );
+      assert.deepEqual(
+        lines.filter((line) => !reads.includes(line as (typeof reads)[number])),
+        [{ event: "exomem_cloud_viewer_answer_shape", operation: "pages", fields: ["result.hits"] }]
+      );
+      const logged = JSON.stringify(lines);
+      for (const secret of ["rivate", "abcdefg", alice.tenantId, alice.userId])
+        assert.ok(!logged.includes(secret));
     });
   });
 
@@ -2778,6 +3888,20 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
   });
 
   describe("storage", () => {
+    it("tells a cell that served before from a new one by the image cellctl recorded", async () => {
+      for (const [image, code] of [
+        [undefined, "CELL_RETURNING"],
+        [null, "CELL_PREPARING"],
+      ] as const) {
+        const who = await owner({ ready: false, image });
+        await pool.query(
+          "UPDATE exomem_cloud_cells SET observed_state = 'provisioning' WHERE cell_id = $1",
+          [who.cellId]
+        );
+        assert.equal((await getOwnerCloudHomeStatus(who.tenantId)).status.code, code);
+      }
+    });
+
     it("reports custody and retained-copy evidence without changing cell availability", async () => {
       const alice = await owner();
       const before = await getOwnerCloudHomeStatus(alice.tenantId);

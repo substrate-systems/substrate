@@ -397,7 +397,8 @@ export async function createAuthorizationTransaction(input: {
   scopes: string[];
   pkceChallenge: string;
   expiresAt: Date;
-}): Promise<{ id: string } | null> {
+  networkDigest: Buffer;
+}): Promise<{ id: string; displaced: boolean } | null> {
   return withCohortLock(async (tx) => {
     const { rows } = await tx`
     /* exomem:create-oauth-authorization-transaction */
@@ -430,38 +431,65 @@ export async function createAuthorizationTransaction(input: {
         LIMIT 50
       )
       RETURNING id
+    ), admitted AS MATERIALIZED (
+      SELECT client.id
+      FROM exomem_oauth_clients AS client
+      CROSS JOIN cutoff
+      WHERE client.client_id = ${input.clientId}
+        AND client.redirect_uris_digest = digest(convert_to(client.redirect_uris::text, 'utf8'), 'sha256')
+        AND NOT EXISTS (
+          SELECT 1 FROM expired_bootstraps AS expired
+          WHERE expired.oauth_client_id = client.id
+        )
+        AND exomem_oauth_client_admitted(
+          client.admission_mode, client.enabled, client.metadata_document_digest,
+          client.metadata_fetched_at, client.metadata_ttl_seconds, client.metadata_expires_at,
+          client.cimd_host, client.client_platform, true, cutoff.at
+        )
+    ), pending AS MATERIALIZED (
+      SELECT transaction.id, transaction.network_digest, transaction.expires_at,
+             count(*) OVER network AS places, min(transaction.expires_at) OVER network AS oldest
+      FROM exomem_oauth_authorization_transactions AS transaction
+      CROSS JOIN cutoff
+      WHERE transaction.consumed_at IS NULL AND transaction.expires_at > cutoff.at
+      WINDOW network AS (PARTITION BY transaction.network_digest)
+    ),
+    -- When every place is taken, one goes: the oldest of the network that holds the most. The order
+    -- covers every row, so that starts at the same moment each find a row of their own. A client
+    -- that is not admitted takes no place.
+    displaced AS (
+      DELETE FROM exomem_oauth_authorization_transactions
+      WHERE id = (
+        SELECT transaction.id
+        FROM pending
+        JOIN exomem_oauth_authorization_transactions AS transaction ON transaction.id = pending.id
+        WHERE pending.network_digest IS NOT NULL AND transaction.consumed_at IS NULL
+          AND EXISTS (SELECT 1 FROM admitted)
+          AND (SELECT count(*) FROM pending) >= ${MAX_PENDING_OAUTH_AUTHORIZATIONS}
+        ORDER BY pending.places DESC, pending.oldest, pending.expires_at
+        LIMIT 1
+        FOR UPDATE OF transaction SKIP LOCKED
+      )
+      RETURNING id
     )
     INSERT INTO exomem_oauth_authorization_transactions (
       transaction_digest, client_id, redirect_uri, resource, requested_scopes,
        state_digest, state_envelope, form_nonce_digest, continuation_binding, pkce_challenge,
-       expires_at
+       expires_at, network_digest
     )
-    SELECT ${input.transactionDigest}, client.id, ${input.redirectUri}, ${input.resource},
+    SELECT ${input.transactionDigest}, admitted.id, ${input.redirectUri}, ${input.resource},
             ${input.scopes}, ${input.stateDigest}, ${JSON.stringify(input.stateEnvelope)}::jsonb,
             ${input.formNonceDigest}, ${input.continuationBinding},
-           ${input.pkceChallenge}, ${input.expiresAt.toISOString()}::timestamptz
-    FROM exomem_oauth_clients AS client
-    CROSS JOIN cutoff
-    WHERE client.client_id = ${input.clientId}
-      AND client.redirect_uris_digest = digest(convert_to(client.redirect_uris::text, 'utf8'), 'sha256')
-      AND NOT EXISTS (
-        SELECT 1 FROM expired_bootstraps AS expired
-        WHERE expired.oauth_client_id = client.id
-      )
-      AND exomem_oauth_client_admitted(
-        client.admission_mode, client.enabled, client.metadata_document_digest,
-        client.metadata_fetched_at, client.metadata_ttl_seconds, client.metadata_expires_at,
-        client.cimd_host, client.client_platform, true, cutoff.at
-      )
-      AND (
-        SELECT count(*) FROM exomem_oauth_authorization_transactions
-        WHERE consumed_at IS NULL AND expires_at > cutoff.at
-      ) < ${MAX_PENDING_OAUTH_AUTHORIZATIONS}
+           ${input.pkceChallenge}, ${input.expiresAt.toISOString()}::timestamptz,
+           ${input.networkDigest}
+    FROM admitted
+    WHERE (SELECT count(*) FROM pending) < ${MAX_PENDING_OAUTH_AUTHORIZATIONS}
+       OR EXISTS (SELECT 1 FROM displaced)
     ON CONFLICT DO NOTHING
-    RETURNING id
+    RETURNING id, EXISTS (SELECT 1 FROM displaced) AS displaced
   `;
-    const row = rows[0] as { id: string } | undefined;
-    return row ? { id: row.id } : null;
+    const row = rows[0] as { id: string; displaced: boolean } | undefined;
+    return row ? { id: row.id, displaced: row.displaced } : null;
   });
 }
 
@@ -674,7 +702,7 @@ export async function attachExistingOwnerAuthorizationAtomic(input: {
     ),
     consumed AS (
       UPDATE exomem_oauth_authorization_transactions AS transaction_row
-      SET consumed_at = now(), redeemed_session_id = session.id
+      SET consumed_at = now(), network_digest = NULL, redeemed_session_id = session.id
       FROM transaction CROSS JOIN session CROSS JOIN code
       WHERE transaction_row.id = transaction.id
       RETURNING transaction_row.id
@@ -1281,7 +1309,7 @@ export async function revokeOAuthAccountForOwnerTenantAtomic(input: {
         RETURNING code.id
       ), transactions AS (
         UPDATE exomem_oauth_authorization_transactions AS transaction
-        SET consumed_at = COALESCE(transaction.consumed_at, now())
+        SET consumed_at = COALESCE(transaction.consumed_at, now()), network_digest = NULL
         WHERE transaction.id IN (SELECT authorization_transaction_id FROM grants WHERE authorization_transaction_id IS NOT NULL)
            OR EXISTS (
              SELECT 1 FROM exomem_sessions AS session

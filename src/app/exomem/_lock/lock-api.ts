@@ -14,6 +14,7 @@ import type {
   CeremonyProof,
   CodeKeyInput,
 } from "@/lib/exomem-hosted/ceremony-proof";
+import type { LockAppCodes } from "@/lib/exomem-hosted/tenant-lock-totp";
 import type {
   TenantLockWait,
   TenantLockWaitOperation,
@@ -23,8 +24,9 @@ import {
   HostedBrowserError,
   postPrivateJson,
 } from "@/lib/exomem-hosted/hosted-browser";
+import { LOCK_REQUEST_MS, postLockChange } from "./lock-request";
 
-export type { TenantLockWait, TenantLockWaitOperation };
+export type { LockAppCodes, TenantLockWait, TenantLockWaitOperation };
 
 /** The requests Home starts and uses: export and deletion. The re-key has no Home screen yet. */
 export const HOME_WAIT_OPERATIONS = [
@@ -85,7 +87,10 @@ export type ServedLockWrap = {
 };
 
 export async function readLockStatus(): Promise<LockStatus> {
-  const status = (await getPrivateJson(ROOT)) as Omit<LockStatus, "readAt">;
+  const status = (await getPrivateJson(ROOT, AbortSignal.timeout(LOCK_REQUEST_MS))) as Omit<
+    LockStatus,
+    "readAt"
+  >;
   return { ...status, readAt: Date.now() };
 }
 
@@ -133,46 +138,50 @@ export async function registerLockCeremonyKey(input: {
   await postPrivateJson(`${ROOT}/ceremony-key`, input);
 }
 
-export async function enableTenantLock(input: {
-  cellId: string;
-  recipient: string;
-  codeKeys: CodeKeyInput[];
-  proof: CeremonyProof;
-  totpCode?: string | null;
-}): Promise<{ statement: string; generation: number; expiresAt: string }> {
-  return (await postPrivateJson(`${ROOT}/enable`, input)) as {
+export async function enableTenantLock(
+  input: {
+    cellId: string;
+    recipient: string;
+    codeKeys: CodeKeyInput[];
+    proof: CeremonyProof;
+  } & LockAppCodes
+): Promise<{ statement: string; generation: number; expiresAt: string }> {
+  return (await postLockChange(`${ROOT}/enable`, input)) as {
     statement: string;
     generation: number;
     expiresAt: string;
   };
 }
 
-export async function enrolLockWrap(input: {
-  cellId: string;
-  arguments: CeremonyArguments["enrolLockWrap"];
-  savedCodeConfirmed: boolean;
-  response: AuthenticationResponseJSON | null;
-  proof: CeremonyProof;
-  totpCode?: string | null;
-}): Promise<{ wrapId: string }> {
-  const body = await postPrivateJson(`${ROOT}/wraps`, {
+export async function enrolLockWrap(
+  input: {
+    cellId: string;
+    arguments: CeremonyArguments["enrolLockWrap"];
+    savedCodeConfirmed: boolean;
+    response: AuthenticationResponseJSON | null;
+    proof: CeremonyProof;
+  } & LockAppCodes
+): Promise<{ wrapId: string }> {
+  const body = await postLockChange(`${ROOT}/wraps`, {
     cellId: input.cellId,
     ...input.arguments,
     savedCodeConfirmed: input.savedCodeConfirmed,
     response: input.response,
     proof: input.proof,
     totpCode: input.totpCode ?? null,
+    nextTotpCode: input.nextTotpCode ?? null,
   });
   return { wrapId: body.wrapId as string };
 }
 
-export async function removeLockWrap(input: {
-  cellId: string;
-  wrapId: string;
-  proof: CeremonyProof;
-  totpCode?: string | null;
-}): Promise<void> {
-  await postPrivateJson(`${ROOT}/wraps/remove`, input);
+export async function removeLockWrap(
+  input: {
+    cellId: string;
+    wrapId: string;
+    proof: CeremonyProof;
+  } & LockAppCodes
+): Promise<void> {
+  await postLockChange(`${ROOT}/wraps/remove`, input);
 }
 
 export async function passkeyEnrolmentCandidates(input: {
@@ -194,11 +203,12 @@ export async function passkeyLockOptions(input: {
   return body.options as PublicKeyCredentialRequestOptionsJSON;
 }
 
-export async function unlockWithPasskeyAssertion(input: {
-  cellId: string;
-  response: AuthenticationResponseJSON;
-  totpCode?: string | null;
-}): Promise<ServedLockWrap> {
+export async function unlockWithPasskeyAssertion(
+  input: {
+    cellId: string;
+    response: AuthenticationResponseJSON;
+  } & LockAppCodes
+): Promise<ServedLockWrap> {
   return (await postPrivateJson(`${ROOT}/unlock/passkey`, input)) as ServedLockWrap;
 }
 
@@ -220,12 +230,13 @@ export async function issuePasswordUnlockChallenge(input: { cellId: string }): P
   };
 }
 
-export async function unlockWithPasswordCheck(input: {
-  cellId: string;
-  challenge: string;
-  signature: string;
-  totpCode?: string | null;
-}): Promise<ServedLockWrap> {
+export async function unlockWithPasswordCheck(
+  input: {
+    cellId: string;
+    challenge: string;
+    signature: string;
+  } & LockAppCodes
+): Promise<ServedLockWrap> {
   return (await postPrivateJson(`${ROOT}/unlock/password`, input)) as ServedLockWrap;
 }
 
@@ -233,21 +244,22 @@ export async function unlockWithPasswordCheck(input: {
 export async function startLockWait(input: {
   operation: TenantLockWaitOperation;
 }): Promise<TenantLockWait> {
-  const body = await postPrivateJson(`${ROOT}/wait`, input);
+  const body = await postLockChange(`${ROOT}/wait`, input);
   return body.wait as TenantLockWait;
 }
 
 export async function cancelLockWait(input: {
   proof: CeremonyProof;
 }): Promise<{ cancelled: boolean }> {
-  const body = await postPrivateJson(`${ROOT}/wait/cancel`, input);
+  const body = await postLockChange(`${ROOT}/wait/cancel`, input);
   return { cancelled: body.cancelled === true };
 }
 
-export async function unlockCodeWrap(input: {
-  cellId: string;
-  kind: "recovery" | "contact";
-  totpCode?: string | null;
-}): Promise<ServedLockWrap> {
+export async function unlockCodeWrap(
+  input: {
+    cellId: string;
+    kind: "recovery" | "contact";
+  } & LockAppCodes
+): Promise<ServedLockWrap> {
   return (await postPrivateJson(`${ROOT}/unlock/code`, input)) as ServedLockWrap;
 }

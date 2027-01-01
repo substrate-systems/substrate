@@ -28,10 +28,10 @@
     border-color var(--dur-hover) ease,
     box-shadow var(--dur-hover) ease;
 }
-/* A field straight on a flow page: the flow's panel colour and its stronger line (R47). */
-.onPage {
-  border-color: var(--exo-border-field);
-  background: var(--bg-raised);
+.multiline {
+  height: auto;
+  padding-block: 12px;
+  resize: vertical;
 }
 .input::placeholder {
   color: var(--fg-placeholder);
@@ -71,5 +71,49 @@
   color: var(--fg-placeholder);
 }
 .error {
+  color: var(--fg-primary);
+}
+
+/* Straight on a flow page (evermatter-landing.html, .je). */
+.onPage {
+  text-align: left;
+}
+
+.onPage .label {
+  margin-bottom: 10px;
+  font: 15px/24px var(--font-sans-exo);
+}
+
+.onPage .input {
+  height: 58px;
+  padding: 0 20px;
+  border-color: var(--exo-border-strong);
+  border-radius: 15px;
+  background: var(--bg-elevated);
+  font-size: 18px;
+}
+
+.onPage .input::placeholder {
+  color: var(--fg-secondary);
+}
+
+.onPage .input:focus {
+  border-color: var(--exo-amber);
+  box-shadow: none;
+}
+
+.onPage .input.flagged[aria-invalid="true"]:not(:focus) {
+  border-color: var(--fg-primary);
+  box-shadow: 0 0 0 0.5px var(--fg-primary);
+}
+
+.onPage .line {
+  padding-top: 10px;
+  color: var(--fg-secondary);
+  font-size: 14.5px;
+  line-height: 21px;
+}
+
+.onPage .error {
   color: var(--fg-primary);
 }

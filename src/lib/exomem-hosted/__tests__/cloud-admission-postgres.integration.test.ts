@@ -1424,6 +1424,7 @@ describe("Exomem Cloud admission PostgreSQL integration", { skip: !databaseUrl }
         state: "paid-invite-state",
         codeChallenge: "paid-invite-challenge",
         offlineAccess: false,
+        network: "192.0.2.1",
       });
       assert.ok(continuation, "the consent page holds a live OAuth transaction");
       const transactionDigest = tokenDigest(continuation.transaction)!;

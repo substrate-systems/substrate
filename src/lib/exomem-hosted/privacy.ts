@@ -51,11 +51,12 @@ export const privateExomemPaths: readonly string[] = PRIVATE_EXOMEM_PATHS;
  * identifier as page text.
  *
  * These are deliberately *not* added to `PRIVATE_EXOMEM_PATHS`. Analytics stays
- * on here — pageviews and the deliberate events these pages fire are audited to
- * carry no secret, and the claim page's handoff events are the only measurement
- * of whether that flow works at all. What is turned off is `autocapture`, which
- * records `$el_text` for clicked elements and is the one mechanism that could
- * lift a rendered value without anyone choosing to send it.
+ * on here. The filters below reduce the claim page's address to its route, the
+ * deliberate events these pages fire are audited to carry no secret, and the
+ * claim page's handoff events are the only measurement of whether that flow
+ * works at all. What is turned off is `autocapture`, which records `$el_text`
+ * for clicked elements and is the one mechanism that could lift a rendered
+ * value without anyone choosing to send it.
  *
  * - `/endstate/claim/*` renders a live claim token (a credential).
  * - `/account` renders the account holder's email address.
@@ -97,11 +98,18 @@ export function isSensitiveTextPath(value: string): boolean {
   return SENSITIVE_TEXT_PATHS.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 }
 
+/** Decoded: `/exomem/sign%2Din` finds no page today, and must have no analytics if it ever does. */
 function pathname(value: string): string | null {
+  let path: string;
   try {
-    return new URL(value, "https://privacy.invalid").pathname;
+    path = new URL(value, "https://privacy.invalid").pathname;
   } catch {
     return null;
+  }
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
   }
 }
 
@@ -123,26 +131,72 @@ export function isPrivateExomemPath(value: string): boolean {
   );
 }
 
-export function shouldMountAnalytics(value: string | null): boolean {
-  return value !== null && !isPrivateExomemPath(value);
+/** Set once analytics has stopped in this document. Only the browser ever sets it. */
+let analyticsStopped = false;
+
+/** One way: nothing starts analytics again before the next document. */
+export function stopAnalyticsInThisDocument(): void {
+  analyticsStopped = true;
 }
 
+export function shouldMountAnalytics(value: string | null): boolean {
+  return !analyticsStopped && value !== null && !isPrivateExomemPath(value);
+}
+
+/**
+ * The sign-in page with its steps: the one private page that the public pages change into without
+ * a new document, because the change is one movement. Analytics stops there for as long as the
+ * document lives (`switchAnalyticsOff` in src/lib/analytics.ts), also after a way back.
+ */
+export function isSignInPath(value: string | null): boolean {
+  // The server answers the address with a slash at its end too.
+  const path = value === null ? null : pathname(value)?.replace(/\/$/, "");
+  return path === "/exomem/sign-in" || path === "/sign-in";
+}
+
+/**
+ * Every other private page gets a document of its own, in which analytics never ran; also when a
+ * person comes to it from the sign-in page of a document that had analytics.
+ */
 export function shouldReloadAnalyticsDocument(
   analyticsMounted: boolean,
   value: string | null
 ): boolean {
-  return analyticsMounted && value !== null && isPrivateExomemPath(value);
+  return analyticsMounted && value !== null && isPrivateExomemPath(value) && !isSignInPath(value);
+}
+
+/** The segment that differs per visit. The SDK copies the page's address into many properties. */
+const CLAIM_PAGE = /(\/endstate\/claim\/)[^/?#\s"'<>,]+/g;
+
+/** The value with every claim page address reduced to its route, or the same value when it has none. */
+function withClaimRoute<T>(value: T): T {
+  if (typeof value === "string") return value.replace(CLAIM_PAGE, "$1[token]") as T;
+  if (Array.isArray(value)) {
+    const items = value.map(withClaimRoute);
+    return items.some((item, index) => item !== value[index]) ? (items as T) : value;
+  }
+  if (value === null || typeof value !== "object" || value instanceof Date) return value;
+  // A heatmap event keys its data by address.
+  let changed = false;
+  const entries = Object.entries(value).map(([key, item]) => {
+    const entry = [withClaimRoute(key), withClaimRoute(item)] as const;
+    changed ||= entry[0] !== key || entry[1] !== item;
+    return entry;
+  });
+  return changed ? (Object.fromEntries(entries) as T) : value;
 }
 
 export function filterVercelAnalyticsEvent<T extends VercelAnalyticsEvent>(event: T): T | null {
-  return isPrivateExomemPath(event.url) ? null : event;
+  return analyticsStopped || isPrivateExomemPath(event.url) ? null : withClaimRoute(event);
 }
 
 export function filterPostHogCapture<T extends PostHogCapture>(
   capture: T | null,
   currentUrl: string
 ): T | null {
-  if (!capture || isPrivateExomemPath(currentUrl)) return null;
+  if (!capture || analyticsStopped || isPrivateExomemPath(currentUrl)) return null;
   const eventUrl = capture.properties?.$current_url;
-  return typeof eventUrl === "string" && isPrivateExomemPath(eventUrl) ? null : capture;
+  return typeof eventUrl === "string" && isPrivateExomemPath(eventUrl)
+    ? null
+    : withClaimRoute(capture);
 }

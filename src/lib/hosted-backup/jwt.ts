@@ -100,6 +100,7 @@ async function signCompactJwt(payload: Record<string, unknown>): Promise<string>
 
 export async function mintAccessToken(params: {
   userId: string;
+  recoveryGeneration: number;
   subscriptionStatus: SubscriptionStatus;
 }): Promise<{ token: string; jti: string; exp: number; iat: number }> {
   const iat = Math.floor(Date.now() / 1000);
@@ -114,6 +115,7 @@ export async function mintAccessToken(params: {
     exp,
     jti,
     subscription_status: params.subscriptionStatus,
+    recovery_generation: params.recoveryGeneration,
   };
   const token = await signCompactJwt(claims);
   return { token, jti, exp, iat };
@@ -139,6 +141,7 @@ export async function mintRecoveryToken(params: {
 
 export async function mintBrowserSessionToken(params: {
   userId: string;
+  recoveryGeneration: number;
 }): Promise<{ token: string; jti: string; exp: number }> {
   const iat = Math.floor(Date.now() / 1000);
   const exp = iat + BROWSER_SESSION_TOKEN_TTL_S;
@@ -151,6 +154,7 @@ export async function mintBrowserSessionToken(params: {
     nbf: iat,
     exp,
     jti,
+    recovery_generation: params.recoveryGeneration,
   };
   const token = await signCompactJwt(claims);
   return { token, jti, exp };
@@ -166,6 +170,7 @@ type VerifiedClaims = {
   jti: string;
   aud: string;
   exp: number;
+  recoveryGeneration: number;
 };
 
 function decodeJsonPart<T>(part: string): T {
@@ -225,6 +230,7 @@ export async function verifyAccessToken(
     jti: claims.jti,
     aud: claims.aud,
     exp: claims.exp,
+    recoveryGeneration: claims.recovery_generation ?? 0,
   };
 }
 
@@ -235,11 +241,16 @@ export async function verifyRecoveryToken(token: string): Promise<{ userId: stri
 
 export async function verifyBrowserSessionToken(
   token: string
-): Promise<{ userId: string; jti: string; exp: number }> {
+): Promise<{ userId: string; jti: string; exp: number; recoveryGeneration: number }> {
   const claims = await verifyAccessToken(token, {
     audience: BROWSER_SESSION_AUDIENCE,
   });
-  return { userId: claims.userId, jti: claims.jti, exp: claims.exp };
+  return {
+    userId: claims.userId,
+    jti: claims.jti,
+    exp: claims.exp,
+    recoveryGeneration: claims.recoveryGeneration,
+  };
 }
 
 export const _internal = {

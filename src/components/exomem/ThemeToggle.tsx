@@ -9,14 +9,18 @@ import {
   useSyncExternalStore,
   type KeyboardEvent,
 } from "react";
+import { flushSync } from "react-dom";
 import {
+  currentExomemTheme,
   currentExomemThemeChoice,
+  effectiveExomemTheme,
   EXOMEM_THEME_CHANGE_EVENT,
   EXOMEM_THEME_CHOICES,
   exomemThemeSaveState,
   setExomemThemeChoice,
   type ExomemThemeChoice,
 } from "@/lib/exomem/theme";
+import { turnTheme } from "./theme-turn";
 import styles from "./ThemeToggle.module.css";
 
 // Every toggle on the page follows the theme on <html>, whoever changed it.
@@ -52,7 +56,7 @@ function ThemeGlyph({ choice }: { choice: ExomemThemeChoice }) {
       {choice === "auto" ? (
         <>
           <circle cx="7.5" cy="7.5" r="6" fill="none" stroke="currentColor" strokeWidth="1.425" />
-          <path d="M7.5 1.50 A6.00 6.00 0 0 0 7.5 13.50 Z" fill="currentColor" />
+          <path d="M7.5 1.50 A6.00 6.00 0 0 1 7.5 13.50 Z" fill="currentColor" />
         </>
       ) : choice === "dark" ? (
         <path
@@ -79,7 +83,14 @@ function ThemeGlyph({ choice }: { choice: ExomemThemeChoice }) {
 }
 
 /** One account-aware theme menu; existing imports share the same control. */
-export function ThemeToggle({ align = "start" }: { align?: "start" | "end" }) {
+export function ThemeToggle({
+  align = "start",
+  turn = false,
+}: {
+  align?: "start" | "end";
+  /** The page turns inside out when light and dark change (theme-turn.ts), instead of switching. */
+  turn?: boolean;
+}) {
   const { choice, error } = JSON.parse(
     useSyncExternalStore(subscribe, snapshot, serverSnapshot)
   ) as { choice: ExomemThemeChoice; error: string | null };
@@ -102,6 +113,23 @@ export function ThemeToggle({ align = "start" }: { align?: "start" | "end" }) {
   function close() {
     setOpen(false);
     button.current?.focus();
+  }
+  function choose(option: ExomemThemeChoice) {
+    const root = document.documentElement;
+    const apply = () => void setExomemThemeChoice(root, option);
+    const next = effectiveExomemTheme(
+      option,
+      window.matchMedia("(prefers-color-scheme: light)").matches
+    );
+    if (turn && button.current && next !== currentExomemTheme(root)) {
+      // The menu is gone before the browser takes its picture of the page.
+      flushSync(close);
+      const { left, top, width, height } = button.current.getBoundingClientRect();
+      turnTheme(next === "dark", { x: left + width / 2, y: top + height / 2 }, apply);
+      return;
+    }
+    apply();
+    close();
   }
   function navigate(event: KeyboardEvent) {
     const index = rows.current.indexOf(document.activeElement as HTMLButtonElement);
@@ -128,8 +156,6 @@ export function ThemeToggle({ align = "start" }: { align?: "start" | "end" }) {
         ref={button}
         type="button"
         className={styles.button}
-        data-graph-clear
-        data-graph-control
         aria-label={`Theme: ${themeLabel(choice)}`}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -178,10 +204,7 @@ export function ThemeToggle({ align = "start" }: { align?: "start" | "end" }) {
               aria-checked={choice === option}
               tabIndex={-1}
               className={styles.row}
-              onClick={() => {
-                void setExomemThemeChoice(document.documentElement, option);
-                close();
-              }}
+              onClick={() => choose(option)}
             >
               <ThemeGlyph choice={option} />
               <span className={styles.label}>{themeLabel(option)}</span>

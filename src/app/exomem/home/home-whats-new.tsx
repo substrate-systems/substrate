@@ -2,88 +2,11 @@
 
 import { useId, useState } from "react";
 import { Button } from "@/components/exomem/Button";
+import { Modal } from "@/components/exomem/Modal";
 import { Collapse } from "@/components/exomem/Transitions";
-import type { WhatsNewItem, WhatsNewSectionView } from "./home-view";
+import { Chevron } from "./home-rows";
+import type { WhatsNewFold, WhatsNewItem, WhatsNewSectionView } from "./home-view";
 import styles from "./home.module.css";
-
-const DRAWER_ID = "home-whats-new";
-const OLDER_ID = "home-whats-new-older";
-
-/** "Got it", which reads "Saving…" while the dismissal is on its way and keeps its width. */
-function GotIt({
-  working,
-  onDismiss,
-  ghost,
-}: {
-  working: boolean;
-  onDismiss: () => void;
-  ghost: boolean;
-}) {
-  return (
-    <Button
-      size={ghost ? "panel" : "detail"}
-      variant={ghost ? "ghost" : "secondary"}
-      working={working}
-      onClick={onDismiss}
-    >
-      <span className={styles.copyLabel}>
-        <span className={styles.copyReserve} aria-hidden="true">
-          Saving…
-        </span>
-        <span>{working ? "Saving…" : "Got it"}</span>
-      </span>
-    </Button>
-  );
-}
-
-function Chevron({ open }: { open: boolean }) {
-  return (
-    <span className={open ? styles.chevronOpen : styles.chevron} aria-hidden="true">
-      ›
-    </span>
-  );
-}
-
-/**
- * The line under the status: when Evermatter last updated and how many changes,
- * which opens the drawer, and "Got it" while the drawer is closed.
- */
-export function WhatsNewLine({
-  view,
-  open,
-  working,
-  leaving,
-  failed,
-  onToggle,
-  onDismiss,
-}: {
-  view: WhatsNewSectionView;
-  open: boolean;
-  /** The dismissal is on its way to the server. */
-  working: boolean;
-  /** The dismissal saved and the line is about to go: nothing is left to press. */
-  leaving: boolean;
-  /** The last dismissal did not save; the line stays until one does. */
-  failed: boolean;
-  onToggle: () => void;
-  onDismiss: () => void;
-}) {
-  return (
-    <div className={styles.whatsNewLine}>
-      <div className={styles.whatsNewActions}>
-        <Button size="line" aria-expanded={open} aria-controls={DRAWER_ID} onClick={onToggle}>
-          {view.line}
-          <Chevron open={open} />
-        </Button>
-        {!open && !leaving && <GotIt ghost working={working} onDismiss={onDismiss} />}
-      </div>
-      {/* Drawn in the gap under the line, so the page below does not move when it appears. */}
-      <span className={styles.whatsNewError} role="alert">
-        {failed && !open ? "Couldn’t save. Try Got it again." : null}
-      </span>
-    </div>
-  );
-}
 
 /** One change: its title opens the full sentence underneath. A note with no title shows its sentence. */
 function Change({ item }: { item: WhatsNewItem }) {
@@ -91,22 +14,22 @@ function Change({ item }: { item: WhatsNewItem }) {
   const id = useId();
   if (item.title === null) {
     return (
-      <li className={styles.whatsNewItem}>
+      <li>
         <p className={styles.whatsNewUntitled}>{item.text}</p>
       </li>
     );
   }
   return (
-    <li className={styles.whatsNewItem}>
+    <li>
       <button
         type="button"
-        className={styles.whatsNewTitle}
+        className={`${styles.row} ${styles.rowOpens} ${styles.rowUnfolds}`}
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((value) => !value)}
       >
-        <span>{item.title}</span>
-        <Chevron open={open} />
+        <span className={`${styles.rowText} ${styles.rowTitle}`}>{item.title}</span>
+        <Chevron />
       </button>
       <Collapse open={open}>
         <p id={id} className={styles.whatsNewText}>
@@ -127,58 +50,77 @@ function Changes({ items }: { items: WhatsNewItem[] }) {
   );
 }
 
-/** The drawer the line opens: one title per change, newest days first, older days folded. */
-export function WhatsNewDrawer({
+/** One row that opens the changes behind it: a group, or the older days. */
+function Fold({ fold }: { fold: WhatsNewFold }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <div className={styles.whatsNewFold}>
+      <button
+        type="button"
+        className={`${styles.row} ${styles.rowOpens} ${styles.rowUnfolds}`}
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span
+          className={`${styles.rowText} ${fold.count === null ? styles.rowMeta : styles.whatsNewGroup}`}
+        >
+          {fold.label}
+        </span>
+        {fold.count !== null && <span className={styles.rowMeta}>{fold.count}</span>}
+        <Chevron />
+      </button>
+      <Collapse open={open}>
+        <div id={id} className={fold.count === null ? undefined : styles.whatsNewInside}>
+          <Changes items={fold.items} />
+        </div>
+      </Collapse>
+    </div>
+  );
+}
+
+/** What the last releases changed: one title per change. The newest are open, the rest folded. */
+export function WhatsNewPane({
   view,
-  open,
+  unread,
   working,
   failed,
-  onDismiss,
+  onRead,
+  onClose,
 }: {
   view: WhatsNewSectionView;
-  open: boolean;
+  /** Whether "Got it" still has something to say to the server. */
+  unread: boolean;
+  /** That is on its way. */
   working: boolean;
+  /** The last one did not save; the dot in the menu stays until one does. */
   failed: boolean;
-  onDismiss: () => void;
+  onRead: () => void;
+  onClose: () => void;
 }) {
-  const [olderOpen, setOlderOpen] = useState(false);
   return (
-    <Collapse open={open} className={styles.whatsNewDrawer}>
-      <section id={DRAWER_ID} className={`${styles.panel} ${styles.whatsNewPanel}`}>
-        <div className={styles.whatsNewHead}>
-          <h2 className={styles.sectionTitle}>{view.title}</h2>
-          <span className={styles.whatsNewHeadEnd}>
-            {failed && open && (
-              <span className={styles.whatsNewError} role="alert">
-                Couldn’t save. Try again.
-              </span>
-            )}
-            <GotIt ghost={false} working={working} onDismiss={onDismiss} />
-          </span>
+    <Modal open onClose={onClose} title="What’s new" meta={view.days} placement="side">
+      <Changes items={view.items} />
+      {view.folds.length > 0 && (
+        <div className={styles.whatsNewFolds}>
+          {view.folds.map((fold) => (
+            <Fold key={fold.key} fold={fold} />
+          ))}
         </div>
-        <Changes items={view.items} />
-        {view.older && (
-          <>
-            <div className={styles.whatsNewFold}>
-              <span className={styles.rowMeta}>{view.older.label}</span>
-              <Button
-                variant="ghost"
-                aria-expanded={olderOpen}
-                aria-controls={OLDER_ID}
-                onClick={() => setOlderOpen((value) => !value)}
-              >
-                {olderOpen ? "Hide" : "Show"}
-                <Chevron open={olderOpen} />
-              </Button>
-            </div>
-            <Collapse open={olderOpen}>
-              <div id={OLDER_ID}>
-                <Changes items={view.older.items} />
-              </div>
-            </Collapse>
-          </>
-        )}
-      </section>
-    </Collapse>
+      )}
+      {failed && (
+        <p className={styles.dialogText} role="alert">
+          Couldn’t save. Try again.
+        </p>
+      )}
+      {unread && (
+        <div className={styles.paneActions}>
+          <Button variant="primary" size="row" working={working} onClick={onRead}>
+            {working ? "Saving…" : "Got it"}
+          </Button>
+        </div>
+      )}
+    </Modal>
   );
 }

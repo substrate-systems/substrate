@@ -17,6 +17,7 @@ import {
   tokenDigest,
 } from "./security";
 import { redirectUriApproved } from "./oauth-client-admission";
+import { pendingAuthorizationNetworkDigest } from "./rate-limit";
 import { STORED_READ, STORED_WRITE, type StoredScope } from "../exomem/oauth-scopes";
 import {
   clearRenamedCookie,
@@ -76,7 +77,9 @@ export async function createOAuthContinuation(input: {
   state: string;
   codeChallenge: string;
   offlineAccess: boolean;
-}): Promise<{ transaction: string; formNonce: string } | null> {
+  /** The caller's network, from `clientNetworkPrefixKey` or `clientNetworkKey`. */
+  network: string;
+}): Promise<{ transaction: string; formNonce: string; displaced: boolean } | null> {
   const transaction = generateExternalToken();
   const formNonce = generateExternalToken();
   const expiresAt = new Date(Date.now() + OAUTH_TRANSACTION_TTL_MS);
@@ -118,8 +121,9 @@ export async function createOAuthContinuation(input: {
     scopes,
     pkceChallenge: input.codeChallenge,
     expiresAt,
+    networkDigest: pendingAuthorizationNetworkDigest(input.network),
   });
-  return created ? { transaction, formNonce } : null;
+  return created ? { transaction, formNonce, displaced: created.displaced } : null;
 }
 
 const CONTINUATION_COOKIE_OPTIONS = {

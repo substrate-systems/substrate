@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import phone from "./phone.module.css";
 import styles from "./SegmentedSwitch.module.css";
 
@@ -9,11 +9,12 @@ type SegmentedSwitchProps<T extends string> = {
   label: string;
   /** The segments, in order (the involvement levels come from their own data). */
   options: readonly Option<T>[];
-  value: T;
+  /** Null: nothing is picked yet, so no segment is filled. */
+  value: T | null;
   onChange: (value: T) => void;
   /** What the selected segment does; its line keeps its height across segments. */
   description?: ReactNode;
-  /** page: a flow page's switch · row: Home's compact rows. */
+  /** page: a flow page's switch · row: Home's. */
   size?: "page" | "row";
 };
 
@@ -28,7 +29,18 @@ export function SegmentedSwitch<T extends string>({
 }: SegmentedSwitchProps<T>) {
   return (
     <div className={size === "row" ? `${styles.wrap} ${styles.row}` : styles.wrap}>
-      <div role="group" aria-label={label} className={styles.track}>
+      <div
+        role="group"
+        aria-label={label}
+        className={styles.track}
+        style={
+          {
+            "--segments": options.length,
+            "--picked": options.findIndex((option) => option.value === value),
+          } as CSSProperties
+        }
+        data-picked={value === null ? undefined : ""}
+      >
         {options.map((option) => (
           <button
             key={option.value}

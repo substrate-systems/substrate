@@ -1,0 +1,537 @@
+/* What only one of Home's pages has: the tiles of the first, the row of apps, and the panels of
+   Settings. The measures are the approved Home's. */
+
+/* --- Overview --- */
+
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+  margin-top: 3px;
+  color: var(--fg-secondary);
+  font: 400 15px/24px var(--font-sans-exo);
+}
+
+.tiles {
+  display: grid;
+  gap: 18px;
+  margin-top: 30px;
+}
+
+.tile {
+  position: relative;
+  min-width: 0;
+  border: 1px solid var(--exo-border-card);
+  border-radius: 18px;
+  background: var(--bg-panel);
+  transition: border-color var(--dur-hover) ease;
+}
+
+/* Not when the page itself comes in from another one (home-move.tsx). */
+:global(main:not([data-moved])) .tiles[data-entering] > * {
+  animation: tileComes 0.7s var(--ease-spring) var(--since, 0s) backwards;
+}
+
+:global(main:not([data-moved])) .tiles[data-entering] > :nth-child(2) {
+  animation-delay: calc(var(--since, 0s) + 0.05s);
+}
+
+/* Home · the tiles come in once, 50 ms apart */
+@keyframes tileComes {
+  from {
+    opacity: 0;
+    transform: translateY(22px);
+  }
+}
+
+.tileHead {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 17px 20px 13px;
+  border-radius: inherit;
+  color: var(--fg-primary);
+  text-decoration: none;
+}
+
+/* A press anywhere on the tile that is not on one of its own controls opens its page. */
+.tileHead::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  content: "";
+}
+
+.tileHead:focus-visible {
+  outline: none;
+}
+
+.tileHead:focus-visible::after {
+  outline: 2px solid var(--fg-primary);
+  outline-offset: 2px;
+}
+
+.tileHead h2 {
+  margin: 0;
+  font: 600 19px/26px var(--font-sans-exo);
+  letter-spacing: -0.01em;
+}
+
+.tileCount {
+  color: var(--fg-secondary);
+  font: 400 19px/26px var(--font-mono-exo);
+  letter-spacing: -0.02em;
+}
+
+.tileGo {
+  display: grid;
+  flex: none;
+  box-sizing: border-box;
+  width: 30px;
+  height: 30px;
+  margin-left: auto;
+  place-items: center;
+  border: 1px solid var(--exo-border-card);
+  border-radius: 50%;
+  transition: 0.35s var(--ease-spring);
+}
+
+.tileGo svg {
+  color: inherit;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tile:hover {
+    border-color: var(--exo-border-strong);
+  }
+
+  .tile:hover .tileGo {
+    border-color: var(--fg-primary);
+    background: var(--fg-primary);
+    color: var(--bg-base);
+    transform: translateX(3px);
+  }
+}
+
+.tileBody {
+  min-height: 124px;
+  padding: 0 12px 14px;
+}
+
+.tileNote,
+.pageNote {
+  margin: 0;
+  color: var(--fg-secondary);
+  font: 400 14px/21px var(--font-sans-exo);
+}
+
+.tileNote {
+  padding: 0 8px 10px;
+}
+
+.apps {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.appsFirst {
+  padding: 12px 0 18px;
+}
+
+/* Over the head's press, which covers the tile. */
+.app {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  padding: 10px 2px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--fg-primary);
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.app > span:first-child {
+  margin-bottom: 9px;
+}
+
+.app b {
+  max-width: 100%;
+  font: 500 14.5px/20px var(--font-sans-exo);
+  overflow-wrap: anywhere;
+}
+
+.app > span:nth-child(3) {
+  color: var(--fg-secondary);
+  font: 400 12.5px/20px var(--font-mono-exo);
+}
+
+.appsFirst .app b {
+  font-size: 16px;
+  line-height: 24px;
+}
+
+/* An app that is off: only its sign dims, so that its words keep their contrast. */
+.app[data-off] > span:first-child,
+.docked[data-off] > span:first-child {
+  opacity: 0.5;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .app:hover {
+    background: var(--bg-hover);
+  }
+}
+
+.tileStrip {
+  display: flex;
+  align-items: center;
+}
+
+.tileStrip .tileHead {
+  flex: none;
+  padding: 14px 8px 14px 20px;
+}
+
+.tileStrip .tileGo {
+  display: none;
+}
+
+.stripBody {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px 34px;
+  min-width: 0;
+  padding: 10px 20px;
+  color: var(--fg-body);
+  font: 400 14px/20px var(--font-sans-exo);
+}
+
+.stripBody > span {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.stripBody i {
+  color: var(--fg-secondary);
+  font: normal 400 13px/20px var(--font-mono-exo);
+}
+
+.stripBody > span > [role="img"] {
+  width: 54px;
+}
+
+/* What the plan says stands by itself on a phone, so it begins as a line of its own. */
+.stripBody b {
+  display: inline-block;
+  font-weight: 400;
+}
+
+.stripBody b::first-letter {
+  text-transform: uppercase;
+}
+
+/* --- Apps --- */
+
+.dock {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.docked {
+  display: grid;
+  flex: 0 0 128px;
+  justify-items: center;
+  align-content: start;
+  box-sizing: border-box;
+  padding: 16px 6px 17px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+  background: none;
+  color: var(--fg-primary);
+  text-align: center;
+  cursor: pointer;
+}
+
+.docked > span:first-child {
+  margin-bottom: 9px;
+  transition: transform 0.3s var(--ease-settle);
+}
+
+.docked b {
+  max-width: 100%;
+  overflow: hidden;
+  font: 500 15px/21px var(--font-sans-exo);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.docked > span:last-child {
+  min-height: 20px;
+  color: var(--fg-secondary);
+  font: 400 13px/20px var(--font-mono-exo);
+}
+
+/* The chosen app and its panel are one piece: the panel's top line is open under it. */
+.docked[aria-pressed="true"] {
+  border-color: var(--exo-border-card);
+  background: var(--bg-panel);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .docked:not([aria-pressed="true"]):hover > span:first-child {
+    transform: translateY(-3px);
+  }
+}
+
+.appPanel {
+  position: relative;
+  z-index: 1;
+  margin-top: -1px;
+  padding: 22px 24px 12px;
+}
+
+.dock:has(.docked:first-child[aria-pressed="true"]) + .appPanel {
+  border-top-left-radius: 0;
+}
+
+.two {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 48px;
+}
+
+.two > :only-child {
+  grid-column: 1 / -1;
+}
+
+.paneGroup {
+  margin-top: 10px;
+}
+
+.paneGroup:first-child {
+  margin-top: 8px;
+}
+
+.paneRows {
+  margin-top: 4px;
+}
+
+.paneRows:only-child {
+  margin-top: 0;
+}
+
+/* The pane's rows begin with a rule, under the switches. */
+.paneRows > :first-child::before {
+  display: block;
+}
+
+.paneGroup h3 {
+  margin: 0;
+  padding-bottom: 8px;
+  font: 600 15px/22px var(--font-sans-exo);
+}
+
+.signedOut {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+}
+
+.signedOut h2 {
+  margin: 0;
+  font: 600 20px/28px var(--font-sans-exo);
+  overflow-wrap: anywhere;
+}
+
+.pageNote {
+  padding-bottom: 18px;
+}
+
+/* --- Settings --- */
+
+/* Two columns that each keep their own height, read in the order of the page. */
+.settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  padding-top: 4px;
+}
+
+/* The account stands under the plan, and this page under the data. */
+.settings > :nth-child(3) {
+  grid-area: 2 / 2;
+}
+
+.settings > :nth-child(4) {
+  grid-area: 2 / 1;
+}
+
+/* --- Smaller windows --- */
+
+@media (max-width: 960px) {
+  .tiles {
+    gap: 16px;
+  }
+
+  .apps {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .docked {
+    flex-basis: 116px;
+  }
+
+  .two {
+    gap: 28px;
+  }
+
+  .stripBody {
+    gap: 6px 20px;
+    padding: 10px 20px 10px 0;
+  }
+}
+
+@media (max-width: 699px) {
+  .status {
+    font-size: 14px;
+    line-height: 21px;
+  }
+
+  .tiles {
+    gap: 12px;
+    margin-top: 18px;
+  }
+
+  .tileHead {
+    padding: 14px 16px 10px;
+  }
+
+  .tileHead h2 {
+    font-size: 18px;
+  }
+
+  .tileBody {
+    padding: 0 9px 9px;
+  }
+
+  .apps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .appsFirst .app b {
+    font-size: 14.5px;
+    line-height: 20px;
+  }
+
+  .tileStrip {
+    display: block;
+  }
+
+  .tileStrip .tileHead {
+    padding: 14px 16px 8px;
+  }
+
+  .tileStrip .tileGo {
+    display: grid;
+  }
+
+  .stripBody {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: space-between;
+    gap: 8px 14px;
+    padding: 0 16px 14px;
+  }
+
+  .stripBody > span > [role="img"],
+  .stripBody i:has(+ b) {
+    display: none;
+  }
+
+  .stripBody > :has(> b) {
+    grid-column: 1 / -1;
+  }
+
+  .dock {
+    gap: 0;
+  }
+
+  .docked {
+    flex: 1 0 74px;
+    padding: 10px 2px 12px;
+  }
+
+  .docked > span:first-child {
+    margin-bottom: 6px;
+  }
+
+  .docked b {
+    font-size: 13px;
+    line-height: 18px;
+    white-space: normal;
+  }
+
+  .docked > span:last-child {
+    min-height: 16px;
+    font-size: 11.5px;
+    line-height: 16px;
+  }
+
+  .two,
+  .settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings > :nth-child(n) {
+    grid-area: auto;
+  }
+
+  .two {
+    gap: 0;
+  }
+
+  /* One column: the rows go on under the level. */
+  .two > * + * > :first-child::before {
+    display: block;
+  }
+
+  .appPanel {
+    padding: 16px 18px 6px;
+  }
+
+  .signedOut h2 {
+    font-size: 18px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global(main:not([data-moved])) .tiles[data-entering] > * {
+    animation: none;
+  }
+
+  .tileGo,
+  .docked > span:first-child {
+    transition: none;
+  }
+
+  .tile:hover .tileGo,
+  .docked:hover > span:first-child {
+    transform: none;
+  }
+}

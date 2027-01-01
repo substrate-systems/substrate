@@ -2,19 +2,25 @@
 
 ## Purpose
 
-Define the Exomem Cloud MCP resource as an OAuth-protected resource, the Exomem authorization server, invite-based first login, durable revocable token families, fail-closed revocation, and the owner's notice when Substrate signs an app out.
+Define the Exomem Cloud MCP resource as an OAuth-protected resource, the Evermatter authorization server, invite-based first login, durable revocable token families, fail-closed revocation, and the owner's notice when Substrate signs an app out.
 
 ## Requirements
 
 ### Requirement: Public MCP Is A Standards-Compatible Protected Resource
 
-The Exomem Cloud MCP resource SHALL be a Streamable HTTP endpoint at the configured Cloud MCP URL, protected by OAuth. The gateway SHALL serve RFC 9728 protected-resource metadata at `/.well-known/oauth-protected-resource` followed by the MCP path, naming the Exomem authorization server, header bearer delivery and the supported scopes. The web application SHALL serve RFC 8414 authorization server metadata for the issuer `<public base URL>/api/exomem/oauth`. A protected request MUST carry its access token in the `Authorization` header; a token in a URL, cookie, MCP argument or session field grants no authority.
+The Exomem Cloud MCP resource SHALL be a Streamable HTTP endpoint at the configured Cloud MCP URL, protected by OAuth. The gateway SHALL serve RFC 9728 protected-resource metadata at `/.well-known/oauth-protected-resource` followed by the MCP path, naming the Evermatter authorization server, header bearer delivery and its scopes. The web application SHALL serve RFC 8414 authorization server metadata for the issuer `<app origin>/api/evermatter/oauth`. A protected request MUST carry its access token in the `Authorization` header; a token in a URL, cookie, MCP argument or session field grants no authority.
 
 #### Scenario: Unauthenticated client discovers authorization
 
 - **WHEN** a client calls the MCP resource without a valid access token
 - **THEN** it receives an HTTP `401` whose `WWW-Authenticate: Bearer` challenge names the resource's metadata document and the scopes to request
-- **AND** the metadata identifies the Exomem authorization server and the exact resource without revealing account or tenant state
+- **AND** the metadata identifies the Evermatter authorization server and the exact resource without revealing account or tenant state
+
+#### Scenario: A new client discovers the Evermatter issuer
+
+- **WHEN** a client fetches the protected-resource metadata of `https://mcp.evermatter.ai/mcp`
+- **THEN** it names `https://evermatter.ai/api/evermatter/oauth`
+- **AND** the metadata at `https://evermatter.ai/.well-known/oauth-authorization-server/api/evermatter/oauth` names that issuer and endpoints under it
 
 #### Scenario: MCP session state carries no authority
 
@@ -29,7 +35,7 @@ The Exomem Cloud MCP resource SHALL be a Streamable HTTP endpoint at the configu
 
 ### Requirement: OAuth Authorization Is Client-Bound And Exomem-Owned
 
-The authorization server SHALL implement the authorization code grant with PKCE S256, exact redirect URI binding apart from the RFC 8252 loopback port rule, short-lived single-use codes, CSRF-safe browser state, resource-indicator binding to an accepted Cloud MCP resource, and explicit read and write scopes. A Cloud grant SHALL carry both `exomem.read` and `exomem.write`: a request that omits the scope receives both, and a request for only one is refused with `invalid_scope`. Clients SHALL be admitted only through an operator registration or a validated Client ID Metadata Document from an operator-allowlisted host. While the operator enables the generic client lane, the server SHALL also admit dynamic registration and a validated Client ID Metadata Document from any HTTPS host; otherwise it SHALL refuse both. Admission SHALL confer no authority over a tenant: an admitted client reaches one only where an unspent invite or an existing ownership entitles the signed-in identity. Client resolution, authorization, consent, owner attachment, invite admission, code exchange, access lookup and refresh SHALL all apply one admission rule, so that no stage admits a client that another stage refuses. The server MUST NOT accept or pass through another provider's access token as an Exomem credential.
+The authorization server SHALL implement the authorization code grant with PKCE S256, exact redirect URI binding apart from the RFC 8252 loopback port rule, short-lived single-use codes, CSRF-safe browser state, resource-indicator binding to an accepted Cloud MCP resource, and explicit read and write scopes. A Cloud grant SHALL carry both the read and the write scope. Each issuer SHALL advertise them in its own spelling, as "Scopes Carry The Evermatter Names" states, and SHALL accept both spellings and store `exomem.read` and `exomem.write`. A request that omits the scope receives both, and a request for only one is refused with `invalid_scope`. Clients SHALL be admitted only through an operator registration or a validated Client ID Metadata Document from an operator-allowlisted host. While the operator enables the generic client lane, the server SHALL also admit dynamic registration and a validated Client ID Metadata Document from any HTTPS host; otherwise it SHALL refuse both. Admission SHALL confer no authority over a tenant: an admitted client reaches one only where an unspent invite or an existing ownership entitles the signed-in identity. Client resolution, authorization, consent, owner attachment, invite admission, code exchange, access lookup and refresh SHALL all apply one admission rule, so that no stage admits a client that another stage refuses. The server MUST NOT accept or pass through another provider's access token as an Exomem credential.
 
 #### Scenario: Approved public client authorizes correctly
 
@@ -99,7 +105,7 @@ An OAuth authorization transaction SHALL resume through the email-bound invite r
 
 ### Requirement: Token Families Provide Durable Revocable Continuity
 
-The authorization server SHALL issue high-entropy opaque authorization codes, short-lived access tokens, and, only when the client requests `offline_access`, one-time rotating refresh tokens, while storing only their digests. Every token MUST be bound to the Exomem issuer, exact MCP resource audience, client, identity, grant, scopes, and token family. Access tokens SHALL expire one hour after issuance, and the token endpoint MUST report that lifetime as `expires_in`. Access checks SHALL enforce current grant, entitlement, tenant, and explicit account/lifecycle policy; transient cell readiness MUST NOT revoke or prevent an otherwise valid ordinary refresh. Forwarding a call SHALL separately require the tenant's cell to be running or read-only. Refresh tokens SHALL slide: each rotation renews a configurable idle window, bounded by a configurable absolute family ceiling and any reviewer credential expiry. All three limits are operator configuration with secure maximums. An unset value uses the default; a value that is not a whole number in range MUST log a warning and use the default for the idle window and the family ceiling, and 0 for the reuse interval; a value above the maximum MUST log a warning and use the maximum. A spent refresh token presented again by its own client within a bounded, configurable reuse interval (seven days by default, at most thirty) SHALL receive a fresh pair in the same family without revoking it, while the family and grant are unrevoked and the family is unexpired. The client identifier is public and does not authenticate the presenter, so each such reuse starts an independent chain that only a family or grant revocation ends. One spent token SHALL mint at most sixty-four children — the one its spend created plus at most sixty-three reuses — after which presentations are refused while the family stays live; this is a loop guard for a stuck client, not a theft bound, since only family or grant revocation ends what a stolen token starts. A spent token inside the reuse interval SHALL count as live for the refetch of a self-registering client's lapsed metadata, under the same client, family and grant checks. A spent token presented after the reuse interval MUST be refused without revoking the family, and the refusal MUST be logged distinctly with the token's age since its spend; raw credentials MUST NOT be logged or persisted, and no earlier replacement token is recoverable.
+The authorization server SHALL issue high-entropy opaque authorization codes, short-lived access tokens, and, only when the client requests `offline_access`, one-time rotating refresh tokens, while storing only their digests. Every token MUST be bound to the Evermatter authorization server, under either of its issuer paths, and to the exact MCP resource audience, client, identity, grant, scopes, and token family. Access tokens SHALL expire one hour after issuance, and the token endpoint MUST report that lifetime as `expires_in`. Access checks SHALL enforce current grant, entitlement, tenant, and explicit account/lifecycle policy; transient cell readiness MUST NOT revoke or prevent an otherwise valid ordinary refresh. Forwarding a call SHALL separately require the tenant's cell to be running or read-only. Refresh tokens SHALL slide: each rotation renews a configurable idle window, bounded by a configurable absolute family ceiling and any reviewer credential expiry. All three limits are operator configuration with secure maximums. An unset value uses the default; a value that is not a whole number in range MUST log a warning and use the default for the idle window and the family ceiling, and 0 for the reuse interval; a value above the maximum MUST log a warning and use the maximum. A spent refresh token presented again by its own client within a bounded, configurable reuse interval (seven days by default, at most thirty) SHALL receive a fresh pair in the same family without revoking it, while the family and grant are unrevoked and the family is unexpired. The client identifier is public and does not authenticate the presenter, so each such reuse starts an independent chain that only a family or grant revocation ends. One spent token SHALL mint at most sixty-four children — the one its spend created plus at most sixty-three reuses — after which presentations are refused while the family stays live; this is a loop guard for a stuck client, not a theft bound, since only family or grant revocation ends what a stolen token starts. A spent token inside the reuse interval SHALL count as live for the refetch of a self-registering client's lapsed metadata, under the same client, family and grant checks. A spent token presented after the reuse interval MUST be refused without revoking the family, and the refusal MUST be logged distinctly with the token's age since its spend; raw credentials MUST NOT be logged or persisted, and no earlier replacement token is recoverable.
 
 #### Scenario: Client restarts after initial login
 
@@ -160,7 +166,7 @@ The authorization server SHALL issue high-entropy opaque authorization codes, sh
 
 #### Scenario: Access token has wrong audience or scope
 
-- **WHEN** a valid-looking token was not issued for an accepted Exomem Cloud MCP resource, or lacks `exomem.read` or `exomem.write`
+- **WHEN** a valid-looking token was not issued for an accepted Exomem Cloud MCP resource, or lacks the read or the write scope, under either scope name
 - **THEN** the gateway answers `401` for the wrong resource and `403` `INSUFFICIENT_SCOPE` for a missing scope, before any cell contact
 
 ### Requirement: Revocation Suspension And Deletion Fail Closed
@@ -675,3 +681,68 @@ For a client admitted by Client ID Metadata Document, the consent page and app s
 
 - **WHEN** a CIMD client's document names itself after another product
 - **THEN** the consent page shows that name as the client's own claim beside the host that served the document, never as verified identity
+
+### Requirement: Authorization requests are limited by network
+
+The authorize route SHALL allow at most 60 starts per IPv4 address or IPv6 /64 in each fixed 10-minute window. For IPv6, the route SHALL then allow at most 500 starts per /48 in its own fixed 10-minute window. An IPv4 caller SHALL meet only its address limit. The route SHALL count retries and check each applicable limit before it writes a pending authorization.
+
+#### Scenario: An office reaches its address limit
+
+- **WHEN** an office behind one IPv4 address or IPv6 /64 makes 60 starts in a window, including retries
+- **THEN** the route refuses further starts from that address or /64 until the window ends
+- **AND** anyone the route refused can try again in the next window
+
+#### Scenario: Networks share the limit for one IPv6 /48
+
+- **WHEN** requests from several /64 networks in one /48 reach 500 starts in a window
+- **THEN** until the window ends, the route answers further requests from that /48 with 429 and a retry time, and writes no pending authorization
+- **AND** a request from another /48 or from an IPv4 address still starts an authorization
+
+### Requirement: The Legacy OAuth Issuer Keeps Serving
+
+The web application SHALL keep serving the legacy issuer `<app origin>/api/exomem/oauth`: its metadata and its authorize, consent, token, register and revoke endpoints. Both issuers SHALL use one store, so a token, refresh token or client registration issued under either issuer is valid under both. The protected-resource metadata of an MCP host under the company site SHALL keep naming the company origin's legacy issuer.
+
+#### Scenario: A connection keeps the legacy issuer's endpoints
+
+- **WHEN** a client that discovered `https://evermatter.ai/api/exomem/oauth` refreshes, registers or revokes at its stored legacy endpoint, or refetches the legacy metadata
+- **THEN** the endpoint answers as before, and the legacy metadata names the legacy issuer
+- **AND** a refresh token issued under one path rotates under the other path in the same family
+
+#### Scenario: The company MCP host keeps its issuer
+
+- **WHEN** a client fetches the protected-resource metadata of the MCP host under the company site
+- **THEN** it names `https://substratesystems.io/api/exomem/oauth`
+
+### Requirement: Scopes Carry The Evermatter Names
+
+Each issuer SHALL name the scopes in its own spelling: `evermatter.read` and `evermatter.write` for the Evermatter issuer, `exomem.read` and `exomem.write` for the legacy issuer. The spelling covers the issuer's metadata, token responses and `invalid_scope` refusals, and an MCP host's protected-resource metadata and bearer challenge. Either issuer SHALL accept both spellings and store the legacy one, so an existing grant or token family keeps working without new consent.
+
+#### Scenario: A new client requests the Evermatter scopes
+
+- **WHEN** a client requests `evermatter.read evermatter.write offline_access` from the Evermatter issuer
+- **THEN** consent says in plain sentences what reading and writing allow, and the token response names `evermatter.read evermatter.write`
+
+#### Scenario: An existing connection keeps the legacy spelling
+
+- **WHEN** a client authorizes or refreshes at the legacy issuer with `exomem.read exomem.write`
+- **THEN** the server grants the same stored scopes, and the token response names `exomem.read exomem.write`
+- **AND** the connection's existing grant and token family keep working
+
+#### Scenario: A client requests only one scope
+
+- **WHEN** a client requests only the read or only the write scope, under either name
+- **THEN** the server refuses with `invalid_scope`, naming the read and the write scope in the spelling of the issuer it called
+
+### Requirement: The Legacy Token Endpoint Records Its Use
+
+The application SHALL record, per app origin, the last time the legacy token endpoint issued tokens, after the response. Only a successful code exchange or refresh SHALL count. The record SHALL add no latency to the token response, and a failed write SHALL NOT fail it.
+
+#### Scenario: A live legacy connection refreshes
+
+- **WHEN** a client exchanges a code or refreshes at the legacy token endpoint of an app origin
+- **THEN** the record shows a call on that origin within the last hour
+
+#### Scenario: Calls any visitor can make are not evidence
+
+- **WHEN** a legacy authorize, register or revoke call succeeds, or a call arrives on the Evermatter path
+- **THEN** the record does not change

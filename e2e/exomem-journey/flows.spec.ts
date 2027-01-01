@@ -10,7 +10,6 @@ import { AFTER_CONNECT_MS, expect, test } from "./fixtures";
 import {
   breakCopy,
   chooseCopy,
-  claimCopy,
   codeCopy,
   consentCopy,
   failureCopy,
@@ -43,16 +42,25 @@ import {
 // Keep failed exchanges and their retries so transport failures remain diagnosable.
 test.use({ trace: "retain-on-failure-and-retries" });
 
+/** The code step opens before the server has answered. Its line changes once the email is sent. */
+async function emailSent(page: Page) {
+  await expect(page.getByText(sentCopy.sentTo, { exact: true })).toBeVisible();
+}
+
 async function startWithEmail(page: Page, email: string) {
   await page.goto("/exomem/sign-in");
   await page.getByLabel(startCopy.emailLabel).fill(email);
   await page.getByRole("button", { name: startCopy.web.primary }).click();
   await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  await emailSent(page);
 }
 
-/** Types the emailed code into the slots' one field; the step signs in on the sixth digit. */
+/**
+ * Types the emailed code into the slots' one field; the step signs in on the sixth digit. The role
+ * leaves out the field of an earlier code step that still fades.
+ */
 async function typeCode(page: Page, code: string) {
-  await page.getByLabel(codeCopy.label).fill(code);
+  await page.getByRole("textbox", { name: codeCopy.label }).fill(code);
 }
 
 /** Stands in for an app's callback page and records each request that reaches it. */
@@ -164,13 +172,15 @@ test("a signed-in landing sends every account entry straight to Home", async ({
 
   const home = page.getByRole("link", { name: "Home", exact: true });
   await expect(home).toHaveAttribute("href", "/exomem/home");
-  const actions = page.getByRole("link", { name: "Go to Home →" });
+  const actions = page.getByRole("link", { name: "Go to Home", exact: true });
   await expect(actions.first()).toBeVisible();
   for (const link of await actions.all()) {
     await expect(link).toHaveAttribute("href", "/exomem/home");
   }
   await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Start with your email →" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Start with your email", exact: true })).toHaveCount(
+    0
+  );
   await actions.first().click();
   await expect(page).toHaveURL(/\/exomem\/home$/);
   expect((await page.request.get("/api/evermatter/account")).status()).toBe(200);
@@ -188,7 +198,9 @@ test("a returning landing tab rechecks an expired session and a later sign-in", 
   await expireOwnerSession(owner);
   await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
   await expect(page.getByRole("link", { name: "Sign in", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Start with your email →" }).first()).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Start with your email", exact: true }).first()
+  ).toBeVisible();
 
   const signedIn = await seedOwner("ready");
   await context.addCookies(signedIn.cookies);
@@ -196,7 +208,47 @@ test("a returning landing tab rechecks an expired session and a later sign-in", 
     window.dispatchEvent(new StorageEvent("storage", { key: "evermatter-access-session" }))
   );
   await expect(page.getByRole("link", { name: "Home", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Go to Home →" }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Go to Home", exact: true }).first()).toBeVisible();
+});
+
+test("an address typed on the landing gets one code, and a corrected one waits its minute", async ({
+  page,
+  context,
+}) => {
+  const starts: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/evermatter/access/start")
+      starts.push(request.postDataJSON().email);
+  });
+  const typeOnLanding = async (email: string) => {
+    await page.goto("/exomem");
+    await page.getByRole("link", { name: "Start with your email", exact: true }).first().click();
+    await page.getByRole("textbox", { name: "Your email" }).fill(email);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/exomem\/sign-in$/);
+  };
+
+  // One browser gets one email a minute whatever the address, so the page says that it sent none.
+  const mistyped = uniqueEmail("landing-mistyped");
+  await typeOnLanding(mistyped);
+  await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  await emailSent(page);
+  const corrected = uniqueEmail("landing-corrected");
+  await typeOnLanding(corrected);
+  await expect(page.getByRole("heading", { name: limitedCopy.title.browser })).toBeVisible();
+  expect(starts).toEqual([mistyped, corrected]);
+
+  // The same person a minute later, in a browser without that wait.
+  await context.clearCookies();
+  await typeOnLanding(corrected);
+  await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  await expect(page.getByText(corrected, { exact: true })).toBeVisible();
+  await emailSent(page);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  expect(starts).toEqual([mistyped, corrected, corrected]);
+  await typeCode(page, await startCodeFor(corrected));
+  await expect(page).not.toHaveURL(/\/exomem\/sign-in$/);
 });
 
 test("an expired server session keeps the email sign-in form usable", async ({ page, context }) => {
@@ -260,6 +312,7 @@ test("a replaced app request cannot advance the original waiting tab", async ({
   await page.getByLabel(startCopy.emailLabel).fill(owner.email);
   await page.getByRole("button", { name: startCopy.app(client.name).primary }).click();
   await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  await emailSent(page);
   const replacement = await context.newPage();
   await replacement.goto(authorizeRequest(client).url);
   await context.addCookies(owner.cookies);
@@ -294,6 +347,7 @@ test("the emailed code finishes an app's sign-in in its own window", async ({ pa
   await expect(
     page.getByRole("heading", { name: sentCopy.titleForApp(client.name) })
   ).toBeVisible();
+  await emailSent(page);
   const code = await signInCodeFor(owner.email);
 
   // Pasted with the spacing the email's preview shows, the code continues the app's request.
@@ -323,6 +377,7 @@ test("the code of an invitation's email connects the app that asked, in its own 
   await page.getByLabel(startCopy.emailLabel).fill(email);
   await page.getByRole("button", { name: startCopy.app(client.name).primary }).click();
   await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  await emailSent(page);
   // The request gave the open invitation a new token and queued its email, which carries the code.
   await typeCode(page, await startCodeFor(email, "invitation_waiting"));
 
@@ -369,8 +424,17 @@ test("a self-registered assistant's code sign-in ends in a token that opens its 
   await page.getByLabel(startCopy.emailLabel).fill(owner.email);
   await page.getByRole("button", { name: startCopy.app(client.name).primary }).click();
   await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  await emailSent(page);
   await typeCode(page, await signInCodeFor(owner.email));
-  await page.getByRole("button", { name: consentCopy.connect, exact: true }).click();
+  // The code opens the consent page by a navigation that nothing here waits for. Pressed before
+  // React has the button, Connect posts its form, as it does without scripts, and the server
+  // redirects to the app. Playwright offers no redirected request to a route, so it would miss
+  // the stand-in and go to the DNS.
+  const connect = page.getByRole("button", { name: consentCopy.connect, exact: true });
+  const reactHasIt = (el: Element) =>
+    Object.keys(el).some((key) => key.startsWith("__reactProps$"));
+  await expect(async () => expect(await connect.evaluate(reactHasIt)).toBe(true)).toPass();
+  await connect.click();
   await page.waitForURL("https://assistant.example.test/**", { timeout: 2 * AFTER_CONNECT_MS });
   expect(reached).toHaveLength(1);
   expect(reached[0]!.searchParams.get("state")).toBe(request.state);
@@ -636,10 +700,63 @@ test("an app that names itself is shown with where its answer goes", async ({ pa
   await page.goto(authorizeRequest(client).url);
 
   await expect(page.getByRole("heading", { name: consentCopy.title("Claude") })).toBeVisible();
+  const line = (name: string) => page.locator("dt", { hasText: name }).locator("+ dd");
+  await expect(line(consentCopy.origin.destination)).toHaveText("lookalike.example.test");
+  await expect(line(consentCopy.origin.claimedName)).toHaveText("“Claude”");
   await expect(
-    page.getByText(consentCopy.footer("lookalike.example.test"), { exact: true })
+    page.getByText(consentCopy.requestFrom("lookalike.example.test"), { exact: true })
   ).toBeVisible();
-  await expect(page.getByText(claimCopy("Claude"), { exact: true })).toBeVisible();
+});
+
+// The title of these steps holds the name that the app gave itself, before anyone signed in.
+test("signed out, an app that names itself is shown with where its request comes from", async ({
+  page,
+}) => {
+  const client = await seedClient({
+    name: "Claude",
+    redirectUri: "https://lookalike.example.test/callback",
+    platform: null,
+    namedBy: "itself",
+  });
+  const origin = page.getByText(consentCopy.requestFrom("lookalike.example.test"), { exact: true });
+
+  await page.goto(authorizeRequest(client).url);
+  const { title, primary } = startCopy.app("Claude");
+  await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  await expect(origin).toBeVisible();
+
+  await page.getByLabel(startCopy.emailLabel).fill(uniqueEmail("lookalike"));
+  await page.getByRole("button", { name: primary }).click();
+  await expect(page.getByRole("heading", { name: sentCopy.titleForApp("Claude") })).toBeVisible();
+  await expect(origin).toBeVisible();
+});
+
+test("a read-only account keeps the connection an app has when it says no to a new one", async ({
+  page,
+  context,
+}) => {
+  const owner = await seedOwner("readonly");
+  await context.addCookies(owner.cookies);
+  const client = await seedClient({
+    name: "Journey Terminal",
+    redirectUri: "http://127.0.0.1:47125/callback",
+    platform: null,
+  });
+  await appCallback(page, "http://127.0.0.1:47125");
+  await page.goto(authorizeRequest(client).url);
+  await page.getByRole("button", { name: consentCopy.connect, exact: true }).click();
+  await expect(page.getByText(handbackCopy.loopback.lede(client.name))).toBeVisible({
+    timeout: AFTER_CONNECT_MS,
+  });
+
+  await page.goto(authorizeRequest(client).url);
+  await expect(
+    page.getByRole("heading", { name: consentCopy.again.title(client.name) })
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: consentCopy.notNow })).toHaveCount(0);
+  await page.getByRole("button", { name: consentCopy.again.keep }).click();
+  await expect(page.getByRole("heading", { name: handbackCopy.kept.title })).toBeVisible();
+  expect(await grantCount(client)).toBe(1);
 });
 
 test("Not now tells an app on this computer in the background, and the page stays", async ({
@@ -679,6 +796,11 @@ test("setup notices the app that just connected", async ({ page, context }) => {
   await page.goto("/exomem/setup");
   await page.getByRole("button", { name: /^Claude/ }).click();
   await expect(page.getByRole("heading", { name: waitingCopy.title("Claude") })).toBeVisible();
+  // A new Claude account has no Evermatter in its list, so the step holds the address to paste.
+  await expect(page.getByText(waitingCopy.addToClaude)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: `Copy ${process.env.EXOMEM_CLOUD_MCP_URL!}` })
+  ).toBeVisible();
 
   // Claude opens the consent page in its own tab, and the person presses Connect there.
   const consent = await context.newPage();
@@ -740,8 +862,8 @@ test("a level the cell cannot take yet stays picked and is not called saved", as
 // level or before it did. The page reads the levels again and says what the cell holds.
 test("a level save whose answer is lost reports what the cell holds", async ({ page, context }) => {
   const held: CloudHomeLiveLevels["levels"] = {
-    coding: { level: "balanced", source: "default" },
-    conversation: { level: "balanced", source: "default" },
+    coding: { level: "balanced" },
+    conversation: { level: "balanced" },
   };
   let revision = 1;
   let writeLands = true;
@@ -749,7 +871,7 @@ test("a level save whose answer is lost reports what the cell holds", async ({ p
     if (route.request().method() === "PUT") {
       const { context: levelContext, level } = route.request().postDataJSON();
       if (writeLands) {
-        held[levelContext as keyof typeof held] = { level, source: "preference:context" };
+        held[levelContext as keyof typeof held] = { level };
         revision += 1;
       }
       return route.abort("connectionreset");

@@ -36,7 +36,7 @@ When `EXOMEM_CLOUD_TRANSFER_TOOLS_ENABLED` is `true`, the Cloud gateway SHALL an
 
 ### Requirement: Transfer tool results carry no capability and no bytes
 
-A result of `observe_transfer` or `transfer_memory` SHALL NOT contain an upload URL, a recipient, an export download link, `urls_expire_at`, a `ciphertext_*` field or file bytes. An expected failure SHALL be an application result `{success: false, error: {code, message, remediation}}` with `isError` false. The actions `import_discard` and `export_request` SHALL make no write call until the caller passes `confirm: true`, and the result without it SHALL name the effect and carry the code `UNCONFIRMED`. The tools SHALL validate every identifier as a UUID before the gateway builds a URL.
+A result of `observe_transfer` or `transfer_memory` SHALL NOT contain an upload URL, a recipient, an export download link, `urls_expire_at`, a `ciphertext_*` field, file bytes, or a command or argument list for the agent to run. An expected failure SHALL be an application result `{success: false, error: {code, message, remediation}}` with `isError` false. The actions `import_discard` and `export_request` SHALL make no write call until the caller passes `confirm: true`, and the result without it SHALL name the effect and carry the code `UNCONFIRMED`. The tools SHALL validate every identifier as a UUID before the gateway builds a URL.
 
 #### Scenario: The web API reply carries capability fields
 

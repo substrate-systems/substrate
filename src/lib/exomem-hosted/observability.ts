@@ -136,6 +136,7 @@ const ERROR_CODES = new Set([
   "FACTOR_REFUSED",
   "PASSKEY_UNKNOWN",
   "AUTHENTICATOR_LOCKED",
+  "AUTHENTICATOR_PAIR_REQUIRED",
   "SECOND_STEP_INVALID",
   "FACTOR_CHECK_REQUIRED",
   "MAILBOX_PROOF_REQUIRED",
@@ -197,6 +198,8 @@ export type OperationalEvent = {
   resourcePresent?: boolean;
   scopePresent?: boolean;
   offlineAccessPresent?: boolean;
+  /** Whether every place for pending authorizations was taken, so an admitted start ended another request. */
+  displacedPending?: boolean;
   /** Provider send attempts made for the email, and milliseconds from due to provider acceptance. */
   attempts?: number;
   queueMs?: number;
@@ -321,6 +324,9 @@ export function buildOperationalEvent(
       : {}),
     ...(optionalBoolean(input.offlineAccessPresent) !== undefined
       ? { offlineAccessPresent: optionalBoolean(input.offlineAccessPresent) }
+      : {}),
+    ...(optionalBoolean(input.displacedPending) !== undefined
+      ? { displacedPending: optionalBoolean(input.displacedPending) }
       : {}),
     ...(optionalCount(input.attempts) !== undefined
       ? { attempts: optionalCount(input.attempts) }

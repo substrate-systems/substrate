@@ -355,7 +355,7 @@ export function rekeyingEventStream(
         }
       },
       cancel(reason) {
-        return reader.cancel(reason);
+        return reader.cancel(reason).catch(() => undefined);
       },
     },
     { highWaterMark: 1 }
@@ -389,7 +389,7 @@ export async function readBoundedCellAnswer(
             else controller.enqueue(next.value);
           },
           cancel(reason) {
-            return reader.cancel(reason);
+            return reader.cancel(reason).catch(() => undefined);
           },
         }),
       };

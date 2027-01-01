@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { createHash, createHmac, generateKeyPairSync, verify } from "node:crypto";
+import crypto, { createHash, createHmac, generateKeyPairSync, verify } from "node:crypto";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import { resolve } from "node:path";
+import { inspect } from "node:util";
 import { decodeJwt, jwtVerify, SignJWT } from "jose";
 import { deriveCloudCellBearer } from "../../lib/exomem-hosted/cloud-cell-bearer";
 import {
@@ -18,11 +21,25 @@ import type { ActiveCloudServiceCredential } from "../../lib/exomem-hosted/cloud
 import {
   buildCloudProtectedResourceMetadata,
   handleCloudDiscoveryRequest,
+  handleCloudDownloadRequest,
   handleCloudImportRecipientRequest,
   handleCloudMcpRequest,
+  handleCloudUploadRequest,
   resetCloudGatewayConcurrencyForTests,
   type CloudGatewayDependencies,
 } from "../cloud-handler";
+import {
+  CLOUD_DOWNLOAD_KEY_HEADER,
+  signCloudDownloadKey,
+  signCloudUploadRoute,
+} from "../cloud-origin";
+import {
+  DOWNLOAD_TICKET_CONTRACT,
+  EXAMPLE_CONFIG,
+  EXAMPLE_EXPIRES_AT,
+  EXAMPLE_LOGIN,
+  EXAMPLE_SIGNING_KEY,
+} from "./download-ticket-fixture";
 import { testUpstream } from "./upstream-fixture";
 
 // Task 3.6: the gateway Cloud handler (design D3), against a small real HTTP
@@ -249,7 +266,8 @@ describe("Cloud import recipient at the gateway", () => {
 type StandInCellBehavior =
   | { kind: "ok"; chunks: string[]; chunkDelayMs?: number }
   | { kind: "unauthorized" }
-  | { kind: "header-mismatch" };
+  | { kind: "header-mismatch" }
+  | { kind: "redirect"; location: string };
 
 type StandInCell = {
   server: Server;
@@ -272,6 +290,11 @@ async function startStandInCell(behavior: StandInCellBehavior): Promise<StandInC
     if (behavior.kind === "unauthorized") {
       res.writeHead(401, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "unauthorized" }));
+      return;
+    }
+    if (behavior.kind === "redirect") {
+      res.writeHead(307, { location: behavior.location });
+      res.end();
       return;
     }
     if (behavior.kind === "header-mismatch") {
@@ -997,6 +1020,7 @@ describe("Exomem Cloud gateway handler", () => {
           "cache-control": "public, max-age=3600",
           "set-cookie": "leak=me",
           "x-cell-debug": "internal-detail",
+          "x-evermatter-cloud-download-key": "cell-echo",
         });
         res.end('{"ok":true}');
       });
@@ -1016,6 +1040,7 @@ describe("Exomem Cloud gateway handler", () => {
         assert.equal(response.headers.get("cache-control"), "private, no-store");
         assert.equal(response.headers.get("set-cookie"), null);
         assert.equal(response.headers.get("x-cell-debug"), null);
+        assert.equal(response.headers.get("x-evermatter-cloud-download-key"), null);
       } finally {
         server.close();
         await once(server, "close");
@@ -1078,7 +1103,7 @@ describe("Exomem Cloud gateway handler", () => {
           })) as typeof fetch,
       });
 
-      // Saturate this identity's four per-tenant concurrency slots. Each call
+      // Saturate this app's four slots. Each call
       // returns as soon as headers arrive — the bodies stay open.
       const inFlight = await Promise.all(
         Array.from({ length: 4 }, () =>
@@ -1113,6 +1138,129 @@ describe("Exomem Cloud gateway handler", () => {
       await sixth.body?.cancel();
     });
 
+    it("shares eight slots across four apps and returns each slot when the reply ends, fails or is cancelled", async () => {
+      const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+      const deps = baseDeps({
+        fetchCell: async () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                streams.push(controller);
+              },
+            })
+          ),
+      });
+      const call = (app: number, tenantId = VALID_ACCESS.tenantId) =>
+        handleCloudMcpRequest(postRequest({ bearer: CLIENT_BEARER, body: "{}" }), {
+          ...deps,
+          findAccessToken: async () => ({ ...VALID_ACCESS, tenantId, clientId: `app-${app}` }),
+        });
+      const open = await Promise.all(Array.from({ length: 8 }, (_, i) => call(i % 4)));
+      for (const response of open) assert.equal(response.status, 200);
+      const neighbour = await call(0, "another-tenant");
+      assert.equal(neighbour.status, 200);
+      await neighbour.body!.cancel();
+      const ninth = await call(0);
+      assert.equal(ninth.status, 429);
+      assert.deepEqual(await ninth.json(), { error: "RATE_LIMITED" });
+
+      streams[0].close();
+      await open[0].text();
+      streams[1].error(new Error("reply interrupted"));
+      await assert.rejects(open[1].text(), /reply interrupted/);
+      await open[2].body!.cancel();
+      const replacements = await Promise.all([call(0), call(1), call(2)]);
+      for (const response of replacements) assert.equal(response.status, 200);
+      assert.equal((await call(3)).status, 429);
+      for (const response of [...open.slice(3), ...replacements]) await response.body!.cancel();
+    });
+
+    it("counts every shared route against the same customer and keeps each route's rate limit", async () => {
+      const deps = baseDeps({ fetchCell: async () => new Response(new ReadableStream()) });
+      const open = await Promise.all(
+        Array.from({ length: 8 }, (_, i) =>
+          handleCloudMcpRequest(postRequest({ bearer: CLIENT_BEARER, body: "{}" }), {
+            ...deps,
+            findAccessToken: async () => ({
+              ...VALID_ACCESS,
+              tenantId: EXAMPLE_LOGIN.tenantId,
+              clientId: `app-${i}`,
+            }),
+          })
+        )
+      );
+      for (const response of open) assert.equal(response.status, 200);
+      const keys: string[] = [];
+      const otherApp = baseDeps({
+        config: EXAMPLE_CONFIG,
+        findAccessToken: async () => ({ ...EXAMPLE_LOGIN, scopes: VALID_ACCESS.scopes }),
+        findLogin: async () => EXAMPLE_LOGIN,
+        takeRateLimit: async (_rule, key) => {
+          keys.push(key);
+          return true;
+        },
+        findImportServingTarget: async () => undefined,
+        fetchCell: async () => assert.fail("a full pool should refuse the call before forwarding"),
+      });
+      const headers = { authorization: `Bearer ${CLIENT_BEARER}` };
+      const get = (path: string) => new Request(`http://gateway.invalid/${path}`, { headers });
+      const capsule = await signCloudUploadRoute(EXAMPLE_LOGIN, EXAMPLE_SIGNING_KEY);
+      const upload = new Request("http://gateway.invalid/upload", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer exomem-cloud-upload:v1:${Buffer.from(capsule, "ascii").toString("hex")}:${"ab".repeat(32)}`,
+        },
+      });
+      const replies = await Promise.all([
+        handleCloudDiscoveryRequest(get(".well-known/exomem-cell"), otherApp),
+        handleCloudDownloadRequest(get("download?path=example.txt"), otherApp),
+        handleCloudImportRecipientRequest(
+          get("import-recipient?import_id=1d4f6a2e-5b3c-4e7d-8f9a-0b1c2d3e4f5a"),
+          otherApp
+        ),
+        handleCloudUploadRequest(upload, otherApp),
+      ]);
+      for (const response of replies) assert.equal(response.status, 429);
+      const app = `${EXAMPLE_LOGIN.tenantId}:${EXAMPLE_LOGIN.clientId}`;
+      // The import recipient's rate counts per customer.
+      assert.deepEqual(keys.sort(), [EXAMPLE_LOGIN.tenantId, app, app, app]);
+      for (const response of open) await response.body!.cancel();
+    });
+
+    it("returns the customer slot during a hold and checks it again before retrying", async () => {
+      const cell = await startStandInCell({ kind: "ok", chunks: [] });
+      const left = Promise.withResolvers<void>();
+      let attempts = 0;
+      const deps = baseDeps({ fetchCell: async () => new Response(new ReadableStream()) });
+      const call = (index: number) =>
+        handleCloudMcpRequest(postRequest({ bearer: CLIENT_BEARER, body: "{}" }), {
+          ...deps,
+          findAccessToken: async () => ({ ...VALID_ACCESS, clientId: `other-${index % 2}` }),
+        });
+      try {
+        const held = handleCloudMcpRequest(postRequest({ bearer: CLIENT_BEARER, body: "{}" }), {
+          ...deps,
+          upstream: testUpstream({ EXOMEM_CLOUD_HOLD_BUDGET_SECONDS: "10" }),
+          cellOrigin: () => `http://127.0.0.1:${cell.port}`,
+          serverSlot: { release: left.resolve, take: () => true },
+          fetchCell: async () => {
+            if (++attempts > 1) return new Response("ok");
+            throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+          },
+        });
+        await left.promise;
+        const open = await Promise.all(Array.from({ length: 8 }, (_, i) => call(i)));
+        for (const response of open) assert.equal(response.status, 200);
+        assert.equal((await held).status, 429);
+        for (const response of open) await response.body!.cancel();
+        const next = await call(0);
+        assert.equal(next.status, 200);
+        await next.body!.cancel();
+      } finally {
+        await cell.close();
+      }
+    });
+
     it("answers CELL_AUTH_MISMATCH on a cell 401 and never relays its body", async () => {
       const cell = await startStandInCell({ kind: "unauthorized" });
       try {
@@ -1124,6 +1272,26 @@ describe("Exomem Cloud gateway handler", () => {
         assert.deepEqual(await response.json(), { error: "CELL_AUTH_MISMATCH" });
       } finally {
         await cell.close();
+      }
+    });
+
+    it("never follows a cell's redirect with the cell's bearer and proof", async () => {
+      const elsewhere = await startStandInCell({ kind: "ok", chunks: ["{}"] });
+      const cell = await startStandInCell({
+        kind: "redirect",
+        location: `http://127.0.0.1:${elsewhere.port}/mcp`,
+      });
+      try {
+        const response = await handleCloudMcpRequest(
+          postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
+          baseDeps({ fetchCell: fetchCellAt(cell.port) })
+        );
+        assert.equal(response.status, 502);
+        assert.deepEqual(await response.json(), { error: "CELL_ANSWER_INVALID" });
+        assert.equal(elsewhere.requests.length, 0, "the redirect target received the request");
+      } finally {
+        await cell.close();
+        await elsewhere.close();
       }
     });
 
@@ -1726,6 +1894,61 @@ describe("Cloud artifact fetch authority", () => {
     assert.equal(grant, null);
   });
 
+  it("does nothing more for a caller who left, and gives the slot back at once", async () => {
+    const caller = () => {
+      const left = new AbortController();
+      const sent = new Request(postRequest({ bearer: CLIENT_BEARER, body: "{}" }), {
+        signal: left.signal,
+      });
+      return { left, sent };
+    };
+
+    const during = caller();
+    const lookup = Promise.withResolvers<typeof VALID_ACCESS>();
+    const admission = handleCloudMcpRequest(
+      during.sent,
+      baseDeps({
+        findAccessToken: () => lookup.promise,
+        takeRateLimit: async (_policy, key) => {
+          assert.notEqual(key, `${VALID_ACCESS.tenantId}:${VALID_ACCESS.clientId}`);
+          return true;
+        },
+      })
+    );
+    during.left.abort();
+    lookup.resolve(VALID_ACCESS);
+    assert.equal((await admission).status, 408);
+
+    // Four calls per app: each leaves while the gateway waits with its slot.
+    const notice = Promise.withResolvers<null>();
+    const pendings: Promise<Response>[] = [];
+    for (let call = 0; call < 4; call += 1) {
+      const { left, sent } = caller();
+      const waiting = Promise.withResolvers<void>();
+      pendings.push(
+        handleCloudMcpRequest(
+          sent,
+          baseDeps({
+            serviceNoticeHeader: () => {
+              waiting.resolve();
+              return notice.promise;
+            },
+            fetchCell: async () => assert.fail("a caller who left reaches no cell"),
+          })
+        )
+      );
+      await waiting.promise;
+      left.abort();
+    }
+    const next = await handleCloudMcpRequest(
+      postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
+      baseDeps({ fetchCell: async () => new Response("served") })
+    );
+    assert.equal(await next.text(), "served");
+    notice.resolve(null);
+    for (const pending of pendings) assert.equal((await pending).status, 408);
+  });
+
   it("passes a slow request through once without losing its outstanding read", async (context) => {
     context.mock.timers.enable({ apis: ["setTimeout"] });
     const { privateKey } = generateKeyPairSync("ed25519");
@@ -1769,6 +1992,117 @@ describe("Cloud artifact fetch authority", () => {
   });
 });
 
+describe("Cloud source connection header", () => {
+  beforeEach(() => resetCloudGatewayConcurrencyForTests());
+  const IDENTIFIER = "c".repeat(43);
+  const REFRESH = {
+    operation: "records.refresh_source",
+    arguments: { connection: { provider: "listenbrainz" }, schedule: {} },
+  };
+
+  /** Sends one body through the gateway; returns the header the cell receives and the lookups. */
+  async function forwarded(
+    body: string,
+    find: (tenantId: string) => Promise<string | null> = async () => IDENTIFIER
+  ): Promise<{ header: string | null; renamed: string | null; lookups: string[] }> {
+    const lookups: string[] = [];
+    let headers = new Headers();
+    let received = "";
+    const response = await handleCloudMcpRequest(
+      postRequest({ bearer: CLIENT_BEARER, body }),
+      baseDeps({
+        findSourceConnection: async (tenantId) => {
+          lookups.push(tenantId);
+          return find(tenantId);
+        },
+        fetchCell: async (_url, init) => {
+          headers = new Headers(init!.headers);
+          received = await new Response(init!.body).text();
+          return new Response("ok");
+        },
+      })
+    );
+    assert.equal(await response.text(), "ok");
+    assert.equal(received, body, "the cell gets the caller's bytes");
+    return {
+      header: headers.get("x-exomem-source-connection"),
+      renamed: headers.get("x-evermatter-source-connection"),
+      lookups,
+    };
+  }
+  const call = (name: string, args: unknown) =>
+    JSON.stringify({ method: "tools/call", params: { name, arguments: args } });
+
+  it("names the signed-in tenant's live connection on a source refresh", async () => {
+    assert.deepEqual(await forwarded(call("manage_memory", REFRESH)), {
+      header: `v1.${IDENTIFIER}`,
+      renamed: `v1.${IDENTIFIER}`,
+      lookups: [VALID_ACCESS.tenantId],
+    });
+  });
+
+  it("reads the operation when its own arguments are JSON text", async () => {
+    const text = { ...REFRESH, arguments: JSON.stringify(REFRESH.arguments) };
+    assert.equal((await forwarded(call("manage_memory", text))).header, `v1.${IDENTIFIER}`);
+  });
+
+  it("makes no lookup and sends no header for any other call", async () => {
+    const others = [
+      call("manage_memory", { ...REFRESH, operation: "records.deliver_list" }),
+      call("save_source", REFRESH),
+      call("manage_memory", "records.refresh_source"),
+      JSON.stringify({ method: "tools/list", params: { name: "manage_memory" } }),
+      "not json, but it says records.refresh_source",
+    ];
+    for (const body of others) {
+      assert.deepEqual(await forwarded(body), { header: null, renamed: null, lookups: [] }, body);
+    }
+  });
+
+  it("sends no header when the operation's name is escaped, so the cell says it could not check", async () => {
+    const escaped = call("manage_memory", REFRESH).replace(
+      "refresh_source",
+      "refresh\\u005fsource"
+    );
+    assert.equal(JSON.parse(escaped).params.arguments.operation, REFRESH.operation);
+    assert.deepEqual(await forwarded(escaped), { header: null, renamed: null, lookups: [] });
+  });
+
+  it("says none for a person without a live connection", async () => {
+    const { header } = await forwarded(call("manage_memory", REFRESH), async () => null);
+    assert.equal(header, "none");
+  });
+
+  it("says unknown, never none, when the lookup fails, and logs nothing about it", async (t) => {
+    const warn = t.mock.method(console, "warn", () => undefined);
+    const { header } = await forwarded(call("manage_memory", REFRESH), async () => {
+      throw new Error("private detail of the row");
+    });
+    assert.equal(header, "unknown");
+    const logged = JSON.stringify(warn.mock.calls.map((entry) => entry.arguments));
+    assert.match(logged, /exomem_cloud_gateway_source_connection_unknown/);
+    assert.doesNotMatch(logged, /private detail/);
+  });
+
+  it("refuses a caller that sends the header itself, before any lookup or cell", async () => {
+    for (const name of ["x-exomem-source-connection", "x-evermatter-source-connection"]) {
+      const response = await handleCloudMcpRequest(
+        postRequest({
+          bearer: CLIENT_BEARER,
+          headers: { [name]: `v1.${IDENTIFIER}` },
+          body: call("manage_memory", REFRESH),
+        }),
+        baseDeps({
+          findSourceConnection: async () => assert.fail("the lookup was reached"),
+          fetchCell: async () => assert.fail("a cell was reached"),
+        })
+      );
+      assert.equal(response.status, 400);
+      assert.deepEqual(await response.json(), { error: "HOSTED_SELECTOR_REJECTED" });
+    }
+  });
+});
+
 describe("Cloud acquire grant", () => {
   beforeEach(() => resetCloudGatewayConcurrencyForTests());
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
@@ -1792,6 +2126,8 @@ describe("Cloud acquire grant", () => {
       }),
       baseDeps({
         config,
+        soundiizOffered: () => true,
+        soundiizIsOn: async () => true,
         fetchCell: async (_url, init) => {
           grant = new Headers(init!.headers).get("x-exomem-artifact-grant");
           return new Response("ok");
@@ -1842,6 +2178,240 @@ describe("Cloud acquire grant", () => {
     assert.match(String(jti), /^[0-9a-f-]{36}$/);
     assert.equal(typeof issued_ms, "number");
     assert.equal(typeof exp, "number");
+  });
+
+  // The digests in the contract come from another implementation, and the broker's tests read the same file.
+  const LISTS = JSON.parse(
+    readFileSync(resolve(process.cwd(), "contracts/cloud-list-delivery-grant-v1.json"), "utf8")
+  ) as { name: string; arguments: Record<string, unknown>; list_sha256: string }[];
+
+  for (const { name, arguments: list, list_sha256 } of LISTS) {
+    it(`signs a one-minute grant for exactly the list that a call delivers: ${name}`, async () => {
+      for (const grant of [
+        await forwardedGrant("manage_memory", {
+          operation: "records.deliver_list",
+          arguments: list,
+        }),
+        await forwardedGrant("manage_memory", {
+          operation: "records.deliver_list",
+          arguments: JSON.stringify(list),
+        }),
+      ]) {
+        const { jti, issued_ms, exp, ...rest } = claimsOf(grant!);
+        assert.deepEqual(rest, {
+          v: 1,
+          aud: "exomem-artifact-broker",
+          sub: TEST_CELL_ID,
+          op: "deliver_list",
+          list_sha256,
+        });
+        assert.match(String(jti), /^[0-9a-f-]{36}$/);
+        const window = Number(exp) * 1000 - Number(issued_ms);
+        assert.ok(window > 59_000 && window <= 60_000, String(window));
+      }
+    });
+  }
+
+  it("reads an argument of another operation as absent when it is null, as the cell does", async () => {
+    const [{ arguments: list, list_sha256 }] = LISTS;
+    const grant = await forwardedGrant("manage_memory", {
+      operation: "records.deliver_list",
+      arguments: { ...list, schedule: null, collection: null },
+    });
+    assert.equal(claimsOf(grant!).list_sha256, list_sha256);
+  });
+
+  it("binds the last of two equal keys, as the cell reads them", async () => {
+    const [{ arguments: list, list_sha256 }] = LISTS;
+    const twice = JSON.stringify(list).replace("{", '{"title":"Another list",');
+    const grant = await forwardedGrant("manage_memory", {
+      operation: "records.deliver_list",
+      arguments: twice,
+    });
+    assert.equal(claimsOf(grant!).list_sha256, list_sha256);
+  });
+
+  const DELIVERY = { operation: "records.deliver_list", arguments: LISTS[0].arguments };
+
+  /** Sends one body to a cell that the setting names unless `offered` is false. */
+  async function sendList(
+    body: string,
+    isOn: () => Promise<boolean>,
+    offered = true
+  ): Promise<{ answer: unknown; grants: (string | null)[]; reads: string[] }> {
+    const grants: (string | null)[] = [];
+    const reads: string[] = [];
+    const response = await handleCloudMcpRequest(
+      postRequest({ bearer: CLIENT_BEARER, body }),
+      baseDeps({
+        config: SELECTED,
+        soundiizOffered: (cellId) => {
+          assert.equal(cellId, TEST_CELL_ID);
+          return offered;
+        },
+        soundiizIsOn: (tenantId) => {
+          reads.push(tenantId);
+          return isOn();
+        },
+        fetchCell: async (_url, init) => {
+          grants.push(new Headers(init!.headers).get("x-exomem-artifact-grant"));
+          return Response.json("the cell answered");
+        },
+      })
+    );
+    assert.equal(response.status, 200);
+    return { answer: await response.json(), grants, reads };
+  }
+  const listCall = (args: unknown, id: unknown = 7) =>
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: { name: "manage_memory", arguments: args },
+    });
+  const refusalOf = (answer: unknown) => {
+    const message = answer as {
+      id: unknown;
+      result: {
+        isError: boolean;
+        content: { type: string; text: string }[];
+        structuredContent: {
+          success: boolean;
+          error: { code: string; message: string; remediation: string };
+        };
+      };
+    };
+    const { isError, content, structuredContent } = message.result;
+    // The shape that the cell's own refusals have.
+    assert.equal(isError, false);
+    assert.equal(structuredContent.success, false);
+    assert.deepEqual(JSON.parse(content[0].text), structuredContent);
+    return { id: message.id, ...structuredContent.error };
+  };
+
+  it("signs a list only while the person's switch is on, and reads it on every call", async () => {
+    let on = true;
+    const read = async () => on;
+    const first = await sendList(listCall(DELIVERY), read);
+    assert.equal(first.answer, "the cell answered");
+    assert.equal(claimsOf(first.grants[0]!).list_sha256, LISTS[0].list_sha256);
+    assert.deepEqual(first.reads, [VALID_ACCESS.tenantId]);
+    on = false;
+    const second = await sendList(listCall(DELIVERY), read);
+    assert.deepEqual(second.grants, []);
+    assert.equal(refusalOf(second.answer).code, "CONNECTED_SOURCE_NOT_TURNED_ON");
+  });
+
+  it("signs nothing for a cell that the setting does not name, and lets the cell answer", async () => {
+    const sent = await sendList(listCall(DELIVERY), async () => true, false);
+    assert.deepEqual(sent, { answer: "the cell answered", grants: [null], reads: [] });
+  });
+
+  // JSON may write any name with escapes, and the cell reads the same call from each of these.
+  const spellings: [name: string, body: string][] = [
+    ["plain", listCall(DELIVERY)],
+    [
+      "arguments as JSON text",
+      listCall({ ...DELIVERY, arguments: JSON.stringify(DELIVERY.arguments) }),
+    ],
+    ["an escaped operation", listCall(DELIVERY).replace("deliver_list", "deliver\\u005flist")],
+    ["an escaped provider", listCall(DELIVERY).replace('"soundiiz"', '"\\u0073oundiiz"')],
+    ["an escaped key", listCall(DELIVERY).replace('"provider"', '"\\u0070rovider"')],
+    ["an escaped tool", listCall(DELIVERY).replace("manage_memory", "manage\\u005fmemory")],
+    [
+      "another provider first",
+      listCall(DELIVERY).replace('"provider"', '"provider":"another","provider"'),
+    ],
+  ];
+  for (const [name, body] of spellings) {
+    it(`sends nothing to the cell while the switch is off, and says where it is: ${name}`, async () => {
+      assert.deepEqual(JSON.parse(body).params.name, "manage_memory");
+      const { answer, grants } = await sendList(body, async () => false);
+      assert.deepEqual(grants, []);
+      const { message, ...rest } = refusalOf(answer);
+      assert.deepEqual(rest, {
+        id: 7,
+        code: "CONNECTED_SOURCE_NOT_TURNED_ON",
+        remediation: "see_message",
+      });
+      assert.match(
+        message,
+        /^Sending playlists to Soundiiz is off for this memory, so nothing was/
+      );
+      assert.match(
+        message,
+        / can turn it on, signed in to Home: https:\/\/\S+\/home#connected-services$/
+      );
+    });
+  }
+
+  it("sends nothing to the cell when the switch cannot be read, and logs nothing about it", async (t) => {
+    const warn = t.mock.method(console, "warn", () => undefined);
+    const { answer, grants } = await sendList(listCall(DELIVERY, "a-text-id"), async () => {
+      throw new Error("private detail of the row");
+    });
+    assert.deepEqual(grants, []);
+    const { message, ...rest } = refusalOf(answer);
+    assert.deepEqual(rest, {
+      id: "a-text-id",
+      code: "CONNECTED_SOURCE_SWITCH_UNKNOWN",
+      remediation: "retry",
+    });
+    assert.match(message, /could not check .* nothing was sent\. Try again in a minute\.$/);
+    const logged = JSON.stringify(warn.mock.calls.map((entry) => entry.arguments));
+    assert.match(logged, /exomem_cloud_gateway_soundiiz_switch_unknown/);
+    assert.doesNotMatch(logged, /private detail/);
+  });
+
+  it("leaves a call whose id it cannot echo to the cell, without a grant", async () => {
+    const { grants } = await sendList(listCall(DELIVERY, null), async () => false);
+    assert.deepEqual(grants, [null]);
+  });
+
+  it("signs no list for any provider but Soundiiz, and reads no switch for one", async () => {
+    for (const provider of ["another", "Soundiiz", " soundiiz", 7]) {
+      const list = { ...DELIVERY.arguments, connection: { provider } };
+      const sent = await sendList(listCall({ ...DELIVERY, arguments: list }), async () => true);
+      assert.deepEqual([sent.grants, sent.reads], [[null], []], String(provider));
+    }
+  });
+
+  it("signs no list grant for another operation or a list it cannot read", async () => {
+    const connection = { provider: "soundiiz" };
+    const rows = [{ title: "Paper Lanterns" }];
+    const list = { connection, title: "Evening", rows };
+    const deliver = "records.deliver_list";
+    for (const [tool, args] of [
+      ["deliver_list", list],
+      ["manage_memory", { operation: "records.refresh_source", arguments: list }],
+      ["manage_memory", { operation: deliver, ...list }],
+      ["record_memory", { action: "deliver_list", ...list }],
+      ["manage_memory", { operation: deliver, arguments: "{" }],
+      ["manage_memory", { operation: deliver, arguments: { ...list, note: "more" } }],
+      [
+        "manage_memory",
+        { operation: deliver, arguments: { ...list, connection: { ...connection, note: "more" } } },
+      ],
+      [
+        "manage_memory",
+        { operation: deliver, arguments: { ...list, rows: [{ title: "One", note: "more" }] } },
+      ],
+      [
+        "manage_memory",
+        { operation: deliver, arguments: JSON.parse('{"__proto__":{"title":"x"},"rows":[]}') },
+      ],
+      ["manage_memory", { operation: deliver, arguments: { ...list, connection: {} } }],
+      ["manage_memory", { operation: deliver, arguments: { ...list, title: 7 } }],
+      ["manage_memory", { operation: deliver, arguments: { ...list, rows: [] } }],
+      ["manage_memory", { operation: deliver, arguments: { ...list, rows: ["a title"] } }],
+      ["manage_memory", { operation: deliver, arguments: { ...list, rows: [{ album: "One" }] } }],
+      [
+        "manage_memory",
+        { operation: deliver, arguments: { ...list, rows: [{ title: "One", artists: [7] }] } },
+      ],
+      ["manage_memory", { operation: deliver, arguments: { ...list, title: "\ud800" } }],
+    ] as [string, Record<string, unknown>][])
+      assert.equal(await forwardedGrant(tool, args), null, `${tool} ${JSON.stringify(args)}`);
   });
 
   it("closes the grant window 15 minutes after it opens", async () => {
@@ -2791,5 +3361,191 @@ describe("re-keying cell saves", () => {
     );
     assert.equal(response.status, 200);
     assert.equal(await response.text(), body);
+  });
+});
+
+// fetch-cloud-originals-with-a-ticket: the key from which a cell makes its agent's download
+// tickets. The cell half is proved in the Evermatter repository, against the same contract.
+describe("Cloud download ticket key", () => {
+  const { example } = DOWNLOAD_TICKET_CONTRACT;
+  const EXAMPLE_ACCESS: ActiveCloudOAuthAccessToken = {
+    ...EXAMPLE_LOGIN,
+    scopes: ["exomem.read", "exomem.write"],
+  };
+
+  beforeEach(() => {
+    resetCloudGatewayConcurrencyForTests();
+    mock.timers.enable({ apis: ["Date"], now: example.signed_at * 1000 });
+  });
+  afterEach(() => {
+    mock.timers.reset();
+    mock.restoreAll();
+  });
+
+  /** The headers that reach the cell for one /mcp request, whose answer must be the cell's. */
+  async function forwarded(
+    overrides: Partial<CloudGatewayDependencies> = {},
+    request = postRequest({ bearer: CLIENT_BEARER, body: "{}" })
+  ): Promise<Headers> {
+    let headers: Headers | undefined;
+    const response = await handleCloudMcpRequest(
+      request,
+      baseDeps({
+        config: EXAMPLE_CONFIG,
+        findAccessToken: async () => EXAMPLE_ACCESS,
+        fetchCell: async (_url, init) => {
+          headers = new Headers(init?.headers);
+          return new Response("ok");
+        },
+        ...overrides,
+      })
+    );
+    assert.equal(await response.text(), "ok");
+    assert.ok(headers);
+    return headers;
+  }
+
+  it("makes the contract's header from the contract's key and login", () => {
+    assert.equal(CLOUD_DOWNLOAD_KEY_HEADER, DOWNLOAD_TICKET_CONTRACT.key_header);
+    const header = signCloudDownloadKey(EXAMPLE_LOGIN, EXAMPLE_SIGNING_KEY, example.signed_at);
+    assert.equal(header, example.header_value);
+    const payload = JSON.parse(Buffer.from(header.split(":")[0]!, "hex").toString("utf8"));
+    assert.deepEqual(Object.keys(payload), DOWNLOAD_TICKET_CONTRACT.payload_fields);
+    assert.equal(payload.exp - example.signed_at, DOWNLOAD_TICKET_CONTRACT.lifetime_seconds);
+  });
+
+  it("goes with each request of an OAuth login to a cell with uploads on, for the proof's login", async () => {
+    for (const method of ["POST", "DELETE"]) {
+      const headers = await forwarded(
+        {},
+        postRequest({
+          bearer: CLIENT_BEARER,
+          method,
+          body: method === "POST" ? "{}" : undefined,
+        })
+      );
+      const header = headers.get(CLOUD_DOWNLOAD_KEY_HEADER);
+      assert.equal(header, example.header_value, method);
+      // No released cell reads an older spelling, so there is none to send.
+      assert.equal(headers.get("x-exomem-cloud-download-key"), null, method);
+      const proof = decodeJwt(headers.get("x-exomem-cloud-origin")!);
+      const payload = JSON.parse(Buffer.from(header!.split(":")[0]!, "hex").toString("utf8"));
+      for (const field of ["tenant_id", "cell_id", "grant_id", "family_id"]) {
+        assert.equal(payload[field], proof[field], `${method} ${field}`);
+      }
+    }
+  });
+
+  it("never goes with a service credential, to a cell with uploads off, or without a signing key", async () => {
+    const service = await forwarded(
+      {
+        config: { ...EXAMPLE_CONFIG, uploadAllCells: true },
+        findServiceCredential: async () => SERVICE_ACCESS,
+      },
+      postRequest({ bearer: SERVICE_BEARER, body: "{}" })
+    );
+    assert.ok(service.get("x-exomem-cloud-origin"), "the service request carries its proof");
+    assert.equal(service.get(CLOUD_DOWNLOAD_KEY_HEADER), null);
+
+    const uploadsOff = await forwarded({
+      config: { ...EXAMPLE_CONFIG, uploadCells: new Set([TEST_CELL_ID]) },
+    });
+    assert.ok(uploadsOff.get("x-exomem-cloud-origin"), "the request carries its proof");
+    assert.equal(uploadsOff.get(CLOUD_DOWNLOAD_KEY_HEADER), null);
+
+    const unsigned = await forwarded({
+      config: { ...EXAMPLE_CONFIG, artifactSigningKey: undefined },
+    });
+    assert.equal(unsigned.get(CLOUD_DOWNLOAD_KEY_HEADER), null);
+  });
+
+  it("costs the request nothing else when it cannot be made", async () => {
+    const warn = mock.method(console, "warn", () => undefined);
+    // The JWT proofs are signed through Web Crypto, so only the ticket key meets this failure.
+    const sign = mock.method(crypto, "sign", () => {
+      throw new Error("the ticket key could not be signed");
+    });
+    const headers = await forwarded();
+    assert.equal(sign.mock.callCount(), 1);
+    assert.equal(headers.get(CLOUD_DOWNLOAD_KEY_HEADER), null);
+    assert.equal(decodeJwt(headers.get("x-evermatter-cloud-origin")!).purpose, "mcp");
+    assert.equal(
+      decodeJwt(headers.get("x-evermatter-cloud-upload-route")!).upload_url,
+      "https://cloud.example/upload"
+    );
+    assert.deepEqual(
+      warn.mock.calls.map((call) => call.arguments),
+      [[{ event: "exomem_cloud_gateway_download_key_unsigned" }]]
+    );
+  });
+
+  it("is made again for a retry after a hold, with a later end", async () => {
+    // The hold only asks whether this port accepts a connection.
+    const cell = await startStandInCell({ kind: "ok", chunks: [] });
+    const sent: string[] = [];
+    try {
+      const response = await handleCloudMcpRequest(
+        postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
+        baseDeps({
+          config: EXAMPLE_CONFIG,
+          findAccessToken: async () => EXAMPLE_ACCESS,
+          upstream: testUpstream({ EXOMEM_CLOUD_HOLD_BUDGET_SECONDS: "10" }),
+          cellOrigin: () => `http://127.0.0.1:${cell.port}`,
+          fetchCell: async (_url, init) => {
+            sent.push(new Headers(init?.headers).get(CLOUD_DOWNLOAD_KEY_HEADER)!);
+            if (sent.length > 1) return new Response("ok");
+            // The same second would give the same header, so the clock moves while it waits.
+            mock.timers.tick(30_000);
+            throw Object.assign(new TypeError("fetch failed"), {
+              cause: { code: "ECONNREFUSED" },
+            });
+          },
+        })
+      );
+      assert.equal(await response.text(), "ok");
+    } finally {
+      await cell.close();
+    }
+    assert.equal(sent.length, 2);
+    const ends = sent.map(
+      (header) => JSON.parse(Buffer.from(header.split(":")[0]!, "hex").toString("utf8")).exp
+    );
+    assert.deepEqual(ends, [EXAMPLE_EXPIRES_AT, EXAMPLE_EXPIRES_AT + 30]);
+  });
+
+  it("never stands in a log", async () => {
+    const lines: string[] = [];
+    for (const level of ["log", "info", "warn", "error", "debug"] as const) {
+      mock.method(console, level, (...args: unknown[]) => {
+        lines.push(inspect(args, { depth: null, maxStringLength: null, showHidden: true }));
+      });
+    }
+    // A failed note logs a line, so the capture below is known to work.
+    const recordAppUse = async () => {
+      throw Object.assign(new Error("permission denied"), { code: "42501" });
+    };
+    await forwarded({ recordAppUse });
+    const send = (overrides: Partial<CloudGatewayDependencies>) =>
+      handleCloudMcpRequest(
+        postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
+        baseDeps({
+          config: EXAMPLE_CONFIG,
+          findAccessToken: async () => EXAMPLE_ACCESS,
+          ...overrides,
+        })
+      );
+    const refused = await send({ fetchCell: async () => new Response(null, { status: 401 }) });
+    assert.equal(refused.status, 502);
+    const failed = await send({
+      fetchCell: async (_url, init) => {
+        throw new Error(
+          `cell failed with ${new Headers(init?.headers).get(CLOUD_DOWNLOAD_KEY_HEADER)}`
+        );
+      },
+    });
+    assert.equal(failed.status, 503);
+
+    assert.ok(lines.length > 0, "the console capture recorded nothing");
+    assert.equal(lines.filter((line) => line.includes(example.key_hex)).length, 0);
   });
 });

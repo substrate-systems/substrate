@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, randomInt } from "node:crypto";
 import { createServer as createTcpServer, type Socket } from "node:net";
 import { after, beforeEach, describe, it, mock } from "node:test";
 import type { ExomemCloudConfig } from "../../lib/exomem-hosted/cloud-config";
@@ -48,7 +48,7 @@ function access(tenantId: string, cellId: string): ActiveCloudOAuthAccessToken {
       redirectUris: ["https://chat.example.test/oauth/callback"],
     },
     firstParty: false,
-  reset: null,
+    reset: null,
   };
 }
 
@@ -98,16 +98,24 @@ class StandInCell {
 
   private constructor(readonly port: number) {}
 
-  /** A cell that refuses connections until the test starts it. */
+  /**
+   * A cell that refuses connections until the test starts it. Its port lies below the range that
+   * the system hands out for port 0, so no other test's server can answer on it meanwhile.
+   */
   static async stopped(): Promise<StandInCell> {
-    const probe = createTcpServer();
-    probe.listen(0, "127.0.0.1");
-    await once(probe, "listening");
-    const address = probe.address();
-    assert.ok(address && typeof address !== "string");
-    probe.close();
-    await once(probe, "close");
-    return new StandInCell(address.port);
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const port = randomInt(20_000, 30_000);
+      const probe = createTcpServer();
+      const free = await new Promise<boolean>((resolve) => {
+        probe.once("error", () => resolve(false));
+        probe.listen(port, "127.0.0.1", () => resolve(true));
+      });
+      if (!free) continue;
+      probe.close();
+      await once(probe, "close");
+      return new StandInCell(port);
+    }
+    throw new Error("no free port for the stand-in cell");
   }
 
   async start(handler: Handler): Promise<void> {
@@ -184,6 +192,92 @@ describe("Cloud gateway hold and upstream timeouts (D5)", () => {
       await restarted;
     }
   );
+
+  it("looks a source connection up once, however often a held refresh is tried", async () => {
+    const cell = await stoppedCell();
+    const settings = upstream({
+      EXOMEM_CLOUD_HOLD_BUDGET_SECONDS: "10",
+      EXOMEM_CLOUD_HOLD_INTERVAL_MS: "50",
+    });
+    let header: string | string[] | undefined;
+    const restarted = pause(500).then(() =>
+      cell.start((request, response) => {
+        header = request.headers["x-exomem-source-connection"];
+        answerOk(request, response);
+      })
+    );
+    let lookups = 0;
+    const response = await handleCloudMcpRequest(
+      mcpRequest(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "manage_memory", arguments: { operation: "records.refresh_source" } },
+        })
+      ),
+      {
+        ...deps(TENANT_A, cell.port, settings),
+        findSourceConnection: async () => {
+          lookups += 1;
+          return "d".repeat(43);
+        },
+      }
+    );
+    assert.equal(response.status, 200);
+    await response.text();
+    assert.equal(header, `v1.${"d".repeat(43)}`);
+    assert.equal(lookups, 1);
+    await restarted;
+  });
+
+  it("sends no playlist that waits for the cell when the person turns Soundiiz off", async () => {
+    const cell = await stoppedCell();
+    const settings = upstream({
+      EXOMEM_CLOUD_HOLD_BUDGET_SECONDS: "10",
+      EXOMEM_CLOUD_HOLD_INTERVAL_MS: "100",
+      EXOMEM_CLOUD_HOLD_JITTER_MS: "10",
+    });
+    const body = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "manage_memory",
+        arguments: {
+          operation: "records.deliver_list",
+          arguments: {
+            connection: { provider: "soundiiz" },
+            title: "Evening",
+            rows: [{ title: "Paper Lanterns" }],
+          },
+        },
+      },
+    });
+    let reads = 0;
+    let on = true;
+    const held = handleCloudMcpRequest(mcpRequest(body), {
+      ...deps(TENANT_A, cell.port, settings),
+      config: {
+        ...CONFIG,
+        artifactSigningKey: generateKeyPairSync("ed25519").privateKey,
+        artifactCells: new Set(["aaaaaaaaaaaaaaaa"]),
+      },
+      soundiizOffered: () => true,
+      soundiizIsOn: async () => {
+        reads += 1;
+        return on;
+      },
+    });
+    await pause(500);
+    assert.equal(reads, 1, "the call waits for the cell");
+    on = false;
+    await cell.start(answerOk);
+    const answer = await (await held).text();
+    assert.match(answer, /CONNECTED_SOURCE_NOT_TURNED_ON/);
+    assert.equal(reads, 2, "the switch is read again before the list is sent");
+    assert.deepEqual(cell.received, []);
+  });
 
   it("never retries a request after the cell read its first byte", async () => {
     let connections = 0;

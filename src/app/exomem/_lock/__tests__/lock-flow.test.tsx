@@ -341,6 +341,7 @@ afterEach(async () => {
 async function home() {
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
     url: "http://localhost/exomem/home",
+    pretendToBeVisual: true,
   });
   Object.assign(dom.window.HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) {
@@ -355,6 +356,8 @@ async function home() {
     window: dom.window,
     document: dom.window.document,
     navigator: dom.window.navigator,
+    HTMLElement: dom.window.HTMLElement,
+    requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
     IS_REACT_ACT_ENVIRONMENT: true,
   })) {
     originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -422,7 +425,14 @@ async function home() {
   };
   const recoveryCode = () =>
     text().match(/[A-Z2-9]{4}(?:-[A-Z2-9]{4}){5}-[A-Z2-9]{2}/)?.[0] ?? null;
-  return { dom, text, button, until, click, type, submit, recoveryCode };
+  const tapOutside = async () => {
+    for (const type of ["pointerdown", "click"])
+      await act(async () => {
+        const event = new dom.window.MouseEvent(type, { bubbles: true, clientX: 5, clientY: 5 });
+        dom.window.document.querySelector("dialog[open]")!.dispatchEvent(event);
+      });
+  };
+  return { dom, text, button, until, click, type, submit, recoveryCode, tapOutside };
 }
 
 it("warns before setup that losing the only passkey or app device and every code loses the vault", async () => {
@@ -458,10 +468,13 @@ it("signs the setup proofs on the server's clock when the device runs two minute
 it("enrols a password unlock end to end, unlocks with it, and refuses removal of the last unlock method", async () => {
   const page = await home();
   await page.until(() => page.button("Set up the lock"), "the setup button");
+  page.button("Set up the lock")!.focus();
   await page.click("Set up the lock");
   await page.click("I understand the vault can be lost");
   await page.until(() => page.recoveryCode(), "the minted recovery code");
   const code = page.recoveryCode()!;
+  await page.tapOutside();
+  assert.equal(page.recoveryCode(), code, "a tap outside does not lose the code");
   assert.equal(api.state.ceremonyPublicKey !== null, true);
 
   await page.click("I saved it");
@@ -477,6 +490,8 @@ it("enrols a password unlock end to end, unlocks with it, and refuses removal of
   await page.type("Type the new contact code", contactCode);
   await page.submit("Check the saved code");
   await page.until(() => page.button("Use an unlock password"), "the method choice");
+  await page.tapOutside();
+  assert.ok(page.button("Use an unlock password"), "nor the setup after it, whose codes are saved");
   assert.equal(
     api.state.wraps.some((wrap) => wrap.method === "contact_code"),
     true
@@ -487,6 +502,7 @@ it("enrols a password unlock end to end, unlocks with it, and refuses removal of
   );
 
   await page.click("Use an unlock password");
+  await page.tapOutside();
   await page.type("Unlock password", PASSWORD);
   await page.type("Type it again", PASSWORD);
   await page.submit("Set the password");
@@ -496,14 +512,19 @@ it("enrols a password unlock end to end, unlocks with it, and refuses removal of
     true
   );
 
+  await page.tapOutside();
   await page.type("Email code", "123456");
   await page.submit("Turn on the lock");
   await page.until(() => page.text().includes("Tenant lock is on"), "the enabled state");
   assert.deepEqual(emailCodes, ["123456"]);
   assert.equal(api.state.enabled, true);
 
+  page.button("Done")!.focus();
   await page.click("Done");
   await page.until(() => page.button("Unlock…"), "the locked section");
+  await new Promise(requestAnimationFrame);
+  assert.equal(document.activeElement?.tagName, "BUTTON");
+  assert.ok(document.activeElement === page.button("Unlock…"));
   await page.click("Unlock…");
   await page.click("Use a password");
   await page.type("Unlock password", PASSWORD);

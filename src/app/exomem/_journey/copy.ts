@@ -3,11 +3,13 @@
 // handoff README). Names, dates and time limits arrive as arguments: the caller
 // computes them at render from data, and nothing here holds a value.
 
-import { assistantConnectionStep } from "@/components/exomem/subscribe-line";
 import type { StartLimit } from "@/lib/exomem/access-limits";
 
 /** The board's retry label, on "That didn’t finish" and wherever a step can be tried again. */
 export const TRY_AGAIN = "Try again";
+
+/** Beside the waiting dot, while a page checks something that takes no more than a moment. */
+export const ONE_MOMENT = "One moment";
 
 /** The Journey board's own name for an app it cannot name ("other" in its APPS). */
 export const UNNAMED_APP = "your app";
@@ -30,25 +32,42 @@ export const startCopy = {
     primary: "Email me a sign-in code",
   }),
   emailLabel: "Email",
+  /** Between the email and a passkey, which are two ways to the same place. */
+  or: "or",
   reviewerLink: "App reviewer? Sign in here",
   switched: (email: string) => `Signed out of ${email}. Enter the email you want to use.`,
+};
+
+/** The line under an email field (email-check.ts), verbatim from the landing page's design. */
+export const emailCheckCopy = {
+  empty: "Type your email.",
+  noAt: "An address needs an @.",
+  noName: "The name before the @ is missing.",
+  manyAts: "One @ is enough.",
+  noDomain: "Add what comes after the @.",
+  noEnding: "Add the ending, such as .com.",
+  wrongEnding: "That ending is not right.",
+  /** The suggested address follows, as a button that fills the field. */
+  didYouMean: "Did you mean",
 };
 
 export const sentCopy = {
   /**
    * The board says "Check your email". The step is the same for every address and claims nothing
    * about it: an owner, an admitted or an invited person gets a code, a person on the waitlist
-   * gets an email that says what happens next (deviation (j)). So the heading and the field's
-   * line stay true for every outcome.
+   * gets an email that says what happens next (deviation (j)). So the heading stays true for every
+   * outcome.
    */
   title: "Check your email",
   /** An app's sign-in names the app that waits for it. */
   titleForApp: (app: string) => `Check your email to connect ${app}`,
-  /** Read before the drawn email's sender, which is a picture for everyone else. */
-  from: "Email from",
   sentTo: "Sent to",
+  /** The step opens at once, and the server has not answered yet. */
+  sendingTo: "Sending to",
+  sending: "Sending…",
+  /** Over Cloudflare's own check, on the rare day that it wants one. */
+  oneClick: "Cloudflare needs one click first. Then we send the email.",
   change: "Change",
-  /** Shown once a minute has passed since the send, when the email may have gone to spam. */
   spam: "Nothing after a minute? Look in spam.",
   resend: "Send again",
   resendIn: (wait: string) => `Send again ${wait}`,
@@ -60,9 +79,8 @@ export const sentCopy = {
  * only in the window that asked for it, so an app's own browser window finishes there too.
  */
 export const codeCopy = {
+  /** The field's name for a screen reader. */
   label: "Sign-in code",
-  /** Under the empty field, and its description: true whether or not the email has a code. */
-  hint: "If your email has a code, type its six digits. The page goes on by itself.",
   working: "Checking…",
   /**
    * Every refusal, whatever its cause: the server never says which part was wrong, and its try
@@ -95,6 +113,18 @@ export const limitedCopy = {
       "This address was asked for several times this hour, so we didn’t send another. Use the latest email from us, or check spam.",
     browser: "You asked a moment ago, so we didn’t send this one.",
     ip: "Too many requests from your network, so we didn’t send an email.",
+  } satisfies Record<StartLimit, string>,
+  /**
+   * After a request that got no answer: the page cannot know whether it arrived. If it did, the
+   * code of its email lacks the cookie that the answer brings, and an earlier code is spent. If it
+   * did not, an earlier code still works.
+   */
+  ledeCodeInDoubt: {
+    address:
+      "This address was asked for several times this hour, so we didn’t send another. If the code from your latest email doesn’t work here, send again when you can.",
+    browser:
+      "You asked a moment ago, so we didn’t send this one. If the code from your latest email doesn’t work here, send again when you can.",
+    ip: "Too many requests from your network, so we didn’t send an email. If the code from your latest email doesn’t work here, send again when you can.",
   } satisfies Record<StartLimit, string>,
   /** `when` is a duration in words (`waitInWords`), never a clock reading that could be mistaken for a time of day. */
   wait: (when: string) => `You can ask again ${when}.`,
@@ -192,7 +222,8 @@ export const inviteCopy = {
   home: "Go to Home",
   accepting: {
     title: "Setting up your Evermatter",
-    lede: "A few seconds. Then add it to your assistant.",
+    lede: "This takes a few minutes. You can close this page and come back. Then add it to your assistant.",
+    waiting: "Starting",
   },
   unusable: {
     title: "This invitation can’t be used",
@@ -217,24 +248,21 @@ export const subscribeCopy = {
     `${by}’s friend price is applied at checkout. Cancel any time through Paddle. Then add it to your assistant.`,
   primary: "Subscribe",
   notNow: "Not now",
-  confirming: {
-    title: "Confirming your payment",
-    lede: (app: string | null) =>
-      `A few seconds. ${app === null ? "Then add it to your assistant." : assistantConnectionStep(app)}`,
-  },
 };
 
 /** The two assistants with a plugin, in the order the choose step lists them. */
 export type PluginApp = "claude" | "openai";
 
 export const chooseCopy = {
-  title: "Add Evermatter to your assistant",
+  // The hard space puts the break after "to", as in the design. Both breaks are equally even, so
+  // without it the rounding of a window's width would choose.
+  title: "Add Evermatter\u00a0to your assistant",
   lede: "Your Evermatter is ready. Pick where you’ll use it first; you can add more any time.",
   rows: {
     claude: { also: "also Claude Code, Desktop and Cowork", glyph: "C" },
     openai: { also: "also Codex", glyph: "G" },
   } satisfies Record<PluginApp, { also: string; glyph: string }>,
-  open: (app: string) => `Open ${app} ↗`,
+  open: (app: string) => `Open ${app}`,
   connected: "connected ✓",
   other: {
     name: "Another app",
@@ -258,10 +286,13 @@ export const waitingCopy = {
   /** Where the app's connector settings opened. */
   where: {
     claude:
-      "Claude opened in a new tab, at Settings, then Connectors. Find Evermatter and press Connect.",
+      "Claude opened in a new tab, at Customize, then Connectors. If Evermatter is in the list, press Connect.",
     openai: "In ChatGPT, open the plugin directory. Find Evermatter and press Connect.",
   } satisfies Record<PluginApp, string>,
   atListing: AT_LISTING,
+  /** Above the address, for a Claude account that has no Evermatter in its list yet. */
+  addToClaude:
+    "If it isn’t in the list, press “+ Add”, then “Add custom connector”, and paste this address.",
   then: (app: string) => `${app} then opens a page here to confirm.`,
   pickAnother: "Pick another app",
   waitingFor: (app: string) => `Waiting for ${app}…`,
@@ -270,7 +301,6 @@ export const waitingCopy = {
 export const otherAppCopy = {
   title: "Add Evermatter to your app",
   lede: "Paste this address into the app’s connector or MCP settings. The app then opens a page here to confirm.",
-  addressLabel: "Evermatter address",
 };
 
 export const joinedCopy = {
@@ -318,6 +348,9 @@ export const consentCopy = {
   },
   preparing:
     "Your Evermatter is still starting. Connect now: its tools start working within a few minutes, and we’ll email you when it’s ready.",
+  /** For any other cell that is not running: no email says when it is back. */
+  notRunning:
+    "Your Evermatter isn’t running right now. Connect now: its tools start working once it runs.",
   readOnly: {
     lede: "You can still connect. It recalls but doesn’t save until billing is fixed.",
     notice: (until: string | null) =>
@@ -326,9 +359,42 @@ export const consentCopy = {
         : "Your last payment failed. Evermatter is read-only while Paddle retries. We don’t know when retries will end; the subscription ends after that.",
     fixBilling: "Fix billing",
   },
-  footer: (from: string) => `evermatter · request from ${from}`,
-  onThisComputer: (app: string) => `${app} on this computer`,
+  /** At the foot of every step of an app's request. */
+  requestFrom: (origin: string) => `Request from ${origin}`,
+  /** The names of the card's lines about the app: where the answer goes comes first. */
+  origin: {
+    destination: "Sends you back to",
+    /** A name that Evermatter does not vouch for (deviation (i) in the change's design). */
+    claimedName: "App-supplied name",
+    /** A CIMD app: the host its client document came from, which Evermatter did verify. */
+    vouchedHost: "Verified host",
+  },
 };
+
+/** An app that asks to connect, and where the answer to its request goes. */
+export type RequestOrigin = {
+  displayName: string;
+  loopback: boolean;
+  /** A host, or the scheme of an app on this device (`ownScheme`). */
+  redirectHost: string;
+  ownScheme: boolean;
+};
+
+/**
+ * A redirect to an app's own scheme. It says that it is a scheme: an app may own any, and
+ * `claude.ai:` must not read as a web address.
+ */
+export const schemeCopy = (scheme: string): string => `an app on this device (scheme “${scheme}:”)`;
+
+/** Where the answer goes, which the app cannot make up. */
+export function destinationCopy(app: RequestOrigin): string {
+  if (app.loopback) return "this computer";
+  return app.ownScheme ? schemeCopy(app.redirectHost) : app.redirectHost;
+}
+
+/** The same for the foot, where an app on this computer goes by its name too. */
+export const requestOriginCopy = (app: RequestOrigin): string =>
+  app.loopback ? `${app.displayName} on ${destinationCopy(app)}` : destinationCopy(app);
 
 export const handbackCopy = {
   title: "Connected.",
@@ -409,9 +475,9 @@ export const breakCopy = {
     contact: "Contact support",
   },
   expired: {
-    title: "This request has expired",
+    title: "This request has ended",
     lede: (requestLife: string, app: string) =>
-      `Connection requests last ${requestLife}. Start again from ${app}, and it will bring you back here.`,
+      `Connection requests last up to ${requestLife}. Start again from ${app}, and it will bring you back here.`,
   },
   export: "Export your memory",
   /** The same button, to Home, while Home offers no export (design.md deviation (s)). */
@@ -461,17 +527,25 @@ export const failureCopy = {
   invitationNotReady: "Your invitation is fine — Evermatter itself is not ready to open it yet.",
 };
 
-/**
- * Beside where a request's answer goes, for an app whose name Exomem does not vouch
- * for (deviation (i) in the change's design, approved 2026-10-16).
- */
-export const claimCopy = (name: string) => `App-supplied name: “${name}”`;
-
-/**
- * Beside the name claim, for a CIMD app: the host its client document was
- * fetched from. That host is what Exomem verified; the app's own name is not.
- */
-export const vouchedCopy = (host: string) => `Verified host: “${host}”`;
-
 /** A date the account does not know yet (Known with a reason), in a sentence that needs one. */
 export const unknownDate = "a date not known yet";
+
+export const sourceCopy = {
+  title: "Source code",
+  description:
+    "The two repositories that make up Evermatter, the licence of each, and the terms in plain words.",
+} as const;
+
+export const notFoundCopy = {
+  tab: "Page not found",
+  title: "This page isn’t here",
+  home: "Go to Home",
+  main: "Evermatter main page",
+} as const;
+
+/** While the browser itself reports no connection. */
+export const offlineCopy = {
+  title: "You’re offline",
+  lede: "This page comes back by itself when you’re online. Nothing you did is lost.",
+  waiting: "Waiting for a connection",
+} as const;

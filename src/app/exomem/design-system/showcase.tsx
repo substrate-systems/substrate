@@ -55,7 +55,7 @@ const LEVELS = [
 type Level = (typeof LEVELS)[number]["value"];
 const MCP_ADDRESS = "https://mcp.evermatter.ai/mcp";
 const CLAUDE = { name: "Claude", glyph: "C", glyphSize: 20 };
-const FIELD_KINDS: readonly FieldKind[] = ["quiet", "live", "hold", "go", "done", "stop"];
+const FIELD_KINDS: readonly FieldKind[] = ["live", "hold", "wave", "go", "done", "stop"];
 const MODAL_STEPS = {
   ask: "More storage",
   working: "Adding storage",
@@ -415,7 +415,7 @@ export function DesignSystemShowcase({
 }: {
   tokens: { dark: ExomemTokenMap; light: ExomemTokenMap };
 }) {
-  const [kind, setKind] = useState<FieldKind>("quiet");
+  const [kind, setKind] = useState<FieldKind>("live");
   const [replay, setReplay] = useState(0);
   return (
     <main className={styles.page}>

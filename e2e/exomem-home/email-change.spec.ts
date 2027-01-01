@@ -14,7 +14,7 @@ import {
 
 function accountPanel(page: Page) {
   return page.locator("section").filter({
-    has: page.getByRole("heading", { name: "Plan and account", exact: true }),
+    has: page.getByRole("heading", { name: "Account", exact: true }),
   });
 }
 
@@ -69,9 +69,7 @@ async function deliveredActions(owner: Owner, label: string): Promise<string[]> 
 async function passMailboxProof(page: Page, owner: Owner): Promise<void> {
   const proof = page.getByRole("dialog", { name: "Check your email" });
   await expect(proof).toBeVisible();
-  await expect(
-    proof.getByText(`sent a code to ${owner.email}`, { exact: false })
-  ).toBeVisible();
+  await expect(proof.getByText(`sent a code to ${owner.email}`, { exact: false })).toBeVisible();
   const delivered = await page.request.get("/api/cron/exomem-access-delivery", {
     headers: { authorization: `Bearer ${homeE2eEnvironment().schedulerSecret}` },
   });
@@ -120,7 +118,7 @@ test("email confirmation changes the canonical address only after an explicit ac
       new URL(response.url()).pathname === "/api/evermatter/cloud/home/live" &&
       response.request().method() === "GET"
   );
-  await page.goto("/exomem/home");
+  await page.goto("/exomem/home/settings");
   expect((await levels).ok()).toBe(true);
   expect((await activity).ok()).toBe(true);
   // Home creates its own grant during these reads; compare the settled authority before changing email.
@@ -130,7 +128,7 @@ test("email confirmation changes the canonical address only after an explicit ac
       [owner.tenantId]
     )
   ).rows;
-  const change = accountPanel(page).getByRole("button", { name: "Change…", exact: true });
+  const change = accountPanel(page).getByRole("button", { name: /^Email/ });
   await change.focus();
   await change.press("Enter");
   await expect(page.getByRole("dialog")).toBeVisible();
@@ -138,14 +136,12 @@ test("email confirmation changes the canonical address only after an explicit ac
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(change).toBeFocused();
   await change.press("Enter");
-  await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(change).toBeFocused();
   expect(await changeCounts(owner)).toEqual({ pending: 0, emails: 0 });
   await change.press("Enter");
-  await expect(accountPanel(page).getByText("Checking email status…", { exact: true })).toHaveCount(
-    0
-  );
+  await expect(accountPanel(page).locator("[aria-busy=true]")).toHaveCount(0);
   await page.getByRole("dialog").getByLabel("New email", { exact: true }).fill(proposed);
   const requested = page.waitForResponse(
     (response) =>
@@ -243,7 +239,7 @@ test("email confirmation changes the canonical address only after an explicit ac
   const account = await page.request.get("/api/evermatter/account");
   expect(account.ok()).toBe(true);
   expect((await account.json()).account.email).toBe(proposed);
-  await page.goto("/exomem/home");
+  await page.goto("/exomem/home/settings");
   await expect(accountPanel(page).getByText(proposed, { exact: true })).toBeVisible();
   await page.goto(confirmation);
   const replay = page.waitForResponse(
@@ -264,11 +260,11 @@ test("the old inbox stops a pending change, closes its Home dialog and reveals n
   const owner = await createOwner();
   const proposed = `cancelled-${randomUUID()}@example.test`;
   await signIn(page.context(), owner);
-  await page.goto("/exomem/home");
-  await accountPanel(page).getByRole("button", { name: "Change…", exact: true }).click();
-  await expect(accountPanel(page).getByText("Checking email status…", { exact: true })).toHaveCount(
-    0
-  );
+  await page.goto("/exomem/home/settings");
+  await accountPanel(page)
+    .getByRole("button", { name: /^Email/ })
+    .click();
+  await expect(accountPanel(page).locator("[aria-busy=true]")).toHaveCount(0);
   await page.getByRole("dialog").getByLabel("New email", { exact: true }).fill(proposed);
   const requested = page.waitForResponse(
     (response) =>
@@ -350,11 +346,11 @@ test("a draft from account A cannot queue links for account B after a session sw
   const before = await changeCounts(other);
   await page.clock.install();
   await signIn(page.context(), original);
-  await page.goto("/exomem/home");
-  await accountPanel(page).getByRole("button", { name: "Change…", exact: true }).click();
-  await expect(accountPanel(page).getByText("Checking email status…", { exact: true })).toHaveCount(
-    0
-  );
+  await page.goto("/exomem/home/settings");
+  await accountPanel(page)
+    .getByRole("button", { name: /^Email/ })
+    .click();
+  await expect(accountPanel(page).locator("[aria-busy=true]")).toHaveCount(0);
   const draft = page.getByRole("dialog").getByLabel("New email", { exact: true });
   await draft.fill(`wrong-account-${randomUUID()}@example.test`);
   // Keep the periodic cookie check from preempting the form's own stale-draft refusal.
@@ -375,11 +371,9 @@ test("a held account A response cannot replace an accepted account B view", asyn
   const other = await createOwner();
   await page.clock.install();
   await signIn(page.context(), original);
-  await page.goto("/exomem/home");
+  await page.goto("/exomem/home/settings");
   await expect(accountPanel(page).getByText(original.email, { exact: true })).toBeVisible();
-  await expect(accountPanel(page).getByText("Checking email status…", { exact: true })).toHaveCount(
-    0
-  );
+  await expect(accountPanel(page).locator("[aria-busy=true]")).toHaveCount(0);
   let held!: () => void;
   const reached = new Promise<void>((resolve) => {
     held = resolve;
@@ -390,7 +384,6 @@ test("a held account A response cannot replace an accepted account B view", asyn
   await page.evaluate(() => {
     const browser = window as typeof window & {
       __accountResponseHeld: () => Promise<void>;
-      __releaseAccountResponse?: () => void;
     };
     const nativeFetch = window.fetch.bind(window);
     let first = true;
@@ -405,8 +398,8 @@ test("a held account A response cannot replace an accepted account B view", asyn
       ) {
         first = false;
         const response = await nativeFetch(input, init);
-        await new Promise<void>((resolve) => {
-          browser.__releaseAccountResponse = resolve;
+        // The account switch must replace this document with its old response still held.
+        await new Promise<void>(() => {
           void browser.__accountResponseHeld();
         });
         return response;
@@ -417,16 +410,18 @@ test("a held account A response cannot replace an accepted account B view", asyn
   await page.clock.fastForward(31_000);
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await reached;
+  const reloaded = page.waitForEvent("framenavigated", (frame) => frame === page.mainFrame());
   await signIn(page.context(), other);
-  await page.clock.fastForward(31_000);
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  await expect(accountPanel(page).getByText(other.email, { exact: true })).toBeVisible();
-  await page.evaluate(async () => {
-    (window as typeof window & { __releaseAccountResponse: () => void }).__releaseAccountResponse();
-    await new Promise<void>((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-    );
-  });
+  // The event reloads the page, so it comes after this call has its answer. Another read that was
+  // still away can show the page the switch first; then it has reloaded by itself.
+  await page
+    .evaluate(() => {
+      setTimeout(() => document.dispatchEvent(new Event("visibilitychange")));
+    })
+    .catch((error: Error) => {
+      if (!error.message.includes("Execution context was destroyed")) throw error;
+    });
+  await reloaded;
   await expect(accountPanel(page).getByText(other.email, { exact: true })).toBeVisible();
   await expect(accountPanel(page).getByText(original.email, { exact: true })).toHaveCount(0);
   const account = await page.request.get("/api/evermatter/account");
@@ -443,11 +438,11 @@ test("the server rejects A's frozen nonce when B's cookies reach native fetch", 
   const before = await changeCounts(other);
   await page.clock.install();
   await signIn(page.context(), original);
-  await page.goto("/exomem/home");
-  await accountPanel(page).getByRole("button", { name: "Change…", exact: true }).click();
-  await expect(accountPanel(page).getByText("Checking email status…", { exact: true })).toHaveCount(
-    0
-  );
+  await page.goto("/exomem/home/settings");
+  await accountPanel(page)
+    .getByRole("button", { name: /^Email/ })
+    .click();
+  await expect(accountPanel(page).locator("[aria-busy=true]")).toHaveCount(0);
   const draft = page.getByRole("dialog").getByLabel("New email", { exact: true });
   await draft.fill(`native-race-${randomUUID()}@example.test`);
   const frozenAt = await page.evaluate(() => Date.now());
@@ -460,11 +455,19 @@ test("the server rejects A's frozen nonce when B's cookies reach native fetch", 
   await page.exposeBinding("__emailChangePaused", () => {
     paused();
   });
+  let boundary: { originalHeader: boolean; changedCookie: boolean; code?: string } | undefined;
+  await page.exposeBinding("__observeEmailChangeBoundary", (_, observed: typeof boundary) => {
+    boundary = observed;
+  });
   await page.evaluate(() => {
     const browser = window as typeof window & {
       __emailChangePaused: () => Promise<void>;
       __releaseEmailChange?: () => void;
-      __emailChangeBoundary?: { originalHeader: boolean; changedCookie: boolean };
+      __observeEmailChangeBoundary: (observed: {
+        originalHeader: boolean;
+        changedCookie: boolean;
+        code?: string;
+      }) => Promise<void>;
     };
     const nativeFetch = window.fetch.bind(window);
     const csrf = () =>
@@ -494,11 +497,13 @@ test("the server rejects A's frozen nonce when B's cookies reach native fetch", 
           browser.__releaseEmailChange = resolve;
           void browser.__emailChangePaused();
         });
-        // Only booleans leave this closure; nonce values never enter logs, storage or the DOM.
-        browser.__emailChangeBoundary = {
-          originalHeader,
-          changedCookie: Boolean(csrf()) && csrf() !== originalCsrf,
-        };
+        const changedCookie = Boolean(csrf()) && csrf() !== originalCsrf;
+        const reply = await nativeFetch(input, init);
+        const code = (await reply.clone().json()).error?.code;
+        // Home gets the reply only after this: it then reloads for the other account, and the
+        // reply's text would go with the page. Nonce values never leave this closure.
+        await browser.__observeEmailChangeBoundary({ originalHeader, changedCookie, code });
+        return reply;
       }
       return nativeFetch(input, init);
     };
@@ -516,17 +521,9 @@ test("the server rejects A's frozen nonce when B's cookies reach native fetch", 
   );
   const response = await rejected;
   expect(response.status()).toBe(403);
-  expect((await response.json()).error.code).toBe("CSRF_REJECTED");
-  expect(
-    await page.evaluate(
-      () =>
-        (
-          window as typeof window & {
-            __emailChangeBoundary: { originalHeader: boolean; changedCookie: boolean };
-          }
-        ).__emailChangeBoundary
-    )
-  ).toEqual({ originalHeader: true, changedCookie: true });
+  await expect
+    .poll(() => boundary)
+    .toEqual({ originalHeader: true, changedCookie: true, code: "CSRF_REJECTED" });
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(accountPanel(page).getByText(other.email, { exact: true })).toBeVisible();
   expect(await changeCounts(other)).toEqual(before);

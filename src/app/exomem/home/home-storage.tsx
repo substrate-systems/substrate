@@ -11,6 +11,7 @@ import { formatMoney } from "@/lib/exomem/money";
 import { storageReply, type CloudStorageOperation } from "@/lib/exomem/storage-contract";
 import { openInlineTransactionCheckout } from "@/lib/paddle";
 import { gigabytes } from "./home-format";
+import { PacksPlaceholder } from "./home-placeholders";
 import styles from "./home-storage.module.css";
 
 type Catalogue = {
@@ -20,10 +21,12 @@ type Catalogue = {
 
 export function StorageDialog({
   email,
+  isCurrent,
   onClose,
   onAccountLost,
 }: {
   email: string;
+  isCurrent: () => boolean;
   onClose: () => void;
   onAccountLost: () => void;
 }) {
@@ -71,8 +74,9 @@ export function StorageDialog({
 
   const request = useCallback(
     async (body: Record<string, unknown>) => {
+      if (!alive.current || !isCurrent()) return null;
       const result = storageReply.parse(await postPrivateJson("/api/evermatter/storage", body));
-      if (!alive.current) return null;
+      if (!alive.current || !isCurrent()) return null;
       if (result.ownerEmail !== undefined && result.ownerEmail !== email) {
         throw new HostedBrowserError(
           { code: "STORAGE_ACCOUNT_CHANGED", message: "The signed-in account changed." },
@@ -81,7 +85,7 @@ export function StorageDialog({
       }
       return result;
     },
-    [email]
+    [email, isCurrent]
   );
 
   useEffect(() => {
@@ -240,32 +244,47 @@ export function StorageDialog({
   }
 
   const title =
-    phase === "applied" ? "More storage added" : phase === "paid" ? "Making room" : "More storage";
+    phase === "applied" ? "More storage added" : phase === "paid" ? "Making room" : "Add storage";
+  const [smallest] = catalogue?.packs ?? [];
   return (
-    <Modal open onClose={onClose} title={title} width={420} phoneFullWidth placement="top">
+    <Modal
+      open
+      onClose={onClose}
+      title={title}
+      // Its line stands from the start, so that the head keeps its height when the size arrives.
+      meta={
+        smallest && operation?.capacityBytes == null
+          ? `${gigabytes(smallest.targetBytes - smallest.addedBytes)} GB now`
+          : "\u00a0"
+      }
+      placement="side"
+    >
       <div ref={content} className={styles.content}>
         <Swap k={phase} block>
           <div className={styles.content}>
             {phase === "loading" && (
               <>
-                <p className={styles.text}>Checking your plan and storage…</p>
-                {message && (
+                <p className={message ? styles.text : "sr-only"}>Checking your plan and storage…</p>
+                {message ? (
                   <Button onClick={() => setInspectAttempt((value) => value + 1)}>Try again</Button>
+                ) : (
+                  <PacksPlaceholder />
                 )}
               </>
             )}
             {catalogue && (phase === "pick" || phase === "failed" || phase === "superseded") && (
               <>
-                <p className={styles.text}>
-                  {phase === "failed"
-                    ? "The storage change did not go through. Check the price to try again."
-                    : "Add space for notes and files to your plan. Check the price before you confirm."}
-                </p>
+                {phase === "failed" && (
+                  <p className={styles.text}>
+                    The storage change did not go through. Check the price to try again.
+                  </p>
+                )}
                 <fieldset className={styles.packs} disabled={busy}>
                   <legend className="sr-only">Extra storage</legend>
                   {catalogue.packs.map((pack) => (
                     <RadioCard
                       key={pack.quantity}
+                      stacked
                       name={id}
                       value={String(pack.quantity)}
                       checked={quantity === pack.quantity}
@@ -380,11 +399,6 @@ export function StorageDialog({
           <p className={styles.text} role="status">
             {message}
           </p>
-        )}
-        {phase !== "applied" && (
-          <Button variant="ghost" size="dialog" onClick={onClose}>
-            {pending || phase === "payment_required" ? "Close" : "Cancel"}
-          </Button>
         )}
       </div>
     </Modal>

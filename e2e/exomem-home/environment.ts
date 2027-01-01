@@ -43,6 +43,8 @@ export function homeE2eEnvironment() {
       EXOMEM_PADDLE_PRICE_ID: "pri_" + "a".repeat(26),
       EXOMEM_PADDLE_STORAGE_PRICE_ID: "pri_" + "b".repeat(26),
       EXOMEM_CLOUD_VIEWER_ENABLED: "true",
+      EXOMEM_CLOUD_LIBRARY_ENABLED: "true",
+      EXOMEM_CLOUD_COLLECTIONS_ENABLED: "true",
       EXOMEM_CLOUD_EXPORTS_ENABLED: "true",
       EXOMEM_CLOUD_ACCESS_LOG_ENABLED: "true",
       EXOMEM_ACCESS_LOG_RETENTION_DAYS: "365",

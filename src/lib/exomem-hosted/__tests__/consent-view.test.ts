@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { connectorSettingsUrl, reviewerSignInOffered } from "../consent-view";
 
-// "Connect after all" renders this value as a link on the consent page. A wrong
-// row is a local app sent to a web settings page, or an operator typo turned
-// into a `javascript:` link, or a malformed setting that breaks the page.
+// "Connect after all" and setup's "Open" use this value. A wrong row is an "Open"
+// that opens nothing, a local app sent to a web settings page, or an operator typo
+// turned into a `javascript:` link.
 const SETTINGS = JSON.stringify({ claude: "https://assistant.example.test/settings/connectors" });
 
 const CASES: Array<{
@@ -13,6 +13,8 @@ const CASES: Array<{
   loopback: boolean;
   setting: string | undefined;
   expected: { value: string | null; reason: string | null };
+  /** An operator's typo stays visible in the log although the page keeps working. */
+  logged?: true;
 }> = [
   {
     name: "a web app on a configured platform links to its settings",
@@ -36,45 +38,56 @@ const CASES: Array<{
     expected: { value: null, reason: "platform_unknown" },
   },
   {
-    name: "an unset setting offers no link",
+    name: "an unset setting opens Claude's own connectors page",
     platform: "claude",
     loopback: false,
     setting: undefined,
-    expected: { value: null, reason: "not_configured" },
+    expected: { value: "https://claude.ai/customize/connectors", reason: null },
   },
   {
-    name: "a platform missing from the setting offers no link",
+    name: "an unset setting opens ChatGPT's own plugins page",
+    platform: "openai",
+    loopback: false,
+    setting: undefined,
+    expected: { value: "https://chatgpt.com/plugins", reason: null },
+  },
+  {
+    name: "a platform missing from the setting keeps its own page",
     platform: "openai",
     loopback: false,
     setting: SETTINGS,
-    expected: { value: null, reason: "not_configured" },
+    expected: { value: "https://chatgpt.com/plugins", reason: null },
   },
   {
-    name: "a setting that is not JSON offers no link",
+    name: "a setting that is not JSON keeps the platform's own page",
     platform: "claude",
     loopback: false,
     setting: "claude=https://assistant.example.test",
-    expected: { value: null, reason: "invalid_configuration" },
+    expected: { value: "https://claude.ai/customize/connectors", reason: null },
+    logged: true,
   },
   {
     name: "an address that is not https is never linked",
     platform: "claude",
     loopback: false,
     setting: JSON.stringify({ claude: "javascript:alert(1)" }),
-    expected: { value: null, reason: "invalid_configuration" },
+    expected: { value: "https://claude.ai/customize/connectors", reason: null },
+    logged: true,
   },
 ];
 
 describe("connectorSettingsUrl", () => {
-  for (const { name, platform, loopback, setting, expected } of CASES) {
+  for (const { name, platform, loopback, setting, expected, logged } of CASES) {
     it(name, () => {
       const warn = console.warn;
-      console.warn = () => {};
+      let warnings = 0;
+      console.warn = () => (warnings += 1);
       try {
         assert.deepEqual(
           connectorSettingsUrl(platform, loopback, { EXOMEM_CONNECTOR_SETTINGS_URLS: setting }),
           expected
         );
+        assert.equal(warnings, logged ? 1 : 0);
       } finally {
         console.warn = warn;
       }

@@ -1,0 +1,201 @@
+/* A year along a line; the scroll runs it, and at its end a question goes back. */
+.run {
+  position: relative;
+  height: 330vh;
+}
+
+.stage {
+  position: sticky;
+  top: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100vh;
+  height: 100svh;
+  padding: clamp(34px, 6vh, 74px) 0 clamp(20px, 4vh, 44px);
+}
+
+.line {
+  position: relative;
+  margin-top: 10px;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+.months {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+}
+
+.talk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr);
+  margin-top: 20px;
+  border: 1px solid var(--exo-border-input);
+  border-radius: 26px;
+  background: var(--bg-elevated);
+  opacity: 0;
+  transform: translateY(24px);
+  transition:
+    opacity 0.5s,
+    transform 0.7s var(--ease-settle),
+    border-color 0.5s,
+    background 0.5s;
+}
+
+.talk[data-phase] {
+  opacity: 1;
+  transform: none;
+}
+
+.talk[data-phase="running"] {
+  border-color: transparent;
+  background: none;
+}
+
+.part {
+  min-width: 0;
+  padding: 22px 30px 24px;
+}
+
+.part + .part {
+  border-left: 1px solid var(--exo-border-card);
+  transition: opacity 0.45s;
+}
+
+.talk[data-phase="running"] .part + .part {
+  opacity: 0;
+}
+
+.answer {
+  border-radius: 0 25px 25px 0;
+  background: var(--bg-hover);
+}
+
+.who {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-bottom: 10px;
+  font-size: 16px;
+}
+
+.who b {
+  font-weight: 500;
+}
+
+.who > :last-child:not(b) {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.part p {
+  font-size: clamp(17px, 1.4vw, 21px);
+  line-height: 1.45;
+}
+
+.passing p,
+.passing .who {
+  animation: pass 0.24s var(--ease-settle);
+}
+
+@keyframes pass {
+  from {
+    opacity: 0.15;
+    transform: translateY(6px);
+  }
+}
+
+/* Three narrow columns: the long date takes two lines instead of running out of its own. */
+@media (min-width: 700px) and (max-width: 1080px) {
+  .talk {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr);
+  }
+
+  .part {
+    padding-inline: 24px;
+  }
+
+  .who > .asked {
+    display: grid;
+    /* As high as one line, so that the three columns keep one height. */
+    margin-block: -3px;
+    line-height: 17px;
+    text-align: right;
+  }
+}
+
+@media (max-width: 699px) {
+  .run {
+    height: 260vh;
+  }
+
+  .talk {
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: 14px;
+  }
+
+  .part {
+    padding: 11px 18px 12px;
+  }
+
+  .part + .part {
+    border-top: 1px solid var(--exo-border-card);
+    border-left: 0;
+  }
+
+  .answer {
+    border-radius: 0 0 25px 25px;
+  }
+
+  .part p {
+    font-size: 16.5px;
+  }
+
+  .who {
+    margin-bottom: 4px;
+  }
+
+  .months span {
+    font-size: 12px;
+  }
+
+  .restOfMonth {
+    display: none;
+  }
+}
+
+/* As for the chats: without scripts, and in a window too small to hold the whole year. */
+@media (scripting: none), (max-height: 529px), (max-width: 339px) {
+  .run,
+  .stage {
+    position: static;
+    height: auto;
+  }
+
+  .stage {
+    display: block;
+  }
+
+  .line {
+    height: 240px;
+  }
+
+  .talk {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (scripting: none) {
+  .line {
+    display: none;
+  }
+
+  .talk {
+    margin-top: 40px;
+  }
+}

@@ -97,7 +97,7 @@ The cell controller SHALL mark an export ready only after it checks the uploaded
 
 ### Requirement: Home reaches its cell with a short-lived first-party token
 
-Substrate SHALL call the owner's cell only through the public Cloud MCP address, with an access token that it mints for each call for a first-party Home client. The token MUST be bound to the session's tenant, last at most 120 seconds, carry only the read and write scopes, stay in server memory and never be logged. The module SHALL make only a closed set of calls that the server selects: the `settings` operations of `inspect_memory` and `manage_memory`, `read_instructions` with the `activity` and `whats_new` sections, and one import's filing through `inspect_memory` `imports.status` and `manage_memory` `imports.file`, for Home, and `viewer_map`, `ask_memory` and `read_memory` for the memory viewer while its flag is on. No request SHALL carry a tenant or cell identifier. The gateway SHALL exempt from its per-address limit only a token that its lookup resolved to the first-party client from the stored client row, and SHALL keep the per-tenant and client limit for that token.
+Substrate SHALL call the owner's cell only through the public Cloud MCP address, with an access token that it mints for each call for a first-party Home client. The token MUST be bound to the session's tenant, last at most 120 seconds, carry only the read and write scopes, stay in server memory and never be logged. The module SHALL make only a closed set of calls that the server selects: `memory_settings` to read, set or reset the involvement level, `read_instructions` with the `activity` and `whats_new` sections, and one import's filing through `inspect_memory` `imports.status` and `manage_memory` `imports.file`, for Home, and `viewer_map`, `ask_memory` and `read_memory` for the memory viewer while its flag is on. No request SHALL carry a tenant or cell identifier. The gateway SHALL exempt from its per-address limit only a token that its lookup resolved to the first-party client from the stored client row, and SHALL keep the per-tenant and client limit for that token.
 
 #### Scenario: Cell is stopped or not ready
 
@@ -163,6 +163,23 @@ The status poll SHALL report a live cell that a hold stops, or that reports `sto
 
 - **WHEN** cellctl releases an export hold and reports the cell `stopping`
 - **THEN** the status poll reports `CELL_PAUSED_FOR_HOLD`, not `CELL_NOT_READY`
+
+### Requirement: A starting cell is not a fault
+
+The status poll SHALL report a cell that has no hold and no recorded fault, and is observed as not started, `stopped`, `pending` or `provisioning` while it is meant to run, as starting: `CELL_RETURNING` when it served before, `CELL_PREPARING` when it never served.
+
+#### Scenario: A cell starts again after an export
+
+- **GIVEN** a cell that served before its export, whose hold has ended
+- **WHEN** the cell is not ready and is observed as `provisioning`
+- **THEN** the status poll reports `CELL_RETURNING`, not `CELL_PREPARING`
+- **AND** Home says that the Evermatter is coming back, offers a new check, the support reference and the status page, and claims nothing about the data
+
+#### Scenario: A first payment has just settled
+
+- **GIVEN** a cell that never served, without a hold or a recorded fault
+- **WHEN** it is still observed as `stopped` while it is meant to run
+- **THEN** the status poll reports `CELL_PREPARING`, not `CELL_NOT_READY`
 
 ### Requirement: Storage use is an observation, not a plan limit
 

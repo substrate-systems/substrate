@@ -1,0 +1,125 @@
+/* Who speaks: you on the right in ink, the app on the left, and what the memory adds. */
+.you {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 11px;
+}
+
+.you p {
+  max-width: calc(100% - 41px);
+  padding: 13px 20px;
+  border-radius: 22px 22px 6px;
+  background: var(--fg-primary);
+  color: var(--bg-base);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.withFile {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-items: end;
+}
+
+.file {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 13px;
+  margin-right: 41px;
+  padding: 11px 18px 11px 14px;
+  border: 1px solid var(--exo-border-input);
+  border-radius: 16px;
+  color: var(--fg-secondary);
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.file b {
+  display: block;
+  color: var(--fg-primary);
+  font-weight: 500;
+}
+
+.file svg {
+  width: 28px;
+  height: 28px;
+}
+
+.person {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--fg-primary);
+  color: var(--bg-base);
+}
+
+.person svg {
+  width: 19px;
+  height: 19px;
+}
+
+.person svg,
+.file svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.file svg {
+  stroke-width: 1.4;
+}
+
+.app {
+  display: flex;
+  gap: 14px;
+  max-width: 94%;
+}
+
+.app > div {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  min-width: 0;
+}
+
+.kept {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  max-width: 100%;
+  padding: 6px 15px 6px 12px;
+  border: 1px solid var(--exo-border-input);
+  border-radius: 20px;
+  color: var(--fg-body);
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.kept svg {
+  flex: none;
+  width: 10px;
+  height: 14px;
+  color: var(--fg-primary);
+}
+
+.light {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--exo-amber);
+}
+
+@media (min-width: 1900px) {
+  .kept {
+    font-size: 17px;
+  }
+}

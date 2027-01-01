@@ -15,7 +15,7 @@ The facts this change rests on, with where each lives in the repository:
 - The outbox expires a row at its own `expires_at`, cancels a row whose `stillHolds` check returns nothing at claim, and retries a refused send until the row expires (`email-outbox.ts`).
 - Operator routes under `/api/exomem/admin/` take `EXOMEM_ADMIN_TOKEN` through `requireRateLimitedExomemOperator` (`operator-admin.ts`).
 - Before this change, the link path had its own route (`magic-link/redeem`) with an email-confirmation branch for another browser, a recovery receipt that could name an expired or used link, and a resend route for that page (`magic-link/recover`).
-- The start page's waiting step checks `/api/exomem/access/session` when it opens, when another tab announces a sign-in (`storage` event) and when the tab regains focus. It never polls on a timer.
+- The start page's waiting step checks `/api/exomem/access/session` once the server has answered, when another tab announces a sign-in (`storage` event) and when the tab regains focus. It never polls on a timer.
 
 ## Decisions
 
@@ -66,7 +66,7 @@ The server keeps one refusal, so it never says whether an account exists or what
 - **Too many tries.** The server compares at most five tries of one code. After five refusals of its own, the page stops sending and says so.
 - **Wrong code.** Any other refusal: "That code didn't work. Check it, or send a new one." The page cannot know when the server's cap was reached by tries it did not count, so the line always offers a new code.
 
-In the first two cases the slots lock, "Send again" becomes the step's main action and takes the focus. While its countdown runs the button stays focusable (`aria-disabled`) and does nothing. A refusal whose answer never arrived says "That didn't work. Try again in a minute." and does not count as a try.
+In the first two cases the field goes away, "Send again" becomes the step's main action and takes the focus. While its countdown runs the button stays focusable (`aria-disabled`) and does nothing. A refusal whose answer never arrived says "That didn't work. Try again in a minute." and does not count as a try.
 
 ### 7. A browser that holds a valid device cookie has budgets of its own
 
@@ -111,12 +111,10 @@ What remains:
 The step had a lede that hedged ("It says what happens next"), a card with two notes, a free-text field and a Continue button. It now leads with the field:
 
 1. The heading: "Check your email", or "Check your email to connect {app}" for an assistant's sign-in. The paired tiles above it already draw the assistant's glyph.
-2. The sender as an inbox lists it: the Evermatter mark, the sender name and address from `EXOMEM_SENDER`. Screen readers hear it as "Email from Evermatter". The subject differs by outcome (a code, or a waitlist place), so the drawing shows only what every email shares.
+2. "Sent to {address}" with Change, above the code; "Sending to" until the server has answered.
 3. Six slots in two groups of three, over one native input. The input carries the accessible name "Sign-in code", `autocomplete="one-time-code"`, `inputmode="numeric"` and takes the focus when the step opens. It keeps digits only, so a pasted "418 290" fills all six. The step sends the code when the sixth digit lands.
-4. One line under the slots, which is also the field's description: "If your email has a code, type its six digits. The page goes on by itself." while the field waits; then "Checking…", or the error from decision 6. It is announced through the page's live region.
-5. "Sent to {address}" with Change.
-6. A minute after the send, "Nothing after a minute? Look in spam."
-7. The inbox shortcut ("Open Gmail ↗", "Open your email app ↗") as the main action when the page knows the inbox, and "Send again" with its countdown.
+4. One line under the slots: "Nothing after a minute? Look in spam." while the field waits; then "Checking…", or the error from decision 6, which are the field's description too. When the field goes away, its sentence stands in the field's place. Each but the first is announced through the page's live region.
+5. The inbox shortcut ("Open Gmail ↗", "Open your email app ↗") as the main action when the page knows the inbox, and "Send again" with its countdown.
 
 Every address gets the same step, so the page reveals nothing about accounts, and no line claims a code that a waitlist email does not carry.
 
@@ -127,7 +125,7 @@ Two other directions were drawn and rejected:
 - **A receipt panel** under the slots, with rows for Sent to, From, For and Works until. It answered the same questions as a table, and read as administration. The time limit is in the email and in the expired state.
 - **Progressive help only**: the slots and the address line, with help added as time passes. It was the cleanest, and it still left the step empty until the minute passed.
 
-The shared component is `CodeSlots` in `src/components/exomem/`, added to the design-system showcase. The closest maintained option is the `input-otp` package, which draws slots over one input in the same way. The component here is about 300 lines with its styles, and an auth page avoids a new dependency for it.
+The shared component is `CodeSlots` in `src/components/exomem/`, added to the design-system showcase. The closest maintained option is the `input-otp` package, which draws slots over one input in the same way. The component here is a few hundred lines with its styles, and an auth page avoids a new dependency for it.
 
 Under reduced motion the caret does not blink, the slots do not pulse while checking, and a refused code does not shake.
 

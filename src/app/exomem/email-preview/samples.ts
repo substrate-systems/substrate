@@ -1,6 +1,7 @@
 // Every Exomem email rendered once with sample input, for the dev-only preview. The
 // names and addresses are invented; real emails take theirs from stored data at send.
 
+import { HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/home-anchors";
 import {
   renderExomemDeletionEmail,
   renderExomemHoldReminderEmail,
@@ -150,7 +151,7 @@ export function exomemEmailSamples(now: Date, publicBaseUrl: string): EmailSampl
       }),
     },
     // 05 and 06 name support for a copy while Home offers no export (deviation (s)).
-    ...[home, null].map((exportUrl) => ({
+    ...[`${home}#${HOME_YOUR_DATA_ANCHOR}`, null].map((exportUrl) => ({
       id: exportUrl ? "05" : "05-no-export",
       number: "05",
       note: exportUrl ? "subscription ended" : "subscription ended, export off",
@@ -165,7 +166,7 @@ export function exomemEmailSamples(now: Date, publicBaseUrl: string): EmailSampl
         timeZone: ZONE,
       }),
     })),
-    ...[home, null].map((exportUrl) => ({
+    ...[`${home}#${HOME_YOUR_DATA_ANCHOR}`, null].map((exportUrl) => ({
       id: exportUrl ? "06" : "06-no-export",
       number: "06",
       note: exportUrl ? "a week before deletion" : "a week before deletion, export off",

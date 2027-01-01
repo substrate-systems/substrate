@@ -65,6 +65,14 @@ export const recoveryCopy = {
 export const resetStepCopy = {
   lost: "Lost everything?",
   title: "Reset how you sign in",
+  facts: [
+    ["Wait", "Seven days"],
+    [
+      "Clears",
+      "Every passkey, the authenticator app, every code, every other sign-in and every app connection",
+    ],
+    ["Your notes", "Stay as they are"],
+  ] as const,
   start: "Start the reset",
   starting: "Starting…",
   waiting: (due: string) => `A reset is already waiting. It can finish after ${due}.`,
@@ -131,7 +139,8 @@ export const resetCardCopy = {
     `A new reset can’t start before ${until} unless the account email changes or you allow it here; securing your mailbox alone doesn’t lift this.`,
   allow: "Allow a reset again",
   allowing: "Allowing…",
-  lossWarningReset: "If you lose every passkey, the app and every code, a reset can clear them after seven days.",
+  lossWarningReset:
+    "If you lose every passkey, the app and every code, a reset can clear them after seven days.",
 };
 
 /** Home's recommendation (decision 12). */
@@ -246,6 +255,8 @@ export const flowCopy = {
   securityKeyTitle: "Add a security key",
   securityKeyWorking: "Tap your security key…",
   duplicate: "This device already holds a passkey for your account.",
+  // After a first factor, which ends the account's other sessions.
+  othersSignedOut: "Other browsers are signed out.",
   addedTitle: "Passkey added",
   securityKeyAddedTitle: "Security key added",
   nameLabel: "Name",
@@ -256,6 +267,7 @@ export const flowCopy = {
   removeLine: "It stops signing in at once.",
   removePrimary: "Remove",
   removing: "Removing…",
+  notRemoved: "Nothing was removed.",
   // The authenticator app.
   appTitle: "Add an authenticator app",
   appLine: "Scan this with your authenticator app, then type the 6 digits it shows.",
@@ -283,6 +295,7 @@ export const recoveryHomeCopy = {
   addApp: "Add an authenticator app",
   signOut: "Sign out",
   signingOut: "Signing out…",
+  signOutFailed: "We could not sign you out. Your recovery may still be open. Try again.",
   expired: "This recovery expired. Sign in again.",
   signIn: "Sign in",
   codeTitle: "Enter your recovery code",

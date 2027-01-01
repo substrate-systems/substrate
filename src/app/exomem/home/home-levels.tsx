@@ -3,22 +3,37 @@
 import { SegmentedSwitch } from "@/components/exomem/SegmentedSwitch";
 import { INVOLVEMENT_LEVELS, involvementLevel } from "@/components/exomem/involvement-levels";
 import type { LevelContext, LevelKey } from "./home-api";
+import { LevelPlaceholder } from "./home-placeholders";
 import type { LevelsView } from "./home-view";
-import { Section } from "./home-chrome";
 import styles from "./home.module.css";
 
 const OPTIONS = INVOLVEMENT_LEVELS.map((level) => ({ value: level.key, label: level.label }));
 
-export function InvolvementLevels({
+/** "ChatGPT", "ChatGPT and Claude", "ChatGPT, Claude and Codex". */
+function named(names: readonly string[]): string {
+  const unique = [...new Set(names)];
+  const last = unique.pop() ?? "";
+  return unique.length ? `${unique.join(", ")} and ${last}` : last;
+}
+
+/**
+ * How much Evermatter joins in for one app. Evermatter keeps one level for all chat apps and one
+ * for all coding agents, so the other apps that change with it are named before the change.
+ */
+export function LevelSwitch({
   view,
-  appNames,
+  context,
+  appName,
+  others,
   pending,
   message,
   onChange,
 }: {
   view: LevelsView;
-  /** The connected apps each level applies to. */
-  appNames: Record<LevelContext, string[]>;
+  context: LevelContext;
+  appName: string;
+  /** The other connected apps of the same kind. */
+  others: readonly string[];
   /** The context whose write is in flight. */
   pending: LevelContext | null;
   /** What the last refused write means, until the next change. */
@@ -26,68 +41,45 @@ export function InvolvementLevels({
   onChange: (context: LevelContext, level: LevelKey, revision: string) => void;
 }) {
   if (view.state === "hidden") return null;
+  if (view.state === "loading") {
+    return (
+      <>
+        <p className="sr-only">Reading your levels…</p>
+        <LevelPlaceholder />
+      </>
+    );
+  }
+  if (view.state !== "live") return <p className={styles.levelNote}>{view.text}</p>;
+  const level = view.rows.find((row) => row.context === context)!.level;
+  const locked = view.lockedText !== null;
   return (
-    <Section title="How much Evermatter joins in">
-      {view.state === "loading" && (
-        <div className={styles.panelNote} aria-busy="true">
-          Reading your levels…
-        </div>
+    <div className={styles.level}>
+      <div className={locked ? styles.locked : undefined}>
+        {/* A fieldset cannot take the switch off the keyboard while a write is away: it says so. */}
+        <fieldset
+          className={styles.fieldset}
+          disabled={locked}
+          aria-disabled={pending !== null || undefined}
+          aria-busy={pending === context || undefined}
+        >
+          <SegmentedSwitch
+            size="row"
+            label={`How much Evermatter joins in for ${appName}`}
+            options={OPTIONS}
+            value={level}
+            onChange={(next) => {
+              if (pending === null && next !== level) onChange(context, next, view.revision);
+            }}
+          />
+        </fieldset>
+      </div>
+      <p className={styles.levelDescription}>{involvementLevel(level).description}</p>
+      {others.length > 0 && !locked && (
+        <p className={styles.levelNote}>Also changes {named(others)}.</p>
       )}
-      {view.state === "unavailable" && <div className={styles.panelNote}>{view.text}</div>}
-      {view.state === "live" &&
-        view.rows.map((row) => {
-          const locked = view.lockedText !== null;
-          return (
-            <div className={styles.levelRow} key={row.context}>
-              <div className={styles.rowText}>
-                <span className={styles.levelTitle}>
-                  <span className={styles.rowTitle}>{row.title}</span>
-                  {(row.isDefault || appNames[row.context].length > 0) && (
-                    <span className={styles.levelMeta}>
-                      {[row.isDefault && "default", appNames[row.context].join(", ")]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </span>
-                  )}
-                </span>
-                <span className={styles.levelDescription}>
-                  {involvementLevel(row.level).description}
-                </span>
-              </div>
-              <div className={`${styles.levelSwitch} ${locked ? styles.locked : ""}`}>
-                {/* Pending writes keep focus on the clicked segment; locked levels stay disabled. */}
-                <fieldset
-                  className={styles.fieldset}
-                  disabled={locked}
-                  aria-disabled={pending !== null || undefined}
-                  aria-busy={pending === row.context || undefined}
-                >
-                  <SegmentedSwitch
-                    size="row"
-                    label={`How much Evermatter joins in for ${row.title.toLowerCase()}`}
-                    options={OPTIONS}
-                    value={row.level}
-                    onChange={(level) => {
-                      if (pending === null && level !== row.level)
-                        onChange(row.context, level, view.revision);
-                    }}
-                  />
-                </fieldset>
-              </div>
-            </div>
-          );
-        })}
-      {view.state === "live" && (
-        <div className={styles.panelNote} aria-live="polite">
-          {message ?? view.lockedText}
-          {view.lockedText === null && (
-            <>
-              {message && " "}
-              Your assistant can change these too. Ask it to use Evermatter more, or less.
-            </>
-          )}
-        </div>
-      )}
-    </Section>
+      <p className={styles.levelNote} role="status">
+        {message ?? view.lockedText}
+      </p>
+    </div>
   );
 }

@@ -14,14 +14,20 @@ export type CodeKind = CodeKeyInput["kind"];
 const PURPOSE = { recovery: "recovery_code", contact: "contact_code" } as const;
 const TITLE = { recovery: "Evermatter recovery code", contact: "Evermatter contact code" } as const;
 // The wording is fixed by the shared v1 vectors and the design's D3 "Version 1 byte formats": "a code", not "this code".
-const DISCLOSURE = "Anyone with a code and access to your email can sign in as you and read your memory.";
+const DISCLOSURE =
+  "Anyone with a code and access to your email can sign in as you and read your memory.";
 
 export function codeFileName(kind: CodeKind): string {
   return kind === "recovery" ? "evermatter-recovery-code.txt" : "evermatter-contact-code.txt";
 }
 
 /** The code file and the printed text: the same UTF-8 lines with LF endings. */
-export function codeFileText(input: { kind: CodeKind; email: string; code: string; created: Date }): string {
+export function codeFileText(input: {
+  kind: CodeKind;
+  email: string;
+  code: string;
+  created: Date;
+}): string {
   return [
     TITLE[input.kind],
     `Account: ${input.email}`,

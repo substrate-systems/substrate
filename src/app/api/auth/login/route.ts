@@ -101,9 +101,10 @@ export async function POST(req: NextRequest) {
     const subscriptionStatus = await getSubscriptionStatus(user.id);
     const access = await mintAccessToken({
       userId: user.id,
+      recoveryGeneration: creds.recovery_generation,
       subscriptionStatus,
     });
-    const refresh = await issueFreshChain(user.id);
+    const refresh = await issueFreshChain(user.id, creds.recovery_generation);
 
     const responseBody: LoginStep2Response = {
       userId: user.id,

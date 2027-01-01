@@ -109,7 +109,11 @@ async function insertCredential(
   );
 }
 
-async function reviewerFixture(provider: "openai" | "anthropic" = "openai") {
+async function reviewerFixture(
+  provider: "openai" | "anthropic" = "openai",
+  redirectUri = "https://review.example.test/callback",
+  registeredRedirectUri = redirectUri
+) {
   const target = await sample();
   const usernameDigest = randomBytes(32);
   const expiresAt = new Date(Date.now() + 3_600_000);
@@ -125,13 +129,12 @@ async function reviewerFixture(provider: "openai" | "anthropic" = "openai") {
   });
   assert.ok(issued);
   const clientId = `review-${randomUUID()}`;
-  const redirectUri = "https://review.example.test/callback";
   const client = await pool.query(
     "INSERT INTO exomem_oauth_clients (client_id, client_platform, admission_mode, enabled, redirect_uris, redirect_uris_digest, oauth_client_config_sha256) VALUES ($1, $2, 'pinned', true, $3::jsonb, digest(convert_to($3::jsonb::text, 'utf8'), 'sha256'), $4) RETURNING id",
     [
       clientId,
       provider === "openai" ? "openai" : "claude",
-      JSON.stringify([redirectUri]),
+      JSON.stringify([registeredRedirectUri]),
       randomBytes(32).toString("hex"),
     ]
   );
@@ -647,6 +650,16 @@ describe("Cloud reviewer PostgreSQL authority", { skip: !databaseUrl }, () => {
       }),
       null
     );
+  });
+
+  it("signs a reviewer in from an app on the reviewer's computer, whose callback has a port of its own", async () => {
+    const fixture = await reviewerFixture(
+      "anthropic",
+      "http://localhost:49152/callback",
+      "http://localhost/callback"
+    );
+    const tokens = await authorize(fixture);
+    assert.ok(await findCloudOAuthAccessToken(tokens.accessDigest, [CLOUD_RESOURCE]));
   });
 
   it("caps every OAuth expiry and preserves credential identity through consent, exchange and refresh", async () => {

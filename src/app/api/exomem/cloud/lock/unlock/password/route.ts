@@ -3,7 +3,11 @@ import { exomemErrors } from "@/lib/exomem-hosted/errors";
 import { resolveFactorActor } from "@/lib/exomem-hosted/sign-in-factor-cookies";
 import { factorRoute, json, readFactorBody } from "@/lib/exomem-hosted/sign-in-factor-routes";
 import { tenantLockEnabled } from "@/lib/exomem-hosted/tenant-lock";
-import { cellIdField } from "@/lib/exomem-hosted/tenant-lock-route-input";
+import {
+  cellIdField,
+  LOCK_APP_CODE_KEYS,
+  lockAppCodesField,
+} from "@/lib/exomem-hosted/tenant-lock-route-input";
 import { unlockWithPassword } from "@/lib/exomem-hosted/tenant-lock-unlock";
 
 export const runtime = "nodejs";
@@ -19,21 +23,20 @@ export async function POST(request: Request): Promise<NextResponse> {
       if (!tenantLockEnabled()) throw exomemErrors.notFound();
       const actor = await resolveFactorActor(request, { mutation: true, ownerOnly: true });
       if (actor.kind !== "owner") throw exomemErrors.sessionInvalid();
-      const body = await readFactorBody(request, ["cellId", "challenge", "signature", "totpCode"]);
+      const body = await readFactorBody(request, [
+        "cellId",
+        "challenge",
+        "signature",
+        ...LOCK_APP_CODE_KEYS,
+      ]);
       if (typeof body.challenge !== "string" || typeof body.signature !== "string")
-        throw exomemErrors.invalidRequest();
-      if (
-        body.totpCode !== undefined &&
-        body.totpCode !== null &&
-        typeof body.totpCode !== "string"
-      )
         throw exomemErrors.invalidRequest();
       return json(
         await unlockWithPassword(actor, {
           cellId: cellIdField(body.cellId),
           challenge: body.challenge,
           signature: body.signature,
-          totpCode: body.totpCode as string | null | undefined,
+          ...lockAppCodesField(body),
         }),
         requestId
       );

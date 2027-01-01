@@ -143,7 +143,7 @@ gateway SHALL refuse to start while an accepted MCP host sits under no app origi
 #### Scenario: A new connection before the switch
 
 - **WHEN** the web app's `EXOMEM_PUBLIC_BASE_URL` is `https://substratesystems.io` and a new client connects to `https://mcp.evermatter.ai/mcp`
-- **THEN** the metadata names `https://evermatter.ai/api/exomem/oauth`, authorize on `evermatter.ai` gets a 307 to `substratesystems.io`, consent completes there, and the code exchanged on `evermatter.ai` gives a token for `https://mcp.evermatter.ai/mcp`
+- **THEN** the metadata names `https://evermatter.ai/api/evermatter/oauth`, authorize on `evermatter.ai` gets a 307 to `substratesystems.io`, consent completes there, and the code exchanged on `evermatter.ai` gives a token for `https://mcp.evermatter.ai/mcp`
 
 #### Scenario: A new MCP host without the product site setting
 
@@ -158,7 +158,7 @@ The gateway's tool replies SHALL link Home on the product site's origin while
 #### Scenario: A Home link in a tool reply
 
 - **WHEN** the gateway's `EVERMATTER_SITE_ORIGIN` is `https://evermatter.ai` and a transfer reply links Home, before or after the switch
-- **THEN** the link is `https://evermatter.ai/home#your-data`, and the command in the same reply keeps the gateway's `--api-base-url`
+- **THEN** the link is `https://evermatter.ai/home#your-data`, and the reply carries no command
 
 ### Requirement: Checkouts and the start form survive the sign-in move
 

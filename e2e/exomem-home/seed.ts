@@ -4,7 +4,7 @@
 // export rows cellctl moves along. Nothing here touches the web server's code.
 
 import { randomBytes, randomUUID } from "node:crypto";
-import { test as base, type BrowserContext } from "@playwright/test";
+import { test as base, type BrowserContext, type Page } from "@playwright/test";
 import { Pool } from "pg";
 import {
   generateMarketplaceReviewerCredential,
@@ -310,4 +310,21 @@ export async function tenantStatus(owner: Owner): Promise<string> {
     owner.tenantId,
   ]);
   return String(rows[0].status);
+}
+
+export const onPhone = () => base.info().project.name.includes("phone");
+
+/** Goes to Apps or Settings as an owner does: from a PC's menu, or from the tiles of a phone's Overview. */
+export async function goTo(page: Page, name: "Apps" | "Settings") {
+  if (!onPhone())
+    return page.getByRole("navigation", { name: "Menu" }).getByRole("link", { name }).click();
+  // A page that is leaving still shows its tiles, so the address says where the owner is.
+  const tile = page.locator(`[data-tile="${name.toLowerCase()}"]`);
+  if (!new URL(page.url()).pathname.endsWith("/home"))
+    await page
+      .getByRole("navigation", { name: "Pages" })
+      .getByRole("link", { name: "Home" })
+      .click();
+  await tile.click();
+  await page.waitForURL(`**/home/${name.toLowerCase()}`);
 }

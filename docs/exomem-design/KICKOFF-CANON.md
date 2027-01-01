@@ -1,5 +1,7 @@
 # Prompt for Claude Code
 
+> **History.** Round 58 in `CANON.md` replaces the landing, Home and viewer boards that this prompt names.
+
 Paste this as the task, with this folder copied into `docs/exomem-design/` (it replaces the files of the same name).
 
 ---

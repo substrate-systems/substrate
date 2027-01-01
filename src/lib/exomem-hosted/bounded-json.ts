@@ -13,6 +13,20 @@ export async function readBoundedJsonRequest(
   }
 }
 
+/** As `readBoundedJsonRequest`, but no body or an empty one reads as `undefined`. */
+export async function readOptionalBoundedJson(
+  request: Request,
+  maxBytes: number
+): Promise<unknown> {
+  const bytes = request.body ? await readBoundedBytes(request, maxBytes) : new Uint8Array(0);
+  if (bytes.length === 0) return undefined;
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
+  } catch {
+    throw exomemErrors.invalidRequest();
+  }
+}
+
 /** The whole body, refused once it passes `maxBytes`. */
 export async function readBoundedBytes(
   request: Pick<Request, "headers" | "body">,

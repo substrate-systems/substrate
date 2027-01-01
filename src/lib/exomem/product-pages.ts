@@ -4,7 +4,14 @@
  * (product-site.ts), the sitemap and the theme rule all read it, so a new page needs one edit.
  * The theme's inline script bundles this file, so it has no imports.
  */
-export const PRODUCT_PUBLIC_PAGES = ["docs", "benchmarks", "privacy", "terms", "support"] as const;
+export const PRODUCT_PUBLIC_PAGES = [
+  "docs",
+  "benchmarks",
+  "privacy",
+  "terms",
+  "support",
+  "source",
+] as const;
 
 export type ProductPublicPage = (typeof PRODUCT_PUBLIC_PAGES)[number];
 
@@ -22,6 +29,7 @@ export const PRODUCT_APP_PAGES = [
   "email-preview",
   "home",
   "invite",
+  "landing-preview",
   "operator",
   "reset",
   "setup",

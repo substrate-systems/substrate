@@ -1,13 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AddressField } from "@/components/exomem/AddressField";
 import { CheckoutInline } from "@/components/exomem/CheckoutInline";
 import type { FieldKind } from "@/components/exomem/FlowField";
 import { CLIENT_PLATFORM_NAMES } from "@/lib/exomem-hosted/client-platforms";
 import { appPagePathHere, getPrivateJson } from "@/lib/exomem-hosted/hosted-browser";
 import type { Known } from "@/lib/exomem-hosted/known";
-import { openBillingPortal, signOut } from "../_journey/account-actions";
+import {
+  exportMemoryAction,
+  goHome,
+  openBillingPortal,
+  signOut,
+  useCameBack,
+} from "../_journey/account-actions";
 import {
   breakCopy,
   chooseCopy,
@@ -21,7 +26,7 @@ import {
   waitingCopy,
   type PluginApp,
 } from "../_journey/copy";
-import { JourneyPage } from "../_journey/JourneyPage";
+import { appTile, JourneyPage } from "../_journey/JourneyPage";
 import {
   ChoiceList,
   DoneLine,
@@ -34,13 +39,13 @@ import {
   endedLede,
   StepNotice,
   WaitNote,
-  WorkingBar,
   type Choice,
 } from "../_journey/parts";
 import { useReaderDate } from "../_journey/reader-date";
 import { StartFlow } from "../_journey/start-flow";
 import type { PasskeyAvailability } from "../_factors/availability";
 import { levelContextTitle, offerInviter, type FriendOffer } from "../home/home-view";
+import { CopyLine } from "../landing/CopyLine";
 import { joinedSince, pollDelay, type ListedApp } from "./join-rule";
 import { useLevelSave } from "./level-save";
 import type { SetupScreen } from "./setup-screen";
@@ -54,7 +59,7 @@ export type SetupFacts = {
   supportReference: string;
   /** The Cloud MCP address; null when it is not configured. */
   mcpAddress: string | null;
-  /** The assistants' own connector pages; null when not configured. */
+  /** The assistants' own connector pages. */
   settings: Record<PluginApp, string | null>;
   /** Published plugin listings, separate from settings used to reconnect an app. */
   listings: Partial<Record<PluginApp, string>>;
@@ -79,13 +84,13 @@ type Phase = SetupScreen | "confirming" | "again" | "waiting" | "other" | "joine
 
 // kindOf() in the board.
 const KIND: Record<Exclude<Phase, "switched">, FieldKind> = {
-  subscribe: "quiet",
+  subscribe: "live",
   confirming: "hold",
-  preparing: "hold",
-  choose: "quiet",
-  again: "live",
-  waiting: "quiet",
-  other: "quiet",
+  preparing: "done",
+  choose: "live",
+  again: "done",
+  waiting: "live",
+  other: "live",
   joined: "done",
   ended: "stop",
   paused: "stop",
@@ -177,6 +182,7 @@ export default function SetupClient({
   const [connected, setConnected] = useState<Set<string>>(new Set());
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  useCameBack(() => setBusy(false));
   const [returnHandled, setReturnHandled] = useState(false);
   const keptUntil = useReaderDate(facts.keptUntil);
 
@@ -199,8 +205,9 @@ export default function SetupClient({
           setPhase("choose");
           return;
         }
-        if (state !== "preparing" && state !== "degraded") {
-          // Anything else is a different step; the server page computes which.
+        // After a checkout the server page keeps a stopped cell here, so a reload would repeat.
+        if (state !== "preparing" && !(state === "degraded" && facts.returnedTransactionId)) {
+          // Anything else is a different step, or Home; the server page computes which.
           window.location.reload();
           return;
         }
@@ -214,7 +221,7 @@ export default function SetupClient({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [current, facts.paidPlan]);
+  }, [current, facts.paidPlan, facts.returnedTransactionId]);
 
   // Choose: which assistants already have Exomem.
   useEffect(() => {
@@ -323,17 +330,26 @@ export default function SetupClient({
     );
   }
 
-  const goHome = () => window.location.assign(appPagePathHere("/exomem/home"));
-  const exportMemory = {
-    label: facts.exportOffered ? breakCopy.export : breakCopy.home,
-    onClick: goHome,
-  };
+  const exportMemory = exportMemoryAction(facts.exportOffered);
   const failureNotice = (
-    <StepNotice alert visible={!!failure}>
+    <StepNotice attention announce visible={!!failure}>
       {failure ?? failureCopy.generic}
     </StepNotice>
   );
   const app = breakCopy.webApp;
+
+  /** The steps about one app show it beside Evermatter. */
+  function shownApp() {
+    if (current === "waiting" || current === "again")
+      return appTile({
+        displayName: CLIENT_PLATFORM_NAMES[waitingFor],
+        platform: waitingFor,
+        loopback: false,
+      });
+    if (current === "other")
+      return appTile({ displayName: UNNAMED_APP, platform: null, loopback: false });
+    return current === "joined" && joined ? appTile({ ...joined, loopback: false }) : undefined;
+  }
 
   let body;
   switch (current) {
@@ -341,7 +357,7 @@ export default function SetupClient({
       body = (
         <>
           <StepHeading title={inviteCopy.accepting.title} lede={inviteCopy.accepting.lede} />
-          <WorkingBar label={inviteCopy.accepting.title} />
+          <WaitNote>{inviteCopy.accepting.waiting}</WaitNote>
         </>
       );
       break;
@@ -355,6 +371,7 @@ export default function SetupClient({
           also: chooseCopy.rows[platform].also,
           glyph: chooseCopy.rows[platform].glyph,
           cta: isConnected ? chooseCopy.connected : chooseCopy.open(name),
+          sign: isConnected ? undefined : { mark: "↗", phoneOnly: false },
           current: isConnected,
           onPick: () => {
             setFocusHeading(true);
@@ -376,6 +393,7 @@ export default function SetupClient({
       choices.push({
         key: "other",
         ...chooseCopy.other,
+        sign: { mark: "→", phoneOnly: true },
         current: false,
         onPick: () => {
           setFocusHeading(true);
@@ -386,7 +404,7 @@ export default function SetupClient({
         <>
           <StepHeading title={chooseCopy.title} lede={chooseCopy.lede} />
           <ChoiceList choices={choices} />
-          <StepActions secondary={{ label: joinedCopy.home, onClick: goHome }} />
+          <StepActions secondary={{ label: joinedCopy.home, onClick: () => goHome() }} />
         </>
       );
       break;
@@ -436,6 +454,13 @@ export default function SetupClient({
             title={waitingCopy.title(name)}
             lede={`${where} ${waitingCopy.then(name)}`}
           />
+          {waitingFor === "claude" && facts.mcpAddress ? (
+            <>
+              <StepNotice>{waitingCopy.addToClaude}</StepNotice>
+              <CopyLine text={facts.mcpAddress} />
+            </>
+          ) : null}
+          <WaitNote>{waitingCopy.waitingFor(name)}</WaitNote>
           <StepActions
             primary={
               installUrl
@@ -462,15 +487,13 @@ export default function SetupClient({
         <>
           <StepHeading title={otherAppCopy.title} lede={otherAppCopy.lede} />
           {facts.mcpAddress ? (
-            <AddressField
-              label={otherAppCopy.addressLabel}
-              address={facts.mcpAddress}
-              labelHidden
-              pageStatus
-            />
+            <CopyLine text={facts.mcpAddress} />
           ) : (
-            <StepNotice alert>{failureCopy.generic}</StepNotice>
+            <StepNotice attention announce>
+              {failureCopy.generic}
+            </StepNotice>
           )}
+          <WaitNote>{waitingCopy.waitingFor(UNNAMED_APP)}</WaitNote>
           <StepActions
             secondary={{
               label: waitingCopy.pickAnother,
@@ -494,7 +517,7 @@ export default function SetupClient({
             <JoinedLevels app={app} />
           )}
           <StepActions
-            primary={{ label: joinedCopy.home, onClick: goHome }}
+            primary={{ label: joinedCopy.home, onClick: () => goHome() }}
             secondary={{
               label: joinedCopy.another,
               onClick: () => {
@@ -547,7 +570,7 @@ export default function SetupClient({
               working: busy,
               onClick: () => void resume(),
             }}
-            secondary={exportMemory}
+            secondary={{ ...exportMemory, bordered: true }}
           />
         </>
       );
@@ -569,7 +592,7 @@ export default function SetupClient({
               label: breakCopy.suspended.contact,
               onClick: () => window.location.assign(appPagePathHere("/exomem/support")),
             }}
-            secondary={exportMemory}
+            secondary={{ ...exportMemory, bordered: true }}
           />
         </>
       );
@@ -579,6 +602,7 @@ export default function SetupClient({
   return (
     <JourneyPage
       kind={KIND[current]}
+      app={shownApp()}
       headerEmail={facts.email}
       stepKey={current}
       focusHeading={focusHeading}
@@ -590,10 +614,6 @@ export default function SetupClient({
         onSwitch={() => void switchAccount()}
         onDesktop={SIGNED_IN_ON_DESKTOP.includes(current)}
       />
-      {current === "waiting" ? (
-        <WaitNote>{waitingCopy.waitingFor(CLIENT_PLATFORM_NAMES[waitingFor])}</WaitNote>
-      ) : null}
-      {current === "other" ? <WaitNote>{waitingCopy.waitingFor(UNNAMED_APP)}</WaitNote> : null}
       {current === "joined" && joined && hasPlugin(joined) ? (
         <DoneLine>{joinedCopy.done(joined.displayName)}</DoneLine>
       ) : null}

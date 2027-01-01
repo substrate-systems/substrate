@@ -13,6 +13,8 @@ export function buildExomemMetadata(
   const url = productPageUrl(input.path);
   return {
     ...metadata,
+    // The site-wide base is the company host, so link previews would load the image from there.
+    metadataBase: new URL("/", url),
     alternates: { ...metadata.alternates, canonical: url },
     openGraph: { ...metadata.openGraph, url, siteName: "Evermatter" },
   };

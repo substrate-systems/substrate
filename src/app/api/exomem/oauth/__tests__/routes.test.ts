@@ -45,6 +45,10 @@ const REVOKED_CLOUD_CLIENT_ID = "https://revoked-cloud-client.example.test/clien
 const REVOKED_CLOUD_REDIRECT_URI = "https://revoked-cloud-client.example.test/oauth/callback";
 let revokedCloudClientStillCloudAdmitted = true;
 
+// A client that its first authorization request registers.
+const FIRST_CONTACT_CLIENT_ID = "https://first-contact.example.test/client.json";
+let firstContactClientRegistered = false;
+
 type StoredContinuation = {
   transactionDigest: Buffer;
   stateDigest: Buffer;
@@ -62,9 +66,12 @@ type StoredContinuation = {
 const continuations = new Map<string, StoredContinuation>();
 const attached: Array<{ sessionId: string; transactionDigest: Buffer; codeDigest: Buffer }> = [];
 let rateLimitAllowed = true;
+let everyPlaceTaken = false;
 // The network address the rate-limit mock reports, and the keys that the authorize limits were taken on.
 let callerAddress = "203.0.113.10";
 let authorizeLimitKeys: string[] = [];
+let authorizePrefixKeys: string[] = [];
+let prefixLimitAllowed = true;
 let revokeLimitKeys: string[] = [];
 // How the mock resolver names CLIENT_ID: the registry's admission mode, platform and metadata host.
 let clientIdentity: {
@@ -184,6 +191,14 @@ before(() => {
             admissionMode: "pinned" as const,
           };
         }
+        if (clientId === FIRST_CONTACT_CLIENT_ID && firstContactClientRegistered) {
+          return {
+            id: "018f2d91-7c42-7000-8000-000000000097",
+            clientId: FIRST_CONTACT_CLIENT_ID,
+            redirectUris: [REDIRECT_URI],
+            admissionMode: "pinned" as const,
+          };
+        }
         if (clientId === REVOKED_CLOUD_CLIENT_ID && revokedCloudClientStillCloudAdmitted) {
           return {
             id: "018f2d91-7c42-7000-8000-000000000098",
@@ -236,7 +251,7 @@ before(() => {
     namedExports: {
       createAuthorizationTransaction: async (input: StoredContinuation) => {
         continuations.set(digestKey(input.transactionDigest), input);
-        return { id: `transaction-${continuations.size}` };
+        return { id: `transaction-${continuations.size}`, displaced: everyPlaceTaken };
       },
       findPendingOAuthAuthorization: async (transactionDigest: Buffer) => {
         const transaction = continuations.get(digestKey(transactionDigest));
@@ -253,7 +268,11 @@ before(() => {
       oauthClientIsRegistered: async () => true,
       findLiveRefreshTokenFamilyId: async () => "family-1",
       refreshCimdMetadataState: async () => "not_eligible",
-      registerAdmittedCimdClient: async () => null,
+      registerAdmittedCimdClient: async (clientId: string) => {
+        if (clientId !== FIRST_CONTACT_CLIENT_ID) return null;
+        firstContactClientRegistered = true;
+        return "registered";
+      },
       issueOAuthTokensFromCodeAtomic: async (input: {
         codeDigest: Buffer;
         clientId: string;
@@ -358,13 +377,20 @@ before(() => {
     namedExports: {
       EXOMEM_RATE_LIMITS: {
         oauthAuthorizeIp: { scope: "test-authorize-ip" },
+        oauthAuthorizeIpv6Prefix: { scope: "test-authorize-ip-48" },
         oauthTokenIp: { windowSeconds: 60 },
         oauthTokenFamily: { windowSeconds: 600 },
         oauthRevokeIp: { scope: "test-revoke-ip", windowSeconds: 60 },
       },
       clientAddressKey: () => callerAddress,
+      pendingAuthorizationNetworkDigest: (network: string) =>
+        createHash("sha256").update(network).digest(),
       takeExomemRateLimit: async (rule: { scope?: string } | undefined, key: string) => {
         if (rule?.scope === "test-authorize-ip") authorizeLimitKeys.push(key);
+        if (rule?.scope === "test-authorize-ip-48") {
+          authorizePrefixKeys.push(key);
+          return prefixLimitAllowed;
+        }
         if (rule?.scope === "test-revoke-ip") revokeLimitKeys.push(key);
         return rateLimitAllowed;
       },
@@ -424,6 +450,8 @@ beforeEach(() => {
   rateLimitAllowed = true;
   callerAddress = "203.0.113.10";
   authorizeLimitKeys = [];
+  authorizePrefixKeys = [];
+  prefixLimitAllowed = true;
   revokeLimitKeys = [];
   clientIdentity = { admissionMode: "pinned", platform: "claude", cimdHost: null };
   oauthClientResolutions = 0;
@@ -791,7 +819,22 @@ describe("Exomem OAuth routes", () => {
     assert.equal(events[0].resourcePresent, true);
     assert.equal(events[0].scopePresent, true);
     assert.equal(events[0].offlineAccessPresent, true);
+    assert.equal("displacedPending" in events[0], false);
     assert.equal(JSON.stringify(events[0]).includes("state-sentinel"), false);
+  });
+
+  it("records that an admitted authorization took the place of another", async () => {
+    const { GET } = await import("../authorize/route");
+    everyPlaceTaken = true;
+    try {
+      assert.equal((await GET(authorizeRequest("full-table"))).status, 303);
+    } finally {
+      everyPlaceTaken = false;
+    }
+    const events = operationalEvents.filter(
+      (event) => event.event === "oauth.authorize.admitted" && event.displacedPending === true
+    );
+    assert.equal(events.length, 1);
   });
 
   // An MCP client may name no `resource`; RFC 8707 section 2 lets the server bind the
@@ -878,6 +921,36 @@ describe("Exomem OAuth routes", () => {
       "2001:db8:1:2::/64",
       "198.51.100.4",
     ]);
+  });
+
+  it("limits an IPv6 caller's authorizations by its /48 as well, after its /64, and never an IPv4 caller's", async () => {
+    const { GET } = await import("../authorize/route");
+    callerAddress = "2001:db8:1:2::9";
+    prefixLimitAllowed = false;
+    const refused = await GET(authorizeRequest());
+    assert.equal(refused.status, 429);
+    assert.equal(refused.headers.get("retry-after"), "600");
+    assert.deepEqual(authorizePrefixKeys, ["2001:db8:1::/48"]);
+    assert.equal(continuations.size, 0);
+
+    // A request that its own /64 refuses spends nothing from the /48.
+    rateLimitAllowed = false;
+    assert.equal((await GET(authorizeRequest())).status, 429);
+    assert.equal(authorizePrefixKeys.length, 1);
+
+    rateLimitAllowed = true;
+    callerAddress = "198.51.100.4";
+    assert.equal((await GET(authorizeRequest())).status, 303);
+    assert.equal(authorizePrefixKeys.length, 1);
+  });
+
+  it("registers an admitted client on its first authorization request, and starts the authorization", async () => {
+    const { GET } = await import("../authorize/route");
+    firstContactClientRegistered = false;
+    const response = await GET(authorizeRequest("state", { client_id: FIRST_CONTACT_CLIENT_ID }));
+    assert.equal(response.status, 303);
+    assert.equal(firstContactClientRegistered, true);
+    assert.equal(continuations.size, 1);
   });
 
   it("omits an oversized state from an approved authorization error callback", async () => {

@@ -6,15 +6,15 @@ import {
   callCloudViewerTool,
   type CloudHomeDependencies,
   type CloudViewerToolCall,
+  LIBRARY_LIMITS,
 } from "./cloud-home-mcp";
 import type { EnvironmentSource } from "./cloud-config";
+import { ERROR_CODE_FORMAT } from "./error-code-format";
 
 const HEADERS = { ...PRIVATE_NO_STORE_HEADERS, "referrer-policy": "no-referrer" };
 const Timestamp = z.iso.datetime({ offset: true });
 const Count = z.number().int().nonnegative();
-const Identity = z
-  .object({ instance: z.string(), definition_key: z.string() })
-  .catchall(z.unknown());
+const Identity = z.object({ instance: z.string(), definition_key: z.string() });
 
 // The bounded cell map fixes these coverage states and transport ceilings.
 const ViewerMap = z
@@ -22,7 +22,6 @@ const ViewerMap = z
     state: z.enum(["complete", "partial", "unavailable"]),
     available: z.boolean(),
     reason: z.string().nullable(),
-    snapshot: z.record(z.string(), z.string()).nullable(),
     observed_at: Timestamp,
     nodes: z
       .array(
@@ -92,70 +91,126 @@ const ViewerMap = z
       context.addIssue({ code: "custom", message: "partial coverage cannot claim exact totals" });
   });
 export type ViewerMapView = z.infer<typeof ViewerMap>;
+// The server places the map under `result`. A map that it calls unavailable is no answer.
+const MapAnswer = z
+  .object({ result: ViewerMap })
+  .refine(({ result }) => result.available)
+  .transform(({ result }) => result);
 
-const PageHit = z.object({
-  path: z.string().min(1),
-  title: z.string().nullable().optional(),
-  ref: z.string().nullable().optional(),
-  excerpt: z.string().optional(),
-});
-const UnitHit = z
+// A compact hit names its page by a short id. Only a page that the server cannot name keeps its path.
+const PageHit = z
   .object({
-    result_type: z.literal("semantic_unit"),
-    parent_path: z.string().min(1),
-    parent_title: z.string().nullable().optional(),
-    parent_ref: z.string().nullable().optional(),
-    excerpt: z.string(),
+    ref: z.string().min(1).nullish(),
+    id: z.string().min(1).nullish(),
+    path: z.string().min(1).nullish(),
+    title: z.string().nullish(),
+    type: z.string().nullish(),
+    updated: z.string().nullish(),
+    media_type: z.string().nullish(),
+    excerpt: z.string().nullish(),
   })
-  .transform((hit) => ({
-    path: hit.parent_path,
-    title: hit.parent_title,
-    ref: hit.parent_ref,
-    excerpt: hit.excerpt,
-  }));
-const Hits = z.array(z.union([PageHit, UnitHit])).max(20);
-const SearchEnvelope = z.object({
-  hits: Hits,
-  continuation: z.string().nullable().optional(),
-  warming: z
-    .object({ components: z.array(z.string()) })
-    .nullable()
-    .optional(),
-  degraded: z.array(z.string()).nullable().optional(),
-  budget: z
-    .object({ skipped: z.array(z.string()), truncated: z.array(z.string()) })
-    .nullable()
-    .optional(),
-});
-// FastMCP wraps ask_memory's array-or-envelope return annotation under `result`.
-const SearchAnswer = z
-  .object({
-    result: z.preprocess(
-      (value) => (Array.isArray(value) ? { hits: value } : value),
-      SearchEnvelope
-    ),
-  })
-  .transform(({ result: answer }) => ({
-    hits: answer.hits,
-    continuation: answer.continuation ?? null,
-    partial: Boolean(
-      answer.warming?.components.length ||
-      answer.degraded?.length ||
-      answer.budget?.skipped.length ||
-      answer.budget?.truncated.length
-    ),
-  }));
+  .transform((hit, context) => {
+    const ref = hit.ref ?? hit.id ?? hit.path;
+    if (!ref) {
+      context.addIssue({ code: "custom", message: "a result names no page" });
+      return z.NEVER;
+    }
+    return {
+      ref,
+      title: hit.title || null,
+      type: hit.type || null,
+      updated: hit.updated || null,
+      media: hit.media_type || null,
+      // An entity's folder names its kind, also from a folder inside it. The path itself stays here.
+      folder: /(?:^|\/)Entities\/([^/]+)\/./.exec(hit.path ?? "")?.[1] ?? null,
+      excerpt: hit.excerpt || null,
+    };
+  });
+// A rule can withhold a page from this person. Its entry names no page and is not shown.
+const WithheldHit = z.looseObject({ withheld: z.literal(true) }).transform(() => null);
+/** The answer to a search that asked for so many results. */
+export const searchAnswer = (asked: number) =>
+  z
+    .object({
+      result: z.object({
+        // The server fills free places with the entries of withheld pages.
+        hits: z.array(z.union([WithheldHit, PageHit])).max(asked),
+        continuation: z.string().nullish(),
+        // One sentence for an assistant. It is there when the server could not search everything.
+        notice: z.string().nullish(),
+        more_may_match: z.boolean().nullish(),
+        list_changed: z.boolean().nullish(),
+      }),
+    })
+    .transform(({ result }) => ({
+      hits: result.hits.filter((hit) => hit !== null),
+      continuation: result.continuation ?? null,
+      // A ranking that changed between two pages may repeat a match or miss one.
+      partial: Boolean(result.notice) || result.list_changed === true || result.hits.includes(null),
+      // The server's ranking ended before the matches did, and this question cannot show the rest.
+      // A full answer that does not say whether there are more is not taken for the last one.
+      cutOff: !result.continuation && (result.more_may_match ?? result.hits.length === asked),
+    }));
+/** The most results that the viewer and most lists of Library ask for. */
+export const FULL_ANSWER = 25;
+const SearchAnswer = searchAnswer(FULL_ANSWER);
 export type ViewerSearch = z.infer<typeof SearchAnswer>;
-const NoteAnswer = z.object({
-  path: z.string(),
+// A read of part of a page names it by title and id, without its path.
+const NoteReply = z.object({
+  path: z.string().nullish(),
+  title: z.string().nullish(),
   body: z.string(),
-  ref: z.string().nullable().optional(),
-  frontmatter: z.record(z.string(), z.unknown()),
-  content_hash: z.string(),
-  mtime: z.number().optional(),
-  links: z.unknown().optional(),
+  // A rule can release only an excerpt of a page, and that reply has no frontmatter.
+  frontmatter: z
+    .object({
+      summary: z.unknown().optional(),
+      type: z.unknown().optional(),
+      entity_type: z.unknown().optional(),
+      updated: z.unknown().optional(),
+      captured: z.unknown().optional(),
+    })
+    .nullish(),
+  body_truncated: z.boolean().nullish(),
+  // Only a page that a rule does not release in full carries its level.
+  release_level: z.number().nullish(),
+  notes: z.string().nullish(),
+  notes_cut: z.string().nullish(),
+  readings_note: z.string().nullish(),
 });
-export type ViewerNote = z.infer<typeof NoteAnswer>;
+const words = (value: unknown) => (typeof value === "string" && value ? value : null);
+
+function shownNote(note: z.infer<typeof NoteReply>) {
+  return {
+    title: note.title || null,
+    summary: words(note.frontmatter?.summary),
+    // The page's own notes, such as a description, come beside the first part of a long text.
+    notes: note.notes || null,
+    notesCut: Boolean(note.notes_cut),
+    body: note.body,
+    leftOut:
+      typeof note.release_level === "number"
+        ? ("all_but_excerpt" as const)
+        : note.body_truncated
+          ? ("later_parts" as const)
+          : note.readings_note
+            ? ("readings" as const)
+            : null,
+  };
+}
+const ViewerNoteAnswer = NoteReply.transform((note) => ({
+  path: note.path || null,
+  ...shownNote(note),
+}));
+export type ViewerNote = z.infer<typeof ViewerNoteAnswer>;
+
+/** Library's page of one note: also what it is and when it last changed, and no vault path. */
+export const LibraryPageAnswer = NoteReply.transform((note) => ({
+  ...shownNote(note),
+  type: words(note.frontmatter?.type),
+  kind: words(note.frontmatter?.entity_type),
+  updated: words(note.frontmatter?.updated) ?? words(note.frontmatter?.captured),
+}));
+export type LibraryPage = z.infer<typeof LibraryPageAnswer>;
 
 const MapBody = z.strictObject({ tenantId: z.uuid().optional() });
 const SearchBody = z.strictObject({
@@ -163,7 +218,21 @@ const SearchBody = z.strictObject({
   query: z.string().trim().min(1).max(2048),
   continuation: z.string().max(16_384).optional(),
 });
-const ReadBody = z.strictObject({ tenantId: z.uuid(), ref: z.string().min(1).max(4096) });
+/**
+ * A page: its memory address, its short id or its path. The memory server gives other addresses,
+ * such as a brief's, to views that are no page, and a read of one can write.
+ */
+export const PageRef = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine(
+    (ref) =>
+      // The server strips the ends of an address before it reads it, so they hold nothing here.
+      !/^\s|\s$|\p{Cc}/u.test(ref) &&
+      (/^(evermatter|exomem):\/\/memory\//.test(ref) || !/^[a-z][a-z0-9+.-]*:/i.test(ref))
+  );
+const ReadBody = z.strictObject({ tenantId: z.uuid(), ref: PageRef });
 type ViewerOperation = "map" | "search" | "read";
 
 /** This flag hides the new viewer until its cell command is available. */
@@ -175,24 +244,55 @@ function respond(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: HEADERS });
 }
 
-/** Three server-selected reads; no browser field can select a cell operation. */
-export async function handleCloudViewerRequest(
+/** The viewer shows no type and no date, so its answer holds neither. */
+const ViewerSearchAnswer = SearchAnswer.transform((answer) => ({
+  ...answer,
+  hits: answer.hits.map(({ ref, title, excerpt }) => ({ ref, title, excerpt })),
+}));
+
+type OwnedBody = { tenantId?: string };
+
+/** Which read ran, how it ended and how long it took. It never holds what was read or asked. */
+function logRead(surface: string, operation: string, outcome: string, started: number): void {
+  console.info({
+    event: "exomem_cloud_read",
+    surface,
+    operation,
+    outcome,
+    ms: Math.round(performance.now() - started),
+  });
+}
+
+/**
+ * One server-selected read for the signed-in owner. The body's schema is strict, so no browser
+ * field can select a tool, and the session alone supplies the tenant.
+ */
+export async function handleOwnedRead<Body extends OwnedBody>(
   request: Request,
-  operation: ViewerOperation,
+  read: {
+    surface: "viewer" | "library" | "collections";
+    operation: string;
+    enabled: boolean;
+    /** For a switch that is on for some accounts only. */
+    enabledFor?: (tenantId: string) => boolean;
+    body: z.ZodType<Body>;
+    call: (body: Body) => CloudViewerToolCall;
+    answer: z.ZodType | ((body: Body) => z.ZodType);
+    /** The server's refusals that the page can act on, in Home's own words. */
+    refusals?: Readonly<Record<string, string>>;
+    /** What a view holds that the memory says it does not have. Without it, that is a failed read. */
+    absent?: (body: Body) => unknown;
+  },
   dependencies: CloudHomeDependencies = {}
 ): Promise<Response> {
   try {
-    if (!cloudViewerEnabled(dependencies.env))
-      throw new ExomemHostedError({ code: "NOT_FOUND", status: 404, message: "not found" });
+    const hidden = () =>
+      new ExomemHostedError({ code: "NOT_FOUND", status: 404, message: "not found" });
+    if (!read.enabled) throw hidden();
     const session = await resolveExomemSession(request);
+    if (read.enabledFor && !read.enabledFor(session.tenantId)) throw hidden();
     validateMutationRequest(request, session);
-    const body = await readBoundedJsonRequest(request, 24 * 1024);
-    const parsed =
-      operation === "map"
-        ? MapBody.safeParse(body)
-        : operation === "search"
-          ? SearchBody.safeParse(body)
-          : ReadBody.safeParse(body);
+    const parsed = read.body.safeParse(await readBoundedJsonRequest(request, 24 * 1024));
     if (!parsed.success) throw exomemErrors.invalidRequest();
     // This value only detects an account change; the session always supplies authority.
     if (parsed.data.tenantId !== undefined && parsed.data.tenantId !== session.tenantId)
@@ -202,44 +302,120 @@ export async function handleCloudViewerRequest(
         message: "the account changed",
       });
 
-    let call: CloudViewerToolCall;
-    if (operation === "map")
-      call = { name: "viewer_map", arguments: { max_nodes: 200, max_edges: 400 } };
-    else if (operation === "search") {
-      const input = SearchBody.parse(parsed.data);
-      call = {
-        name: "ask_memory",
-        arguments: {
-          query: input.query,
-          limit: 20,
-          detail: "compact",
-          deep: false,
-          graph_enrich: false,
-          ...(input.continuation ? { continuation: input.continuation } : {}),
-        },
-      };
-    } else
-      call = {
-        name: "read_memory",
-        arguments: { path: ReadBody.parse(parsed.data).ref, links: true, include_raw: false },
-      };
-
-    const answer = await callCloudViewerTool(session, call, dependencies);
-    if (answer.kind !== "result")
+    const started = performance.now();
+    const unavailable = (outcome: string) => {
+      logRead(read.surface, read.operation, outcome, started);
       return respond({ tenantId: session.tenantId, state: "unavailable" }, 503);
-    const value =
-      operation === "map"
-        ? ViewerMap.safeParse(answer.value)
-        : operation === "search"
-          ? SearchAnswer.safeParse(answer.value)
-          : NoteAnswer.safeParse(answer.value);
-    if (!value.success) return respond({ tenantId: session.tenantId, state: "unavailable" }, 503);
-    if (operation === "map" && "available" in value.data && !value.data.available)
-      return respond({ tenantId: session.tenantId, state: "unavailable" }, 503);
+    };
+    const answer = await callCloudViewerTool(
+      session,
+      read.call(parsed.data),
+      dependencies,
+      read.surface === "viewer" ? undefined : LIBRARY_LIMITS
+    );
+    if (answer.kind === "refused") {
+      if (read.refusals && Object.hasOwn(read.refusals, answer.code)) {
+        const refused = read.refusals[answer.code];
+        logRead(read.surface, read.operation, refused, started);
+        return respond({ tenantId: session.tenantId, state: "live", value: { refused } });
+      }
+      const absent = answer.code === "NOT_FOUND" ? read.absent?.(parsed.data) : undefined;
+      if (absent !== undefined) {
+        logRead(read.surface, read.operation, "absent", started);
+        return respond({ tenantId: session.tenantId, state: "live", value: absent });
+      }
+      // The server's own fixed word for why: a question that it never answers looks like a busy one.
+      return unavailable(ERROR_CODE_FORMAT.test(answer.code) ? answer.code : "refused");
+    }
+    if (answer.kind !== "result") return unavailable(answer.kind);
+    const schema = typeof read.answer === "function" ? read.answer(parsed.data) : read.answer;
+    const value = schema.safeParse(answer.value);
+    if (!value.success) {
+      // Each field once and without its position in a list: an issue's message can quote what
+      // the memory server sent, and a list can hold hundreds of entries. Inside a collection the
+      // names are the person's own, so only the first part is logged.
+      const depth = read.surface === "collections" ? 1 : undefined;
+      const named = value.error.issues.map(
+        (issue) =>
+          issue.path
+            .filter((part) => typeof part === "string")
+            .slice(0, depth)
+            .join(".") || "whole answer"
+      );
+      const fields = [...new Set(named)];
+      console.warn({
+        event: "exomem_cloud_viewer_answer_shape",
+        operation: read.operation,
+        fields,
+      });
+      return unavailable("answer_shape");
+    }
+    logRead(read.surface, read.operation, "live", started);
     return respond({ tenantId: session.tenantId, state: "live", value: value.data });
   } catch (error) {
     const response = safeErrorResponse(error);
     for (const [key, value] of Object.entries(HEADERS)) response.headers.set(key, value);
     return response;
   }
+}
+
+/** The viewer's three reads. */
+export function handleCloudViewerRequest(
+  request: Request,
+  operation: ViewerOperation,
+  dependencies: CloudHomeDependencies = {}
+): Promise<Response> {
+  const shared = {
+    surface: "viewer",
+    operation,
+    enabled: cloudViewerEnabled(dependencies.env),
+  } as const;
+  if (operation === "map")
+    return handleOwnedRead(
+      request,
+      {
+        ...shared,
+        body: MapBody,
+        call: () => ({
+          name: "inspect_memory",
+          arguments: { operation: "graph.map", arguments: { max_nodes: 200, max_edges: 400 } },
+        }),
+        answer: MapAnswer,
+      },
+      dependencies
+    );
+  if (operation === "search")
+    return handleOwnedRead(
+      request,
+      {
+        ...shared,
+        body: SearchBody,
+        call: (body) => ({
+          name: "search_memory",
+          arguments: {
+            query: body.query,
+            limit: 20,
+            detail: "compact",
+            deep: false,
+            ...(body.continuation ? { more: body.continuation } : {}),
+            options: { graph_enrich: false },
+          },
+        }),
+        answer: ViewerSearchAnswer,
+      },
+      dependencies
+    );
+  return handleOwnedRead(
+    request,
+    {
+      ...shared,
+      body: ReadBody,
+      call: (body) => ({
+        name: "read_page",
+        arguments: { page: body.ref, part: "text", options: { include_raw: false } },
+      }),
+      answer: ViewerNoteAnswer,
+    },
+    dependencies
+  );
 }

@@ -5,6 +5,7 @@
 // the token's own tenant. Behind that, each tenant gets a small in-memory cell with
 // the levels and activity the tests set through /__control.
 
+import { describeCollection, type FakeCollection, queryCollections } from "./fake-collections";
 import {
   createServer as createHttpServer,
   type IncomingMessage,
@@ -17,11 +18,9 @@ import { digestSecret } from "../../src/lib/exomem-hosted/security";
 import { fakePaddle } from "./fake-paddle";
 
 type Level = "off" | "light" | "balanced" | "maximal";
-type ContextLevel = { level: Level; source: string };
 
 export type FakeCellState = {
-  revision: number;
-  levels: { coding: ContextLevel; conversation: ContextLevel };
+  levels: { coding: Level; conversation: Level };
   /** An operator fixed the levels: every write is refused. */
   operator: boolean;
   noteCount: number | null;
@@ -40,9 +39,30 @@ export type FakeCellState = {
       version: string;
       released_on: string;
       notes: string[];
-      items?: { title: string | null; text: string }[];
+      items?: { title: string | null; text: string; group?: string | null }[];
     }[];
   };
+  pasteCalls?: string[];
+  dropPasteReceipt?: boolean;
+  pasteWarnings?: string[];
+  pasteWarningCount?: number;
+  // Replaces the save_source answer, so a test can send Home a malformed or refused receipt.
+  // null clears an override: JSON drops undefined, and /__control merges.
+  pasteAnswer?: unknown;
+  pasteRefusal?: string | null;
+  /** What Library reads: the memory's own counts, its map, and its pages, the newest first. */
+  library?: {
+    "note-types": unknown;
+    "entity-types": unknown;
+    map: unknown;
+    /** What the memory joins to a topic, by the topic's key. */
+    byTopic?: Record<string, unknown>;
+    pages: LibraryPage[];
+  };
+  /** What Collections and Plans read: each with its fields and its rows. */
+  collections?: FakeCollection[];
+  /** Calls of Library whose text this names are held back until it is cleared. */
+  libraryHeld?: string | null;
   viewerMap?: unknown;
   viewerSearch?: unknown;
   viewerNotes?: Record<string, unknown>;
@@ -53,13 +73,60 @@ export type FakeCellState = {
   filing?: Record<string, unknown>;
 };
 
+type LibraryPage = {
+  id: string;
+  type: string;
+  title: string;
+  updated: string;
+  excerpt?: string;
+  path?: string;
+  media_type?: string;
+  entity_type?: string;
+  tags?: string[];
+  projects?: string[];
+};
+
+/** The memory server's search, as far as Library asks it: its filters, and pages of a list. */
+function searchLibrary(pages: LibraryPage[], args: Record<string, unknown>) {
+  const filters = JSON.stringify(args.filters ?? {});
+  const until = /"\$lte":"([^"]+)"/.exec(filters)?.[1];
+  const has = (list: unknown, value?: string) =>
+    !Array.isArray(list) || (value !== undefined && list.includes(value));
+  const found = pages.filter(
+    (page) =>
+      has(args.types, page.type) &&
+      has(args.file_types, page.media_type) &&
+      (!args.tags || page.tags?.includes("evidence")) &&
+      (!filters.includes('"$contains":"evidence"') || !page.tags?.includes("evidence")) &&
+      (!filters.includes('"page.type":{"$eq":"source"}') || page.type !== "source") &&
+      (!until || page.updated <= until) &&
+      (!args.projects || page.projects?.some((key) => has(args.projects, key))) &&
+      `${page.title} ${page.excerpt ?? ""}`.toLowerCase().includes(String(args.query).toLowerCase())
+  );
+  // One question ranks 100 pages, however many there are.
+  const ranked = found.slice(0, 100);
+  const from = Number(args.more ?? 0);
+  const to = from + Number(args.limit);
+  return {
+    hits: ranked.slice(from, to).map(({ id, type, title, updated, excerpt, path, media_type }) => ({
+      id,
+      type,
+      title,
+      updated,
+      excerpt,
+      ...(args.detail === "full" && { path, media_type }),
+    })),
+    ...(to < ranked.length && { continuation: String(to) }),
+    ...(to < found.length && { more_may_match: true }),
+  };
+}
+
 function initialState(): FakeCellState {
   return {
-    revision: 1,
     // The cell's defaults: chat apps maximal, coding agents balanced.
     levels: {
-      coding: { level: "balanced", source: "default" },
-      conversation: { level: "maximal", source: "default" },
+      coding: "balanced",
+      conversation: "maximal",
     },
     operator: false,
     noteCount: 0,
@@ -106,9 +173,74 @@ export function startFakeCell(options: {
     name: string,
     args: Record<string, unknown>
   ): { refused: string } | { answer: unknown } {
-    if (name === "viewer_map") return { answer: state.viewerMap ?? { available: false } };
-    if (name === "ask_memory") return { answer: { result: state.viewerSearch ?? [] } };
-    if (name === "read_memory") return { answer: state.viewerNotes?.[String(args.path)] ?? {} };
+    if (name === "save_source") {
+      if (
+        typeof args.content !== "string" ||
+        args.title !== "Pasted text" ||
+        args.source_kind !== "pasted-text" ||
+        args.detail !== "full"
+      ) {
+        return { refused: "Invalid Source call" };
+      }
+      const calls = (state.pasteCalls ??= []);
+      const reused = calls.includes(args.content);
+      calls.push(args.content);
+      if (state.pasteRefusal != null) return { refused: state.pasteRefusal };
+      if (state.pasteAnswer != null) return { answer: state.pasteAnswer };
+      return {
+        answer: {
+          id: "fixture-source",
+          warnings: state.pasteWarnings ?? [],
+          ...(reused ? { capture_outcome: "reused" } : {}),
+          diagnostics: {
+            operational: {
+              ok: true,
+              terminal: true,
+              mutated: !reused,
+              state: reused ? "settled" : "committed",
+              receipt_id: "fixture-receipt",
+              path: "Knowledge Base/Sources/Pasted Text/fixture.md",
+              warnings_count: state.pasteWarningCount ?? state.pasteWarnings?.length ?? 0,
+            },
+          },
+        },
+      };
+    }
+    // A memory server puts the map and a search under `result`, and a page at the top.
+    if (name === "inspect_memory" && args.operation === "graph.map")
+      return { answer: { result: state.viewerMap ?? { available: false } } };
+    // A served memory refuses a field that it keeps no index for.
+    if (name === "search_memory" && JSON.stringify(args).includes("page.frontmatter:"))
+      return { answer: { result: { error: { code: "UNSUPPORTED_FILTER_FIELD" } } } };
+    if (state.library && name === "search_memory" && Number(args.limit) >= 25)
+      return { answer: { result: searchLibrary(state.library.pages, args) } };
+    if (state.library && name === "inspect_memory" && args.operation === "schema.inspect") {
+      const { subject } = args.arguments as { subject: "note-types" | "entity-types" };
+      return { answer: state.library[subject] };
+    }
+    if (state.collections && /^query_(records|plan_items)$/.test(name))
+      return { answer: queryCollections(state.collections, name === "query_plan_items", args) };
+    if (state.collections && name === "inspect_memory" && args.operation === "records.describe") {
+      const { collection } = args.arguments as { collection: string };
+      return { answer: describeCollection(state.collections, collection) };
+    }
+    if (state.library && name === "read_page" && args.page === "evermatter://map")
+      return { answer: state.library.map };
+    if (
+      state.library &&
+      name === "read_page" &&
+      /^evermatter:\/\/map\/topic\//.test(String(args.page))
+    )
+      return {
+        answer: state.library.byTopic?.[String(args.page).split("/").at(-1)!] ?? {
+          error: { code: "NOT_FOUND" },
+        },
+      };
+    if (name === "search_memory") return { answer: { result: state.viewerSearch ?? { hits: [] } } };
+    if (name === "read_page")
+      return {
+        answer: state.viewerNotes?.[String(args.page)] ?? { error: { code: "NOT_FOUND" } },
+      };
     // The filing view's read and the wake both answer the stage's record, unwrapped as a
     // real cell's door answers; a stage without one is refused as a cell without the filer
     // refuses the view.
@@ -121,7 +253,6 @@ export function startFakeCell(options: {
       const record = state.filing?.[importId];
       return { answer: record ?? { error: { code: "IMPORT_REQUEST_INVALID" } } };
     }
-    const inspect = () => ({ revision: String(state.revision), levels: state.levels });
     if (name === "read_instructions" && args.section === "whats_new") {
       return { answer: { contract_version: "1", section: "whats_new", whats_new: state.whatsNew } };
     }
@@ -135,27 +266,34 @@ export function startFakeCell(options: {
         },
       };
     }
-    if (name === "inspect_memory" && args.operation === "settings.inspect") {
-      return { answer: inspect() };
+    if (name !== "memory_settings") return { refused: `Unknown tool: '${name}'.` };
+    const { change, reset, context } = args as {
+      change?: { involvement: Level };
+      reset?: string[];
+      context?: "coding" | "conversation";
+    };
+    if (change || reset) {
+      if (state.operator) return { answer: { error: { code: "PREFERENCE_OPERATOR_OVERRIDE" } } };
+      state.levels[context!] = change
+        ? change.involvement
+        : context === "coding"
+          ? "balanced"
+          : "maximal";
     }
-    if (
-      name !== "manage_memory" ||
-      (args.operation !== "settings.set" && args.operation !== "settings.clear")
-    ) {
-      return { refused: `Unknown tool: '${name}'.` };
-    }
-    const write = args.arguments as Record<string, unknown>;
-    if (state.operator) return { answer: { error: { code: "PREFERENCE_OPERATOR_OVERRIDE" } } };
-    if (write.expected_revision !== String(state.revision)) {
-      return { answer: { error: { code: "PREFERENCE_CONFLICT" } } };
-    }
-    const context = write.context as "coding" | "conversation";
-    state.levels[context] =
-      args.operation === "settings.clear"
-        ? { level: context === "coding" ? "balanced" : "maximal", source: "default" }
-        : { level: write.prominence as Level, source: "preference:context" };
-    state.revision += 1;
-    return { answer: inspect() };
+    // Home is no known coding client, so the cell answers it in the conversation context.
+    return {
+      answer: {
+        settings: [
+          {
+            name: "involvement",
+            value: state.levels.conversation,
+            applies: "conversation",
+            other_context: { coding: state.levels.coding },
+          },
+          { name: "notices", value: {}, applies: "every context" },
+        ],
+      },
+    };
   }
 
   // Test control: GET or POST /__control/<tenant id> reads or patches that tenant's cell.
@@ -169,6 +307,9 @@ export function startFakeCell(options: {
     return json(response, 200, state);
   });
 
+  // Like the real gateway, which serves one app of one account only so many calls at a time.
+  const CALLS_AT_ONCE = 4;
+  const serving = new Map<string, number>();
   const server = createServer(
     { key: options.key, cert: options.cert },
     async (request, response) => {
@@ -180,6 +321,11 @@ export function startFakeCell(options: {
         const bearer = request.headers.authorization?.replace(/^Bearer /, "") ?? "";
         const access = await findCloudOAuthAccessToken(digestSecret(bearer), [options.resource]);
         if (!access) return json(response, 401, { error: "ACCESS_TOKEN_INVALID" });
+        const { tenantId } = access;
+        const busy = serving.get(tenantId) ?? 0;
+        if (busy >= CALLS_AT_ONCE) return json(response, 429, { error: "RATE_LIMITED" });
+        serving.set(tenantId, busy + 1);
+        response.once("close", () => serving.set(tenantId, serving.get(tenantId)! - 1));
         // Like the real cell's Streamable HTTP transport, a POST must accept both answer
         // formats. The real transport answers as JSON or as an event stream; this fake
         // always streams, and the integration tests' default fake answers as JSON.
@@ -188,7 +334,13 @@ export function startFakeCell(options: {
           return json(response, 406, { error: "NOT_ACCEPTABLE" });
         }
         const rpc = JSON.parse(await body(request));
-        const result = call(cell(access.tenantId), rpc.params.name, rpc.params.arguments ?? {});
+        const state = cell(access.tenantId);
+        const asked = JSON.stringify(rpc.params);
+        while (state.libraryHeld && asked.includes(state.libraryHeld))
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        const result = call(state, rpc.params.name, rpc.params.arguments ?? {});
+        // Store the paste, then leave its HTTP response open until Home's deadline expires.
+        if (rpc.params.name === "save_source" && state.dropPasteReceipt) return;
         const message = {
           jsonrpc: "2.0",
           id: rpc.id,

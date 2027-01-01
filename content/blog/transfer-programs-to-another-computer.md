@@ -46,7 +46,7 @@ Three things have to move:
 
 **The list of applications.** What was installed, and enough identifying detail to fetch it again.
 
-**Your settings.** Editor configuration, keybindings, terminal profiles, colour schemes, the OBS scenes you spent a weekend on. This is the part that makes a machine feel like yours, and it is the part every "transfer your files" guide skips.
+**Your settings.** Editor configuration, keybindings, terminal profiles, colour schemes, the Lightroom presets you spent a weekend on. This is the part that makes a machine feel like yours, and it is the part every "transfer your files" guide skips.
 
 **Your data.** Documents, projects, photos. This part is genuinely just a copy, and it's the one thing Windows already handles well through OneDrive, an external drive or a network share.
 
@@ -72,9 +72,9 @@ It stops short in three places. Microsoft Store apps are [not reliably exported]
 
 I hit those three limits often enough that I built [Endstate](/endstate) around them.
 
-It scans the machine and detects what is installed, including Microsoft Store applications. It backs up settings for over 300 applications — editors and IDEs, terminals, creative tools like Blender and DaVinci Resolve, media players, emulators, note-taking apps. It writes all of it to one portable file you can put on a USB stick, and on the new machine it reinstalls the applications through winget and restores the settings on top.
+It scans the machine and detects what is installed, including Microsoft Store applications. It knows 300+ applications and saves the settings of more than 200 of them — editors and IDEs, terminals, creative tools like Blender and DaVinci Resolve, media players, emulators, note-taking apps. It writes all of it to one portable file you can put on a USB stick, and on the new machine it reinstalls the applications through winget and restores the settings on top.
 
-Settings capture is always opt-in, and every restore takes a backup first, so a bad restore is one click to undo. Applications install through their normal installers with UAC prompts, so nothing goes on silently. It's free, open source and needs no account.
+Restoring settings is opt-in, and every restore takes a backup first, so a bad restore is one click to undo. Applications install through their normal installers with UAC prompts, so nothing goes on silently. It's free, open source and needs no account.
 
 It does not copy installed programs across, because nothing does that reliably. It removes the reason you wanted to.
 

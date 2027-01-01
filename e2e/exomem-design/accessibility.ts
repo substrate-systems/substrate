@@ -35,9 +35,6 @@ const BELOW_AA: { theme: Theme; text: string; ground: string }[] = [
   { theme: "light", text: "--fg-tertiary", ground: "--bg-panel" },
   // Muted labels on the light frame ground (#EDEAE3), which is darker than paper: 4.2:1.
   { theme: "light", text: "--fg-muted", ground: "--bg-frame" },
-  // The landing's "$ pip install evermatter · Copy" box in the self-host door: muted text on the
-  // light deep ground (#F3F0EA), 4.45:1. The board draws it so; the fix is the owner's call.
-  { theme: "light", text: "--fg-muted", ground: "--bg-deep" },
   // Paper-coloured text on an amber fill: fills keep --exo-amber, 4.0:1 in light.
   { theme: "light", text: "--bg-base", ground: "--exo-amber" },
 ];
@@ -110,9 +107,13 @@ export async function switchTheme(page: Page, theme: "light" | "dark") {
   const ground = computedColour(exomemTokens()[theme]["--bg-base"]);
   await expect
     .poll(() =>
-      page.evaluate(
-        () => getComputedStyle(document.querySelector("main") ?? document.body).backgroundColor
-      )
+      page.evaluate(() => {
+        // The pages of the public site stand on a ground that is not their own.
+        let part: Element = document.querySelector("main") ?? document.body;
+        const colour = () => getComputedStyle(part).backgroundColor;
+        while (colour() === "rgba(0, 0, 0, 0)" && part.parentElement) part = part.parentElement;
+        return colour();
+      })
     )
     .toBe(ground);
 }

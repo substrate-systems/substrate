@@ -14,14 +14,23 @@ export type ListedApp = {
 };
 
 /** The newest app authorized after `baseline`, or null while none has. */
-export function joinedSince(baseline: string, apps: readonly ListedApp[]): ListedApp | null {
+export function joinedSince<App extends Pick<ListedApp, "lastAuthorizedAt">>(
+  baseline: string,
+  apps: readonly App[]
+): App | null {
   const since = Date.parse(baseline);
-  let newest: ListedApp | null = null;
+  let newest: App | null = null;
   for (const app of apps) {
     const at = Date.parse(app.lastAuthorizedAt);
     if (at > since && (!newest || at > Date.parse(newest.lastAuthorizedAt))) newest = app;
   }
   return newest;
+}
+
+/** The baseline of a list that comes without the server's time: its latest authorization. */
+export function lastAuthorization(apps: readonly Pick<ListedApp, "lastAuthorizedAt">[]): string {
+  const latest = Math.max(0, ...apps.map((app) => Date.parse(app.lastAuthorizedAt) || 0));
+  return new Date(latest).toISOString();
 }
 
 const FAST_MS = 3_000;

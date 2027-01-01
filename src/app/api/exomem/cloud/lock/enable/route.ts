@@ -3,7 +3,12 @@ import { exomemErrors } from "@/lib/exomem-hosted/errors";
 import { resolveFactorActor } from "@/lib/exomem-hosted/sign-in-factor-cookies";
 import { factorRoute, json, readFactorBody } from "@/lib/exomem-hosted/sign-in-factor-routes";
 import { signFirstTenantLockedStatement, tenantLockEnabled } from "@/lib/exomem-hosted/tenant-lock";
-import { cellIdField, proofField } from "@/lib/exomem-hosted/tenant-lock-route-input";
+import {
+  cellIdField,
+  LOCK_APP_CODE_KEYS,
+  lockAppCodesField,
+  proofField,
+} from "@/lib/exomem-hosted/tenant-lock-route-input";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,15 +28,9 @@ export async function POST(request: Request): Promise<NextResponse> {
         "recipient",
         "codeKeys",
         "proof",
-        "totpCode",
+        ...LOCK_APP_CODE_KEYS,
       ]);
       if (typeof body.recipient !== "string" || !Array.isArray(body.codeKeys))
-        throw exomemErrors.invalidRequest();
-      if (
-        body.totpCode !== undefined &&
-        body.totpCode !== null &&
-        typeof body.totpCode !== "string"
-      )
         throw exomemErrors.invalidRequest();
       return json(
         await signFirstTenantLockedStatement(actor, {
@@ -39,7 +38,7 @@ export async function POST(request: Request): Promise<NextResponse> {
           recipient: body.recipient,
           codeKeys: body.codeKeys,
           proof: proofField(body.proof),
-          totpCode: body.totpCode as string | null | undefined,
+          ...lockAppCodesField(body),
         }),
         requestId
       );

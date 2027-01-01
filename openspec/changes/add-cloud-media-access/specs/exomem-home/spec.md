@@ -2,7 +2,7 @@
 
 ### Requirement: Home shows the vault and media storage figures honestly
 
-When a cell reports a read time for its media storage, Home SHALL show "Vault storage" against the volume and "Media storage" against the allowance, each with its own share. A figure that the cell could not read SHALL show as unknown, never as zero. When the cell reports none, Home SHALL show the single whole-volume figure as before. The full-disk notices SHALL follow the vault figure when there is one.
+When a cell reports a read time for its media storage, Home SHALL show "Notes" against the volume and "Media" against the allowance, each with its own share. A figure that the cell could not read SHALL show as unknown, never as zero. When the cell reports none, Home SHALL show the single whole-volume figure as before. The full-disk notices SHALL follow the vault figure when there is one.
 
 #### Scenario: Both figures are known
 

@@ -1,0 +1,86 @@
+.form {
+  display: grid;
+  width: 100%;
+  text-align: left;
+}
+
+.form label {
+  margin-bottom: 10px;
+  color: var(--fg-secondary);
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.form input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 58px;
+  padding: 0 20px;
+  border: 1px solid var(--exo-border-strong);
+  border-radius: 15px;
+  background: var(--bg-elevated);
+  color: var(--fg-primary);
+  caret-color: var(--exo-amber);
+  font-size: 18px;
+}
+
+.form input::placeholder {
+  color: var(--fg-secondary);
+}
+
+/* The field's own line shows the focus. */
+.form input:focus {
+  border-color: var(--exo-amber);
+  outline: 2px solid transparent;
+  box-shadow: none;
+}
+
+.form input[aria-invalid="true"] {
+  border-style: dashed;
+}
+
+.line {
+  color: var(--fg-secondary);
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.line p {
+  padding-top: 10px;
+}
+
+.line button {
+  position: relative;
+  color: var(--fg-primary);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
+/* 40 px to tap, with the text where the design draws it. */
+.line button::after {
+  position: absolute;
+  inset: -10px 0;
+  content: "";
+}
+
+.submit {
+  display: grid;
+  margin-top: 18px;
+}
+
+.refused {
+  animation: nod 0.36s;
+}
+
+@keyframes nod {
+  25% {
+    transform: translateX(-7px);
+  }
+
+  60% {
+    transform: translateX(6px);
+  }
+}

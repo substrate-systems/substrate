@@ -10,18 +10,19 @@ import { insertCodeKey } from "./code-keys";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { exomemErrors } from "./errors";
 import { emitAccessEvent } from "./http";
-import { mintSessionMaterial, type SessionMaterial } from "./sessions";
+import type { SessionMaterial } from "./sessions";
 import type { ExomemThemeChoice } from "@/lib/exomem/theme";
 import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
 import {
   afterFactorAdded,
-  authorizeFactorChange,
   AUTHENTICATOR_LOCK_AFTER_MISSES,
   giveBackSessionCheckUnit,
   lockFactorAccount,
   queueFactorNotice,
   recordFactorCheck,
   takeSessionCheckUnit,
+  type ActorSession,
+  type FactorAccount,
   type FactorActor,
 } from "./sign-in-factor-state";
 import type { SignInFactorSettings, TotpSeedKeyRing } from "./sign-in-factor-settings";
@@ -100,102 +101,158 @@ export async function enrolAuthenticatorApp(
   });
 }
 
+type PendingApp = { id: string; secret_envelope: TotpEnvelope };
+
 /**
- * Confirms the enrolment with a code from the app, which makes the app a factor. A wrong code
- * spends no budget: whoever can confirm already holds the secret the code comes from.
+ * The unexpired enrolment a confirm names, read in the confirm's transaction after
+ * `lockFactorAccount`. The confirm is bound to it: a code against a newer enrolment's secret must
+ * not confirm the app another enrolment left open.
  */
-export async function confirmAuthenticatorApp(
-  actor: FactorActor,
-  input: { code: string; authenticatorId: string; recoveryCodeKey: CodeKeyInput | null },
-  settings: SignInFactorSettings,
-  ring: TotpSeedKeyRing
-): Promise<{ ownerSession: (SessionMaterial & { sessionId: string }) | null }> {
-  const material = actor.kind === "recovery" ? mintSessionMaterial() : undefined;
-  const outcome = await withExomemTransaction(async (tx) => {
-    // The tenant row FOR UPDATE first (decision 13): the confirm's trigger and a recovery's session
-    // insert both need it, so taking it here keeps every such transaction in one order.
-    const { account, session } = await lockFactorAccount(tx, actor);
-    const { rows } = await tx`
-      /* exomem:read-unconfirmed-authenticator-app */
-      SELECT id, secret_envelope FROM exomem_totp_authenticators
-      WHERE tenant_id = ${account.tenantId}::uuid AND removed_at IS NULL
-        AND confirmed_at IS NULL AND expires_at > now()
-    `;
-    const app = rows[0] as { id: string; secret_envelope: TotpEnvelope } | undefined;
-    // The confirm is bound to the enrolment it names: a code against a newer enrolment's secret
-    // must not confirm the app another enrolment left open.
-    if (!app || app.id !== input.authenticatorId) throw exomemErrors.ceremonyExpired();
-    await authorizeFactorChange(tx, { actor, account, session, change: "add_factor", factorsOn: settings.factorsOn });
-    const secret = openTotpSecret(app.secret_envelope, { tenantId: account.tenantId, authenticatorId: app.id }, ring);
-    const step = matchingTotpStep({ secret, code: input.code, afterStep: null });
-    if (step === null) throw exomemErrors.factorRefused();
-    if (!account.hasFactor && !account.activeCodeKeys.some((key) => key.kind === "recovery")) {
-      if (!input.recoveryCodeKey || input.recoveryCodeKey.kind !== "recovery") throw exomemErrors.recoveryCodeRequired();
-      await insertCodeKey(tx, account.tenantId, input.recoveryCodeKey);
-    }
-    await tx`
-      /* exomem:confirm-authenticator-app */
-      UPDATE exomem_totp_authenticators
-      SET confirmed_at = now(), expires_at = NULL, last_accepted_step = ${step}
-      WHERE id = ${app.id}::uuid
-    `;
-    const finished = await afterFactorAdded(tx, { actor, account, session, method: "totp", ownerSession: material });
-    await queueFactorNotice(tx, account, {
-      change: "app_added",
-      factorName: APP_NAME,
-      firstFactor: !account.hasFactor && !account.pendingEnrolment,
-      dedupeKey: `app_added:${app.id}`,
-    });
-    return { ownerSessionId: finished?.ownerSessionId ?? null, tenantId: account.tenantId };
+export async function readPendingApp(
+  tx: ExomemSql,
+  tenantId: string,
+  authenticatorId: string
+): Promise<PendingApp> {
+  const { rows } = await tx`
+    /* exomem:read-unconfirmed-authenticator-app */
+    SELECT id, secret_envelope FROM exomem_totp_authenticators
+    WHERE tenant_id = ${tenantId}::uuid AND removed_at IS NULL
+      AND confirmed_at IS NULL AND expires_at > now()
+  `;
+  const app = rows[0] as PendingApp | undefined;
+  if (!app || app.id !== authenticatorId) throw exomemErrors.ceremonyExpired();
+  return app;
+}
+
+/**
+ * Confirms a pending enrolment with a code from the app, which makes the app a factor, once the
+ * caller has authorized the change. A wrong code spends no budget: whoever can confirm already
+ * holds the secret the code comes from. Answers the owner session a recovery session's confirm
+ * finished with, or null.
+ */
+export async function confirmPendingApp(
+  tx: ExomemSql,
+  input: {
+    actor: FactorActor;
+    locked: { account: FactorAccount; session: ActorSession };
+    app: PendingApp;
+    code: string;
+    recoveryCodeKey: CodeKeyInput | null;
+    ring: TotpSeedKeyRing;
+    ownerSession: SessionMaterial | undefined;
+  }
+): Promise<string | null> {
+  const { actor, app } = input;
+  const { account, session } = input.locked;
+  const secret = openTotpSecret(
+    app.secret_envelope,
+    { tenantId: account.tenantId, authenticatorId: app.id },
+    input.ring
+  );
+  const step = matchingTotpStep({ secret, code: input.code, afterStep: null });
+  if (step === null) throw exomemErrors.factorRefused();
+  if (!account.hasFactor && !account.activeCodeKeys.some((key) => key.kind === "recovery")) {
+    if (!input.recoveryCodeKey || input.recoveryCodeKey.kind !== "recovery")
+      throw exomemErrors.recoveryCodeRequired();
+    await insertCodeKey(tx, account.tenantId, input.recoveryCodeKey);
+  }
+  await tx`
+    /* exomem:confirm-authenticator-app */
+    UPDATE exomem_totp_authenticators
+    SET confirmed_at = now(), expires_at = NULL, last_accepted_step = ${step}
+    WHERE id = ${app.id}::uuid
+  `;
+  const finished = await afterFactorAdded(tx, {
+    actor,
+    account,
+    session,
+    method: "totp",
+    ownerSession: input.ownerSession,
   });
-  emitAccessEvent({ event: "access.factor.added", outcome: "succeeded", tenantId: outcome.tenantId, reason: "totp" });
-  return { ownerSession: material && outcome.ownerSessionId ? { ...material, sessionId: outcome.ownerSessionId } : null };
+  await queueFactorNotice(tx, account, {
+    change: "app_added",
+    factorName: APP_NAME,
+    firstFactor: !account.hasFactor && !account.pendingEnrolment,
+    dedupeKey: `app_added:${app.id}`,
+  });
+  return finished?.ownerSessionId ?? null;
 }
 
 /**
  * Counts one try against the confirmed app before its compare, in a committed statement of its
  * own, so a rollback or a crash never forgives a miss. Refuses a locked app.
  */
-async function countAppTry(tenantId: string): Promise<void> {
+async function countAppTry(tenantId: string): Promise<number> {
   const { rows } = await executeExomemSql`
     /* exomem:count-authenticator-app-try */
     UPDATE exomem_totp_authenticators SET consecutive_misses = consecutive_misses + 1
     WHERE tenant_id = ${tenantId}::uuid AND removed_at IS NULL AND confirmed_at IS NOT NULL
       AND locked_at IS NULL
-    RETURNING id
+    RETURNING consecutive_misses
   `;
-  if (rows.length === 1) return;
+  const counted = rows[0] as { consecutive_misses: number } | undefined;
+  if (counted) return counted.consecutive_misses;
   const app = await readAuthenticatorApp(executeExomemSql, tenantId);
   throw app?.state === "locked" ? exomemErrors.authenticatorLocked() : exomemErrors.notFound();
 }
 
 /**
- * After a miss: locks the app once its consecutive misses reach the limit, and queues the owner's
- * notice in the same statement's transaction. Only the try that locks it sends the notice.
+ * After a miss outside a tenant-lock ceremony: locks the app once its consecutive misses reach
+ * the limit, through `lockAppAtLimit`, in a transaction of its own.
  */
 async function lockAfterMisses(tenantId: string): Promise<void> {
   await withExomemTransaction(async (tx) => {
-    const { rows } = await tx`
-      /* exomem:lock-authenticator-app */
-      UPDATE exomem_totp_authenticators AS app SET locked_at = now()
-      FROM exomem_tenants AS tenant
-      JOIN exomem_users AS owner ON owner.id = tenant.owner_user_id
-      WHERE app.tenant_id = ${tenantId}::uuid AND tenant.id = app.tenant_id AND app.removed_at IS NULL
-        AND app.confirmed_at IS NOT NULL AND app.locked_at IS NULL
-        AND app.consecutive_misses >= ${AUTHENTICATOR_LOCK_AFTER_MISSES}
-      RETURNING app.id, owner.email::text AS email, tenant.time_zone, tenant.email_scheme, tenant.theme_choice
+    // The tenant row first, the order every lock ceremony takes: holding the app's row while the
+    // notice waits on the tenant's would deadlock against a ceremony counting its own try.
+    await tx`
+      /* exomem:lock-authenticator-app-tenant */
+      SELECT id FROM exomem_tenants WHERE id = ${tenantId}::uuid FOR UPDATE
     `;
-    const locked = rows[0] as
-      | { id: string; email: string; time_zone: string | null; email_scheme: ExomemEmailScheme | null; theme_choice: ExomemThemeChoice | null }
-      | undefined;
-    if (!locked) return;
-    await queueFactorNotice(
-      tx,
-      { tenantId, email: locked.email, timeZone: locked.time_zone, emailScheme: locked.email_scheme, themeChoice: locked.theme_choice },
-      { change: "app_locked", factorName: APP_NAME, dedupeKey: `app_locked:${locked.id}:${Date.now()}` }
-    );
-    emitAccessEvent({ event: "access.factor.locked", outcome: "denied", tenantId });
+    await lockAppAtLimit(tx, tenantId);
   });
+}
+
+/**
+ * Locks the app once its consecutive misses reach the limit, and queues the owner's notice, in the
+ * caller's transaction, which holds the tenant row. Only the try that locks it sends the notice.
+ */
+async function lockAppAtLimit(tx: ExomemSql, tenantId: string): Promise<void> {
+  const { rows } = await tx`
+    /* exomem:lock-authenticator-app */
+    UPDATE exomem_totp_authenticators AS app SET locked_at = now()
+    FROM exomem_tenants AS tenant
+    JOIN exomem_users AS owner ON owner.id = tenant.owner_user_id
+    WHERE app.tenant_id = ${tenantId}::uuid AND tenant.id = app.tenant_id AND app.removed_at IS NULL
+      AND app.confirmed_at IS NOT NULL AND app.locked_at IS NULL
+      AND app.consecutive_misses >= ${AUTHENTICATOR_LOCK_AFTER_MISSES}
+    RETURNING app.id, owner.email::text AS email, tenant.time_zone, tenant.email_scheme, tenant.theme_choice
+  `;
+  const locked = rows[0] as
+    | {
+        id: string;
+        email: string;
+        time_zone: string | null;
+        email_scheme: ExomemEmailScheme | null;
+        theme_choice: ExomemThemeChoice | null;
+      }
+    | undefined;
+  if (!locked) return;
+  await queueFactorNotice(
+    tx,
+    {
+      tenantId,
+      email: locked.email,
+      timeZone: locked.time_zone,
+      emailScheme: locked.email_scheme,
+      themeChoice: locked.theme_choice,
+    },
+    {
+      change: "app_locked",
+      factorName: APP_NAME,
+      dedupeKey: `app_locked:${locked.id}:${Date.now()}`,
+    }
+  );
+  emitAccessEvent({ event: "access.factor.locked", outcome: "denied", tenantId });
 }
 
 /**
@@ -260,6 +317,19 @@ export async function acceptConsecutiveAppCodes(
 }
 
 /**
+ * Lifts the app's lock and clears its misses, in the caller's transaction: a tenant-lock ceremony
+ * calls it after two consecutive codes passed. The reset's cancel page never does — it grants
+ * nothing.
+ */
+export async function clearAppLock(tx: ExomemSql, tenantId: string): Promise<void> {
+  await tx`
+    /* exomem:clear-authenticator-app-lock */
+    UPDATE exomem_totp_authenticators SET locked_at = NULL, consecutive_misses = 0
+    WHERE tenant_id = ${tenantId}::uuid AND removed_at IS NULL AND confirmed_at IS NOT NULL
+  `;
+}
+
+/**
  * The unlocked first pass of the reset's app-pair proof (add-sign-in-reset decision 4): the same
  * compare `acceptConsecutiveAppCodes` makes, against the stored secret without taking the app's
  * row or any other lock, so a wrong pair never touches them. A match then goes through
@@ -296,6 +366,31 @@ export async function tryAppCode(tenantId: string, compare: () => Promise<boolea
 }
 
 /**
+ * One app code try inside a tenant-lock ceremony's transaction, which holds the tenant row: the
+ * try counts, the code is compared, and a miss that reaches the limit locks the app, all in that
+ * transaction. The caller commits it whatever the answer, so no miss is ever forgiven; a count
+ * on a second connection would wait on the rows this transaction holds.
+ */
+export async function tryAppCodeInTransaction(
+  tx: ExomemSql,
+  input: { tenantId: string; code: string; ring: TotpSeedKeyRing }
+): Promise<"matched" | "missed" | "locked"> {
+  const { rows } = await tx`
+    /* exomem:count-authenticator-app-try-in-ceremony */
+    UPDATE exomem_totp_authenticators SET consecutive_misses = consecutive_misses + 1
+    WHERE tenant_id = ${input.tenantId}::uuid AND removed_at IS NULL AND confirmed_at IS NOT NULL
+      AND locked_at IS NULL
+    RETURNING consecutive_misses
+  `;
+  const counted = rows[0] as { consecutive_misses: number } | undefined;
+  if (!counted) return "locked";
+  if (await acceptAppCode(tx, input)) return "matched";
+  if (counted.consecutive_misses < AUTHENTICATOR_LOCK_AFTER_MISSES) return "missed";
+  await lockAppAtLimit(tx, input.tenantId);
+  return "locked";
+}
+
+/**
  * The app as the factor check of an owner session (decision 12): one unit of the session's budget
  * of 10 taken before the compare and given back on a match, then the check time recorded.
  */
@@ -314,26 +409,19 @@ export async function checkAppInSession(actor: FactorActor, code: string, ring: 
   if (!matched) throw exomemErrors.factorRefused();
 }
 
-/** Removes the app, or cancels an unconfirmed enrolment, which needs no proof. */
-export async function removeAuthenticatorApp(actor: FactorActor, settings: SignInFactorSettings): Promise<void> {
-  if (actor.kind !== "owner") throw exomemErrors.recoverySessionInvalid();
-  const removed = await withExomemTransaction(async (tx) => {
-    const { account, session } = await lockFactorAccount(tx, actor);
-    if (!account.app) throw exomemErrors.notFound();
-    if (!account.app.confirmed) {
-      await tx`
-        /* exomem:cancel-authenticator-app */
-        DELETE FROM exomem_totp_authenticators WHERE id = ${account.app.id}::uuid AND confirmed_at IS NULL
-      `;
-      return false;
-    }
-    await authorizeFactorChange(tx, { actor, account, session, change: "remove_factor", factorsOn: settings.factorsOn });
-    await tx`
-      /* exomem:remove-authenticator-app */
-      UPDATE exomem_totp_authenticators SET removed_at = now() WHERE id = ${account.app.id}::uuid
-    `;
-    await queueFactorNotice(tx, account, { change: "app_removed", factorName: APP_NAME, dedupeKey: `app_removed:${account.app.id}` });
-    return true;
-  });
-  if (removed) emitAccessEvent({ event: "access.factor.removed", outcome: "succeeded", tenantId: actor.tenantId, reason: "totp" });
+/** Cancels an unconfirmed enrolment; the caller holds the account lock. */
+export async function cancelAppEnrolment(tx: ExomemSql, appId: string): Promise<void> {
+  await tx`
+    /* exomem:cancel-authenticator-app */
+    DELETE FROM exomem_totp_authenticators WHERE id = ${appId}::uuid AND confirmed_at IS NULL
+  `;
+}
+
+/** Removes a confirmed app and queues its notice; the caller holds the lock and authorized it. */
+export async function removeConfirmedApp(tx: ExomemSql, account: FactorAccount, appId: string): Promise<void> {
+  await tx`
+    /* exomem:remove-authenticator-app */
+    UPDATE exomem_totp_authenticators SET removed_at = now() WHERE id = ${appId}::uuid
+  `;
+  await queueFactorNotice(tx, account, { change: "app_removed", factorName: APP_NAME, dedupeKey: `app_removed:${appId}` });
 }

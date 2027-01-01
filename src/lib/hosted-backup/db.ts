@@ -4,7 +4,12 @@
  * Mirrors the lazy-singleton, template-literal pattern in `src/lib/license/db.ts`.
  */
 
-import { sql as pgSql, transaction as pgTransaction } from "../db/pg-sql";
+import {
+  sql as pgSql,
+  transaction as pgTransaction,
+  type PgLazyQuery,
+  type PgTransactionTag,
+} from "../db/pg-sql";
 import type { KdfParams, SubscriptionStatus } from "./types";
 
 export type HostedBackupSqlResult = {
@@ -35,6 +40,17 @@ export function __setHostedBackupSqlForTests(next: HostedBackupSql | null): void
   _injectedSql = next;
 }
 
+/**
+ * One lock per person, taken before anything that spends or ends their refresh
+ * tokens or changes their subscriptions. As a statement of its own, it lets the
+ * next statement see all that the holder before it committed; a statement that
+ * waits on a token row instead misses the child that token got meanwhile.
+ * Account deletion locks the same row first, so the two cannot deadlock.
+ */
+function lockPerson(tx: PgTransactionTag, userId: string): PgLazyQuery {
+  return tx`SELECT 1 FROM users WHERE id = ${userId} FOR NO KEY UPDATE`;
+}
+
 // --- Row types ---
 
 export type UserRow = {
@@ -53,6 +69,7 @@ export type AuthCredentialsRow = {
   wrapped_dek: Uint8Array;
   recovery_key_verifier: string;
   recovery_key_wrapped_dek: Uint8Array;
+  recovery_generation: number;
   updated_at: string;
 };
 
@@ -175,7 +192,8 @@ export async function insertAuthCredentials(params: {
 export async function getAuthCredentials(userId: string): Promise<AuthCredentialsRow | null> {
   const { rows } = await sql`
     SELECT user_id, server_password_hash, client_salt, kdf_params,
-           wrapped_dek, recovery_key_verifier, recovery_key_wrapped_dek, updated_at
+           wrapped_dek, recovery_key_verifier, recovery_key_wrapped_dek,
+           recovery_generation, updated_at
     FROM auth_credentials
     WHERE user_id = ${userId}
     LIMIT 1
@@ -183,11 +201,21 @@ export async function getAuthCredentials(userId: string): Promise<AuthCredential
   return (rows[0] as AuthCredentialsRow | undefined) ?? null;
 }
 
-// Atomically apply the three writes that finalize a recovery: burn the
-// recovery token (jti → recovery_tokens_used), update credentials, and
-// revoke all live refresh chains. All three roll back together if any
-// fails — closing the crash-window between burn and update that would
-// otherwise leave a token consumed but credentials unchanged. Contract §6.
+/** How many recoveries the person has finished, or null when there is no such account. */
+export async function getRecoveryGeneration(userId: string): Promise<number | null> {
+  const { rows } = await sql`
+    SELECT recovery_generation FROM auth_credentials WHERE user_id = ${userId}
+  `;
+  return (rows[0] as { recovery_generation: number } | undefined)?.recovery_generation ?? null;
+}
+
+// Atomically apply the writes that finalize a recovery: burn the
+// recovery token (jti → recovery_tokens_used), update credentials,
+// revoke all live refresh chains, end every open account page, and move the
+// person's recovery generation on, which ends every access and handoff token
+// issued before. All roll back together if any fails — closing the
+// crash-window between burn and update that would otherwise leave a token
+// consumed but credentials unchanged. Contract §6.
 //
 // Returns `tokenAlreadyUsed: true` on primary-key collision in
 // recovery_tokens_used (i.e. a replay or concurrent finalize). The caller
@@ -199,9 +227,12 @@ export async function recoverFinalizeAtomic(params: {
   clientSalt: Uint8Array;
   kdfParams: KdfParams;
   wrappedDek: Uint8Array;
-}): Promise<{ tokenAlreadyUsed: boolean }> {
+}): Promise<
+  { tokenAlreadyUsed: true } | { tokenAlreadyUsed: false; recoveryGeneration: number }
+> {
   try {
-    await pgTransaction((tx) => [
+    const [, , updated] = await pgTransaction((tx) => [
+      lockPerson(tx, params.userId),
       tx`
         INSERT INTO recovery_tokens_used (jti, user_id)
         VALUES (${params.jti}, ${params.userId})
@@ -212,8 +243,10 @@ export async function recoverFinalizeAtomic(params: {
             client_salt = ${Buffer.from(params.clientSalt)},
             kdf_params = ${JSON.stringify(params.kdfParams)}::jsonb,
             wrapped_dek = ${Buffer.from(params.wrappedDek)},
+            recovery_generation = recovery_generation + 1,
             updated_at = now()
         WHERE user_id = ${params.userId}
+        RETURNING recovery_generation
       `,
       tx`
         UPDATE refresh_tokens
@@ -221,8 +254,12 @@ export async function recoverFinalizeAtomic(params: {
         WHERE user_id = ${params.userId}
           AND revoked_at IS NULL
       `,
+      tx`DELETE FROM account_sessions WHERE user_id = ${params.userId}`,
     ]);
-    return { tokenAlreadyUsed: false };
+    const { recovery_generation: recoveryGeneration } = updated.rows[0] as {
+      recovery_generation: number;
+    };
+    return { tokenAlreadyUsed: false, recoveryGeneration };
   } catch (err: unknown) {
     if (
       err &&
@@ -238,27 +275,38 @@ export async function recoverFinalizeAtomic(params: {
 
 // --- Refresh tokens ---
 
+/**
+ * Start a sign-in on the strength of a secret that was checked under
+ * `recoveryGeneration`. Returns null when a recovery has replaced that secret
+ * since; the person's lock makes one under way finish first.
+ */
 export async function insertRefreshToken(params: {
   userId: string;
+  recoveryGeneration: number;
   chainId: string;
   parentId: string | null;
   tokenHash: Uint8Array;
   expiresAt: Date;
-}): Promise<RefreshTokenRow> {
-  const { rows } = await sql`
-    INSERT INTO refresh_tokens (
-      user_id, chain_id, parent_id, token_hash, expires_at
-    ) VALUES (
-      ${params.userId},
-      ${params.chainId},
-      ${params.parentId},
-      ${Buffer.from(params.tokenHash)},
-      ${params.expiresAt.toISOString()}
-    )
-    RETURNING id, user_id, chain_id, parent_id, token_hash,
-              issued_at, expires_at, revoked_at
-  `;
-  return rows[0] as RefreshTokenRow;
+}): Promise<RefreshTokenRow | null> {
+  const [, inserted] = await pgTransaction((tx) => [
+    lockPerson(tx, params.userId),
+    tx`
+      INSERT INTO refresh_tokens (
+        user_id, chain_id, parent_id, token_hash, expires_at
+      )
+      SELECT user_id,
+             ${params.chainId}::uuid,
+             ${params.parentId}::uuid,
+             ${Buffer.from(params.tokenHash)}::bytea,
+             ${params.expiresAt.toISOString()}::timestamptz
+      FROM auth_credentials
+      WHERE user_id = ${params.userId}
+        AND recovery_generation = ${params.recoveryGeneration}
+      RETURNING id, user_id, chain_id, parent_id, token_hash,
+                issued_at, expires_at, revoked_at
+    `,
+  ]);
+  return (inserted.rows[0] as RefreshTokenRow | undefined) ?? null;
 }
 
 export async function findRefreshTokenByHash(
@@ -285,20 +333,59 @@ export async function getChainRoot(chainId: string): Promise<RefreshTokenRow | n
   return (rows[0] as RefreshTokenRow | undefined) ?? null;
 }
 
-export async function revokeRefreshToken(id: string): Promise<void> {
-  await sql`
-    UPDATE refresh_tokens
-    SET revoked_at = now()
-    WHERE id = ${id} AND revoked_at IS NULL
+/**
+ * Spends a refresh token and issues its child in one statement. Returns null,
+ * and issues nothing, when the token was already revoked. The person's row is
+ * locked before the token's, see `lockPerson`. A recovery revokes the token, so
+ * the generation read beside a token that could be spent is the current one.
+ */
+export async function rotateRefreshTokenRow(params: {
+  presentedId: string;
+  tokenHash: Uint8Array;
+  expiresAt: Date;
+}): Promise<(RefreshTokenRow & { recovery_generation: number }) | null> {
+  const { rows } = await sql`
+    WITH person AS MATERIALIZED (
+      SELECT id FROM users
+      WHERE id = (SELECT user_id FROM refresh_tokens WHERE id = ${params.presentedId})
+      FOR NO KEY UPDATE
+    ), spent AS (
+      UPDATE refresh_tokens
+      SET revoked_at = now()
+      FROM person
+      WHERE refresh_tokens.user_id = person.id
+        AND refresh_tokens.id = ${params.presentedId}
+        AND refresh_tokens.revoked_at IS NULL
+      RETURNING refresh_tokens.id, refresh_tokens.user_id, refresh_tokens.chain_id
+    )
+    INSERT INTO refresh_tokens (
+      user_id, chain_id, parent_id, token_hash, expires_at
+    )
+    SELECT user_id, chain_id, id,
+           ${Buffer.from(params.tokenHash)}::bytea,
+           ${params.expiresAt.toISOString()}::timestamptz
+    FROM spent
+    RETURNING id, user_id, chain_id, parent_id, token_hash,
+              issued_at, expires_at, revoked_at,
+              (SELECT recovery_generation FROM auth_credentials
+               WHERE auth_credentials.user_id = refresh_tokens.user_id) AS recovery_generation
   `;
+  return (rows[0] as (RefreshTokenRow & { recovery_generation: number }) | undefined) ?? null;
 }
 
 export async function revokeRefreshChain(chainId: string): Promise<void> {
-  await sql`
-    UPDATE refresh_tokens
-    SET revoked_at = now()
-    WHERE chain_id = ${chainId} AND revoked_at IS NULL
-  `;
+  await pgTransaction((tx) => [
+    tx`
+      SELECT 1 FROM users
+      WHERE id = (SELECT user_id FROM refresh_tokens WHERE chain_id = ${chainId} LIMIT 1)
+      FOR NO KEY UPDATE
+    `,
+    tx`
+      UPDATE refresh_tokens
+      SET revoked_at = now()
+      WHERE chain_id = ${chainId} AND revoked_at IS NULL
+    `,
+  ]);
 }
 
 // --- Signing keys ---
@@ -481,47 +568,253 @@ export async function getSubscriptionByUserId(userId: string): Promise<Subscript
   return (rows[0] as SubscriptionRow | undefined) ?? null;
 }
 
-export async function findUserIdByPaddleCustomerId(
-  paddleCustomerId: string
+/** The account that a provider subscription is on record for. */
+export async function findUserIdByPaddleSubscriptionId(
+  paddleSubscriptionId: string
 ): Promise<string | null> {
   const { rows } = await sql`
-    SELECT user_id FROM subscriptions WHERE paddle_customer_id = ${paddleCustomerId} LIMIT 1
+    SELECT user_id, 1 AS source FROM paddle_subscriptions
+    WHERE paddle_subscription_id = ${paddleSubscriptionId}
+    UNION ALL
+    SELECT user_id, 2 FROM subscriptions
+    WHERE paddle_subscription_id = ${paddleSubscriptionId}
+    ORDER BY source
+    LIMIT 1
   `;
   return (rows[0] as { user_id: string } | undefined)?.user_id ?? null;
 }
 
-export async function upsertSubscription(params: {
-  userId: string;
+/** Every account that a provider customer is on record for: more than one can share it. */
+export async function findUserIdsByPaddleCustomerId(paddleCustomerId: string): Promise<string[]> {
+  const { rows } = await sql`
+    SELECT user_id FROM paddle_subscriptions WHERE paddle_customer_id = ${paddleCustomerId}
+    UNION
+    SELECT user_id FROM subscriptions WHERE paddle_customer_id = ${paddleCustomerId}
+  `;
+  return (rows as Array<{ user_id: string }>).map((row) => row.user_id);
+}
+
+/**
+ * Every provider subscription and customer known for a person. `running` leaves
+ * out the subscriptions that have ended at the provider.
+ */
+export async function getPaddleIdentities(userId: string): Promise<PaddleIdentities> {
+  const { rows } = await sql`
+    WITH known AS (
+      SELECT paddle_subscription_id AS id, paddle_customer_id AS customer,
+             status <> 'cancelled' AS running
+      FROM paddle_subscriptions WHERE user_id = ${userId}
+      UNION ALL
+      SELECT paddle_subscription_id, paddle_customer_id, status NOT IN ('cancelled', 'none')
+      FROM subscriptions WHERE user_id = ${userId}
+    )
+    SELECT ARRAY(SELECT DISTINCT id FROM known WHERE id IS NOT NULL) AS subscriptions,
+           ARRAY(SELECT DISTINCT id FROM known WHERE id IS NOT NULL AND running) AS running,
+           ARRAY(SELECT DISTINCT customer FROM known WHERE customer IS NOT NULL) AS customers
+  `;
+  return rows[0] as PaddleIdentities;
+}
+
+export type PaddleIdentities = { subscriptions: string[]; running: string[]; customers: string[] };
+
+/** What one provider event, or one read of the provider, says about a subscription. */
+export type SubscriptionUpdate = {
   paddleSubscriptionId: string;
   paddleCustomerId: string;
-  status: SubscriptionStatus;
+  status: Exclude<SubscriptionStatus, "none">;
   plan?: string | null;
-  graceStartedAt?: Date | null;
   cancelStartedAt?: Date | null;
   currentPeriodEnd?: Date | null;
   scheduledCancelAt?: Date | null;
   providerEventOccurredAt: Date;
   providerEventId: string;
-}): Promise<void> {
-  await sql`
+};
+
+/** A running subscription read from the provider, with the account it was bought for. */
+export type RunningSubscription = SubscriptionUpdate & { boughtFor: string | null };
+
+/**
+ * Sorts what runs under a person's provider customers by whose it is. Two
+ * accounts can share one customer, so in this order: the account it is on
+ * record for, the account the provider names, and the customer's account when
+ * there is only one. What is on record for another account is in neither list;
+ * `unowned` is what none of the three settles.
+ */
+export async function splitByOwner(
+  userId: string,
+  found: RunningSubscription[]
+): Promise<{ own: SubscriptionUpdate[]; unowned: SubscriptionUpdate[] }> {
+  const own: SubscriptionUpdate[] = [];
+  const unowned: SubscriptionUpdate[] = [];
+  if (found.length === 0) return { own, unowned };
+  const ids = found.map((subscription) => subscription.paddleSubscriptionId);
+  const customers = found.map((subscription) => subscription.paddleCustomerId);
+  const { rows } = await sql`
+    SELECT user_id, paddle_subscription_id AS id, paddle_customer_id AS customer, 1 AS source
+    FROM paddle_subscriptions
+    WHERE paddle_subscription_id = ANY(${ids}::text[])
+       OR paddle_customer_id = ANY(${customers}::text[])
+    UNION ALL
+    SELECT user_id, paddle_subscription_id, paddle_customer_id, 2
+    FROM subscriptions
+    WHERE paddle_subscription_id = ANY(${ids}::text[])
+       OR paddle_customer_id = ANY(${customers}::text[])
+    ORDER BY source
+  `;
+  const known = rows as Array<{ user_id: string; id: string | null; customer: string | null }>;
+  for (const { boughtFor, ...subscription } of found) {
+    const record = known.find((row) => row.id === subscription.paddleSubscriptionId);
+    const owner = record?.user_id ?? boughtFor;
+    const shared = known.some(
+      (row) => row.customer === subscription.paddleCustomerId && row.user_id !== userId
+    );
+    if (owner === userId || (owner === null && !shared)) own.push(subscription);
+    else if (!record) unowned.push(subscription);
+  }
+  return { own, unowned };
+}
+
+/**
+ * Applies one provider event to the record of its own subscription and derives
+ * the person's `subscriptions` row from all their records, in one transaction
+ * per person at a time.
+ *
+ * - A record follows its own events only, newest first by
+ *   `(provider_event_occurred_at, provider_event_id)`: an older event never
+ *   changes its state, however late or often it arrives.
+ * - An event that is not past_due shows that everything missed up to its
+ *   provider time is settled. Grace begins at the earliest past_due after the
+ *   newest such event, so the arrival order does not matter.
+ */
+export async function upsertSubscription(
+  params: SubscriptionUpdate & { userId: string }
+): Promise<void> {
+  const { userId, paddleSubscriptionId } = params;
+  const at = params.providerEventOccurredAt.toISOString();
+  await pgTransaction((tx) => [
+    lockPerson(tx, userId),
+    adoptSubscriptionRow(tx, userId),
+    tx`
+      INSERT INTO paddle_subscriptions AS record (
+        user_id, paddle_subscription_id, paddle_customer_id, status, plan,
+        cancel_started_at, current_period_end, scheduled_cancel_at,
+        provider_event_occurred_at, provider_event_id
+      ) VALUES (
+        ${userId}, ${paddleSubscriptionId}, ${params.paddleCustomerId}, ${params.status},
+        ${params.plan ?? null},
+        ${params.cancelStartedAt?.toISOString() ?? null},
+        ${params.currentPeriodEnd?.toISOString() ?? null},
+        ${params.scheduledCancelAt?.toISOString() ?? null},
+        ${at}, ${params.providerEventId}
+      )
+      ON CONFLICT (user_id, paddle_subscription_id) DO UPDATE SET
+        paddle_customer_id = EXCLUDED.paddle_customer_id,
+        status = EXCLUDED.status,
+        plan = EXCLUDED.plan,
+        cancel_started_at = EXCLUDED.cancel_started_at,
+        current_period_end = EXCLUDED.current_period_end,
+        scheduled_cancel_at = EXCLUDED.scheduled_cancel_at,
+        provider_event_occurred_at = EXCLUDED.provider_event_occurred_at,
+        provider_event_id = EXCLUDED.provider_event_id
+      WHERE record.provider_event_occurred_at IS NULL
+         OR (EXCLUDED.provider_event_occurred_at, EXCLUDED.provider_event_id)
+          > (record.provider_event_occurred_at, COALESCE(record.provider_event_id, ''))
+    `,
+    params.status === "grace"
+      ? tx`
+          UPDATE paddle_subscriptions
+          SET past_due_at = past_due_at || ${at}::timestamptz
+          WHERE user_id = ${userId} AND paddle_subscription_id = ${paddleSubscriptionId}
+            AND (settled_at IS NULL OR settled_at < ${at}::timestamptz)
+            AND ${at}::timestamptz <> ALL (past_due_at)
+        `
+      : tx`
+          UPDATE paddle_subscriptions
+          SET settled_at = GREATEST(settled_at, ${at}::timestamptz),
+              past_due_at = ARRAY(
+                SELECT missed FROM unnest(past_due_at) AS missed
+                WHERE missed > ${at}::timestamptz AND status = 'grace'
+              )
+          WHERE user_id = ${userId} AND paddle_subscription_id = ${paddleSubscriptionId}
+        `,
+    deriveSubscriptionRow(tx, userId),
+  ]);
+}
+
+/**
+ * The row as it stands counts as the newest event of the subscription it holds:
+ * for a person from before the records, and after code that writes only the row.
+ */
+function adoptSubscriptionRow(tx: PgTransactionTag, userId: string): PgLazyQuery {
+  return tx`
+    INSERT INTO paddle_subscriptions AS record (
+      user_id, paddle_subscription_id, paddle_customer_id, status, plan,
+      past_due_at, settled_at, cancel_started_at, current_period_end, scheduled_cancel_at,
+      provider_event_occurred_at, provider_event_id
+    )
+    SELECT user_id, paddle_subscription_id, paddle_customer_id,
+           CASE status WHEN 'none' THEN 'cancelled' ELSE status END, plan,
+           array_remove(ARRAY[grace_started_at], NULL), provider_event_occurred_at,
+           cancel_started_at, current_period_end, scheduled_cancel_at,
+           provider_event_occurred_at, provider_event_id
+    FROM subscriptions
+    WHERE user_id = ${userId} AND paddle_subscription_id IS NOT NULL
+    ON CONFLICT (user_id, paddle_subscription_id) DO UPDATE SET
+      paddle_customer_id = EXCLUDED.paddle_customer_id,
+      status = EXCLUDED.status,
+      plan = EXCLUDED.plan,
+      past_due_at = EXCLUDED.past_due_at,
+      settled_at = EXCLUDED.settled_at,
+      cancel_started_at = EXCLUDED.cancel_started_at,
+      current_period_end = EXCLUDED.current_period_end,
+      scheduled_cancel_at = EXCLUDED.scheduled_cancel_at,
+      provider_event_occurred_at = EXCLUDED.provider_event_occurred_at,
+      provider_event_id = EXCLUDED.provider_event_id
+    WHERE (EXCLUDED.provider_event_occurred_at, EXCLUDED.provider_event_id)
+        > (COALESCE(record.provider_event_occurred_at, '-infinity'),
+           COALESCE(record.provider_event_id, ''))
+  `;
+}
+
+/**
+ * Writes the person's row from their best record: active, then grace that still
+ * runs, then paused, then ended. Between equals the later end wins, then the
+ * later billing period; the identity only makes the choice the same every time.
+ * Grace that ran out counts as ended on the day it ran out.
+ */
+function deriveSubscriptionRow(tx: PgTransactionTag, userId: string): PgLazyQuery {
+  return tx`
     INSERT INTO subscriptions (
       user_id, paddle_subscription_id, paddle_customer_id, status, plan,
       grace_started_at, cancel_started_at, current_period_end,
       scheduled_cancel_at, provider_event_occurred_at, provider_event_id, updated_at
-    ) VALUES (
-      ${params.userId},
-      ${params.paddleSubscriptionId},
-      ${params.paddleCustomerId},
-      ${params.status},
-      ${params.plan ?? null},
-      ${params.graceStartedAt?.toISOString() ?? null},
-      ${params.cancelStartedAt?.toISOString() ?? null},
-      ${params.currentPeriodEnd?.toISOString() ?? null},
-      ${params.scheduledCancelAt?.toISOString() ?? null},
-      ${params.providerEventOccurredAt.toISOString()},
-      ${params.providerEventId},
-      now()
     )
+    SELECT user_id, paddle_subscription_id, paddle_customer_id, effective, plan,
+           grace_started_at, CASE WHEN effective = 'cancelled' THEN ends_at END,
+           current_period_end, scheduled_cancel_at,
+           provider_event_occurred_at, provider_event_id, now()
+    FROM paddle_subscriptions
+    CROSS JOIN LATERAL (
+      SELECT CASE WHEN status = 'grace' THEN COALESCE(
+        (SELECT min(missed) FROM unnest(past_due_at) AS missed), provider_event_occurred_at
+      ) END AS grace_started_at
+    ) AS unpaid
+    CROSS JOIN LATERAL (
+      SELECT
+        CASE
+          WHEN grace_started_at < now() - (${GRACE_WINDOW_DAYS} || ' days')::interval
+          THEN 'cancelled' ELSE status
+        END AS effective,
+        CASE status
+          WHEN 'cancelled' THEN cancel_started_at
+          WHEN 'grace' THEN grace_started_at + (${GRACE_WINDOW_DAYS} || ' days')::interval
+          ELSE COALESCE(scheduled_cancel_at, 'infinity')
+        END AS ends_at
+    ) AS standing
+    WHERE user_id = ${userId}
+    ORDER BY array_position(ARRAY['active', 'grace', 'paused', 'cancelled'], effective),
+             ends_at DESC NULLS LAST, current_period_end DESC NULLS LAST, paddle_subscription_id
+    LIMIT 1
     ON CONFLICT (user_id) DO UPDATE SET
       paddle_subscription_id = EXCLUDED.paddle_subscription_id,
       paddle_customer_id = EXCLUDED.paddle_customer_id,
@@ -534,12 +827,6 @@ export async function upsertSubscription(params: {
       provider_event_occurred_at = EXCLUDED.provider_event_occurred_at,
       provider_event_id = EXCLUDED.provider_event_id,
       updated_at = now()
-    WHERE subscriptions.provider_event_occurred_at IS NULL
-      OR EXCLUDED.provider_event_occurred_at > subscriptions.provider_event_occurred_at
-      OR (
-        EXCLUDED.provider_event_occurred_at = subscriptions.provider_event_occurred_at
-        AND EXCLUDED.provider_event_id > subscriptions.provider_event_id
-      )
   `;
 }
 
@@ -679,7 +966,10 @@ export async function claimSubscriptionOnboardingDelivery(params: {
         onboarding_processing_started_at = now(),
         onboarding_email_attempts = onboarding_email_attempts + 1,
         onboarding_last_error_code = NULL
-    WHERE paddle_subscription_id = ${params.paddleSubscriptionId}
+    WHERE user_id = (
+        SELECT user_id FROM paddle_subscriptions
+        WHERE paddle_subscription_id = ${params.paddleSubscriptionId}
+      )
       AND onboarding_email_sent_at IS NULL
       AND (
         onboarding_source_event_id IS NULL
@@ -699,7 +989,10 @@ export async function claimSubscriptionOnboardingDelivery(params: {
   const existing = await sql`
     SELECT onboarding_email_sent_at
     FROM subscriptions
-    WHERE paddle_subscription_id = ${params.paddleSubscriptionId}
+    WHERE user_id = (
+        SELECT user_id FROM paddle_subscriptions
+        WHERE paddle_subscription_id = ${params.paddleSubscriptionId}
+      )
     LIMIT 1
   `;
   const delivery = existing.rows[0] as { onboarding_email_sent_at: string | null } | undefined;
@@ -718,7 +1011,10 @@ export async function markSubscriptionOnboardingSent(params: {
         onboarding_processing_started_at = NULL,
         onboarding_email_message_id = ${params.messageId ?? null},
         onboarding_last_error_code = NULL
-    WHERE paddle_subscription_id = ${params.paddleSubscriptionId}
+    WHERE user_id = (
+        SELECT user_id FROM paddle_subscriptions
+        WHERE paddle_subscription_id = ${params.paddleSubscriptionId}
+      )
       AND onboarding_source_event_id = ${params.eventId}
       AND onboarding_email_sent_at IS NULL
   `;
@@ -736,7 +1032,10 @@ export async function releaseSubscriptionOnboardingForRetry(params: {
     UPDATE subscriptions
     SET onboarding_processing_started_at = NULL,
         onboarding_last_error_code = ${params.errorCode}
-    WHERE paddle_subscription_id = ${params.paddleSubscriptionId}
+    WHERE user_id = (
+        SELECT user_id FROM paddle_subscriptions
+        WHERE paddle_subscription_id = ${params.paddleSubscriptionId}
+      )
       AND onboarding_source_event_id = ${params.eventId}
       AND onboarding_email_sent_at IS NULL
   `;
@@ -1617,15 +1916,29 @@ export async function deleteUserCascade(userId: string): Promise<number> {
 
 // --- Account portal: cookie sessions + redeemed-jti ledger ---
 
+/**
+ * Open an account page, unless the person finished a recovery since its handoff token's sign-in.
+ * Returns whether it opened. The person's lock makes a recovery under way finish first: it either
+ * ends this page or is seen here.
+ */
 export async function insertAccountSession(params: {
   sessionId: string;
   userId: string;
   expiresAt: Date;
-}): Promise<void> {
-  await sql`
-    INSERT INTO account_sessions (session_id, user_id, expires_at)
-    VALUES (${params.sessionId}, ${params.userId}, ${params.expiresAt.toISOString()})
-  `;
+  recoveryGeneration: number;
+}): Promise<boolean> {
+  const [, inserted] = await pgTransaction((tx) => [
+    lockPerson(tx, params.userId),
+    tx`
+      INSERT INTO account_sessions (session_id, user_id, expires_at)
+      SELECT ${params.sessionId}, user_id, ${params.expiresAt.toISOString()}::timestamptz
+      FROM auth_credentials
+      WHERE user_id = ${params.userId}
+        AND recovery_generation = ${params.recoveryGeneration}
+      RETURNING 1
+    `,
+  ]);
+  return inserted.rows.length > 0;
 }
 
 export async function findAccountSession(
@@ -1959,67 +2272,148 @@ export async function quarantineLegacyVersion(versionId: string, error: string):
  * The status downgrade to `none` is what stops the row being reprocessed on
  * the next run, and it makes the read gate agree with reality rather than
  * relying only on the read-time cutoff in `getSubscriptionStatus`.
+ *
+ * The stored state can be wrong, and this deletion has no way back, so
+ * `findRunning` first asks the provider what still runs for the person:
+ *
+ * - nothing runs: the data goes, unless an event changed the state meanwhile;
+ * - something runs: nothing is deleted and its record takes the answer. What
+ *   is on record for another account of the same customer does not count; what
+ *   is on record for no one does, and stays on record for no one;
+ * - null, no usable answer: nothing is deleted and the next run asks again.
+ *
+ * An error is one person's: it is counted in `failed` and the next one's turn
+ * comes.
  */
 export async function expireCancelledSubscriptions(params: {
   limit: number;
-}): Promise<{ graceExpired: number; downgraded: number; prefixesEnqueued: number }> {
-  const { rows } = await sql`
-    WITH grace_expired AS MATERIALIZED (
-      SELECT user_id, grace_started_at
-      FROM subscriptions
-      WHERE status = 'grace'
-        AND grace_started_at IS NOT NULL
-        AND grace_started_at < now() - (${GRACE_WINDOW_DAYS} || ' days')::interval
-      ORDER BY grace_started_at ASC
-      LIMIT ${params.limit}
-      FOR UPDATE SKIP LOCKED
-    ), transitioned AS (
-      UPDATE subscriptions s
-      SET status = 'cancelled',
-          cancel_started_at = g.grace_started_at + (${GRACE_WINDOW_DAYS} || ' days')::interval,
-          updated_at = now()
-      FROM grace_expired g
-      WHERE s.user_id = g.user_id AND s.status = 'grace'
-      RETURNING s.user_id
-    ), expired AS MATERIALIZED (
-      SELECT user_id
-      FROM subscriptions
-      WHERE status = 'cancelled'
-        AND cancel_started_at IS NOT NULL
-        AND cancel_started_at < now() - (${CANCELLED_RETENTION_DAYS} || ' days')::interval
-      ORDER BY cancel_started_at ASC
-      LIMIT ${params.limit}
-      FOR UPDATE SKIP LOCKED
-    ),
-    purged_backups AS (
-      DELETE FROM backups
-      WHERE user_id IN (SELECT user_id FROM expired)
-      RETURNING user_id, id
-    ),
-    enqueued AS (
-      INSERT INTO r2_purge_queue (r2_prefix)
-      SELECT DISTINCT 'users/' || user_id || '/backups/' || id || '/'
-      FROM purged_backups
-      RETURNING 1
-    ),
-    downgraded AS (
-      UPDATE subscriptions
-      SET status = 'none', updated_at = now()
-      WHERE user_id IN (SELECT user_id FROM expired)
-        AND status = 'cancelled'
-      RETURNING user_id
-    )
-    SELECT
-      (SELECT COUNT(*)::int FROM transitioned) AS grace_expired,
-      (SELECT COUNT(*)::int FROM downgraded) AS downgraded,
-      (SELECT COUNT(*)::int FROM enqueued)   AS prefixes_enqueued
-  `;
-  const row = rows[0] as { grace_expired: number; downgraded: number; prefixes_enqueued: number };
-  return {
-    graceExpired: row.grace_expired,
-    downgraded: row.downgraded,
-    prefixesEnqueued: row.prefixes_enqueued,
+  findRunning: (known: PaddleIdentities) => Promise<RunningSubscription[] | null>;
+}): Promise<{
+  graceExpired: number;
+  downgraded: number;
+  prefixesEnqueued: number;
+  kept: number;
+  unanswered: number;
+  failed: number;
+}> {
+  const result = {
+    graceExpired: 0,
+    downgraded: 0,
+    prefixesEnqueued: 0,
+    kept: 0,
+    unanswered: 0,
+    failed: 0,
   };
+  const forOne = async (step: () => Promise<void>): Promise<void> => {
+    try {
+      await step();
+    } catch (err) {
+      result.failed += 1;
+      console.error("[hosted-backup cancelled purge] one person failed:", err);
+    }
+  };
+
+  // Both lists are in no fixed order, so that people who fail or whom the
+  // provider gives no answer for cannot hold up everyone behind them.
+  const { rows: unpaid } = await sql`
+    SELECT user_id
+    FROM subscriptions
+    WHERE status = 'grace'
+      AND grace_started_at < now() - (${GRACE_WINDOW_DAYS} || ' days')::interval
+    ORDER BY random()
+    LIMIT ${params.limit}
+  `;
+  for (const { user_id } of unpaid as Array<{ user_id: string }>) {
+    await forOne(async () => {
+      // The record keeps that it is unpaid: the provider may still be billing it.
+      // Another subscription of the person can now be their best one.
+      const results = await pgTransaction((tx) => [
+        lockPerson(tx, user_id),
+        adoptSubscriptionRow(tx, user_id),
+        tx`
+          UPDATE subscriptions
+          SET status = 'cancelled',
+              cancel_started_at = grace_started_at + (${GRACE_WINDOW_DAYS} || ' days')::interval,
+              updated_at = now()
+          WHERE user_id = ${user_id} AND status = 'grace'
+            AND grace_started_at < now() - (${GRACE_WINDOW_DAYS} || ' days')::interval
+        `,
+        deriveSubscriptionRow(tx, user_id),
+      ]);
+      result.graceExpired += results[2].rowCount ?? 0;
+    });
+  }
+
+  const { rows: expired } = await sql`
+    SELECT user_id
+    FROM subscriptions
+    WHERE status = 'cancelled'
+      AND cancel_started_at IS NOT NULL
+      AND cancel_started_at < now() - (${CANCELLED_RETENTION_DAYS} || ' days')::interval
+    ORDER BY random()
+    LIMIT ${params.limit}
+  `;
+  const people = (expired as Array<{ user_id: string }>).map((row) => row.user_id);
+  const answers = await Promise.allSettled(
+    people.map(async (userId) => params.findRunning(await getPaddleIdentities(userId)))
+  );
+  for (const [index, answer] of answers.entries()) {
+    const userId = people[index];
+    await forOne(async () => {
+      if (answer.status === "rejected") throw answer.reason;
+      if (answer.value === null) {
+        result.unanswered += 1;
+        return;
+      }
+      const { own, unowned } = await splitByOwner(userId, answer.value);
+      if (own.length + unowned.length > 0) {
+        for (const update of own) await upsertSubscription({ ...update, userId });
+        result.kept += 1;
+        return;
+      }
+      const purged = await purgeCancelledPerson(userId);
+      result.downgraded += purged.downgraded;
+      result.prefixesEnqueued += purged.prefixesEnqueued;
+    });
+  }
+  return result;
+}
+
+/** Deletes a person's backups if their row, derived again, is still past retention. */
+async function purgeCancelledPerson(
+  userId: string
+): Promise<{ downgraded: number; prefixesEnqueued: number }> {
+  const results = await pgTransaction((tx) => [
+    lockPerson(tx, userId),
+    adoptSubscriptionRow(tx, userId),
+    deriveSubscriptionRow(tx, userId),
+    tx`
+      WITH downgraded AS (
+        UPDATE subscriptions
+        SET status = 'none', updated_at = now()
+        WHERE user_id = ${userId}
+          AND status = 'cancelled'
+          AND cancel_started_at < now() - (${CANCELLED_RETENTION_DAYS} || ' days')::interval
+        RETURNING user_id
+      ),
+      purged_backups AS (
+        DELETE FROM backups
+        WHERE user_id IN (SELECT user_id FROM downgraded)
+        RETURNING user_id, id
+      ),
+      enqueued AS (
+        INSERT INTO r2_purge_queue (r2_prefix)
+        SELECT DISTINCT 'users/' || user_id || '/backups/' || id || '/'
+        FROM purged_backups
+        RETURNING 1
+      )
+      SELECT
+        (SELECT COUNT(*)::int FROM downgraded) AS downgraded,
+        (SELECT COUNT(*)::int FROM enqueued)   AS prefixes_enqueued
+    `,
+  ]);
+  const row = results[3].rows[0] as { downgraded: number; prefixes_enqueued: number };
+  return { downgraded: row.downgraded, prefixesEnqueued: row.prefixes_enqueued };
 }
 
 // --- rate limiting (credential endpoints; pruned by backup-gc Pass D) ---

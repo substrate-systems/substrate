@@ -5,9 +5,17 @@
 }
 .text {
   margin: 0;
-  color: var(--fg-muted);
-  font-size: 14px;
-  line-height: 1.55;
+  font: 400 16px/24px var(--font-sans-exo);
+}
+/* Help that stands back from the rest. */
+.aside {
+  margin: 0;
+  color: var(--fg-secondary);
+  font: 400 14px/20px var(--font-sans-exo);
+}
+/* What went wrong stands out from the help around it, as under a field. */
+.problem {
+  font-weight: 500;
 }
 .packs {
   display: flex;

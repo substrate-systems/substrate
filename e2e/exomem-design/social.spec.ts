@@ -16,6 +16,7 @@ test("shared Exomem links advertise the product with its canonical brand image",
           title: content('meta[property="og:title"]'),
           description: content('meta[property="og:description"]'),
           site: content('meta[property="og:site_name"]'),
+          url: content('meta[property="og:url"]'),
           image: content('meta[property="og:image"]'),
           twitterImage: content('meta[name="twitter:image"]'),
         };
@@ -25,7 +26,10 @@ test("shared Exomem links advertise the product with its canonical brand image",
     expect(metadata.title).toContain("Evermatter");
     expect(metadata.site).toBe("Evermatter");
     expect(metadata.description).toBeTruthy();
-    expect(metadata.image).toBe("https://substratesystems.io/evermatter/social/og-image.png");
+    // The image loads from the page's own host, never from the company site.
+    expect(metadata.image).toBe(
+      new URL("/evermatter/social/og-image.png", metadata.url).toString()
+    );
     expect(metadata.twitterImage).toBe(metadata.image);
   }
 });

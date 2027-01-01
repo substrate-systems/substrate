@@ -1,0 +1,102 @@
+/* A line to copy: the text, and what the button did. */
+.item {
+  width: 100%;
+}
+
+.item + .item {
+  margin-top: 16px;
+}
+
+.label {
+  margin-bottom: 7px;
+}
+
+.copy {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 58px;
+  padding: 0 8px 0 20px;
+  border: 1px solid var(--exo-border-input);
+  border-radius: 15px;
+  background: var(--bg-base);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s;
+}
+
+.copy code {
+  flex: 1;
+  min-width: 0;
+  /* A long command takes more than one line, and keeps clear of the border. */
+  padding: 12px 0;
+  font: 16px/24px var(--font-mono-exo);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  /* As wide as "Copied", so that a click moves nothing. */
+  min-width: 102px;
+  height: 42px;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: var(--bg-hover);
+  color: var(--fg-secondary);
+  font-size: 15px;
+  transition:
+    background 0.2s,
+    color 0.2s;
+}
+
+.state svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.copy[data-done] .state {
+  background: var(--exo-amber);
+  color: var(--bg-base);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .copy:hover {
+    border-color: var(--exo-border-strong);
+  }
+}
+
+@media (max-width: 699px) {
+  .copy {
+    padding-left: 14px;
+  }
+
+  .copy code {
+    font-size: 13.5px;
+    line-height: 20px;
+  }
+
+  .state {
+    min-width: 68px;
+    padding: 0 10px;
+  }
+
+  .state svg {
+    display: none;
+  }
+}
+
+@media (scripting: none) {
+  .state {
+    display: none;
+  }
+}

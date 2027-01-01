@@ -101,6 +101,18 @@ export function productPageUrl(path: string, env: Env = process.env): string {
   return exomemPageUrl(home, path, env).toString();
 }
 
+// The icon addresses at the site root that apps and search engines ask for without reading a page.
+// The files in public/ hold the company's mark, so the product host answers them with its own.
+const PRODUCT_ICONS: Record<string, string> = {
+  "/favicon.ico": "favicon.ico",
+  "/favicon-16x16.png": "favicon-16.png",
+  "/favicon-32x32.png": "favicon-32.png",
+  "/apple-touch-icon.png": "apple-touch-icon.png",
+  "/android-chrome-192x192.png": "icon-192.png",
+  "/android-chrome-512x512.png": "icon-512.png",
+  "/site.webmanifest": "site.webmanifest",
+};
+
 function hostPattern(hostname: string): string {
   return hostname.replace(/\./g, "\\.");
 }
@@ -176,10 +188,54 @@ export function productSiteRoutes(env: Env = process.env): {
     ],
     rewrites: [
       { source: "/", destination: "/exomem", has: product },
+      ...Object.entries(PRODUCT_ICONS).map(([source, file]) => ({
+        source,
+        destination: `/evermatter/icons/${file}`,
+        has: product,
+      })),
       { source: `/:page(${pages})`, destination: "/exomem/:page", has: product },
       ...(appsAtRoot
         ? [{ source: appPage, destination: "/exomem/:page/:path*", has: product }]
         : []),
     ],
   };
+}
+
+/** Answers every address without a page with a 404 (src/app/exomem/not-found.tsx). */
+const NOT_FOUND_PAGE = "/exomem/page-not-found";
+
+/**
+ * Where that page leads: Home, the product's main page and the source offer. It also stands on the
+ * company's host, for a wrong address under /exomem, where a root form ("/home") would name the
+ * company's page.
+ */
+export function notFoundLinks(env: Env = process.env) {
+  const link = (page: string) => (productPagesAtRoot(env) ? productPageUrl(page, env) : page);
+  return {
+    home: link("/exomem/home"),
+    main: link("/exomem"),
+    source: link("/exomem/source"),
+  };
+}
+
+/**
+ * The rewrites that run once no route has matched: a wrong address under /exomem, and any on the
+ * product site's own host, shows Evermatter's "page not found". The company site keeps its own.
+ */
+export function productNotFoundRewrites(env: Env = process.env): (Omit<Rewrite, "has"> & {
+  has?: Has;
+})[] {
+  const origin = productSiteOrigin(env);
+  return [
+    { source: "/exomem/:path*", destination: NOT_FOUND_PAGE },
+    ...(origin
+      ? [
+          {
+            source: "/((?!api/|_next/|\\.well-known/).*)",
+            destination: NOT_FOUND_PAGE,
+            has: [{ type: "host" as const, value: hostPattern(new URL(origin).hostname) }],
+          },
+        ]
+      : []),
+  ];
 }

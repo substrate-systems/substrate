@@ -13,7 +13,7 @@ import type { ExomemSql } from "@/lib/exomem-hosted/db";
 import { HostedBrowserError } from "@/lib/exomem-hosted/hosted-browser";
 import { dayMonthTime } from "../../home/home-format";
 import { mintCodeWrap } from "../codes";
-import type { LockStatus, TenantLockWait } from "../lock-api";
+import type { LockAppCodes, LockStatus, TenantLockWait } from "../lock-api";
 import { base64url, ceremonyPublicKey, keyCheckValue, newRoot } from "../lock-format";
 import type { LockedCellProof, LockedCellRefusal } from "../locked-cell";
 
@@ -108,12 +108,17 @@ let reads: (() => Promise<LockStatus>)[];
 let lockApi: {
   startLockWait: (input: { operation: string }) => Promise<TenantLockWait>;
   cancelLockWait: (input: { proof: CeremonyProof }) => Promise<{ cancelled: boolean }>;
+  unlockCodeWrap: (input: { kind: string } & LockAppCodes) => Promise<unknown>;
 };
 let proofsAsked: string[];
+let pendingCheck: Promise<void> | undefined;
 
 before(() => {
   for (const path of [
     "../lock.module.css",
+    "../../_factors/factors.module.css",
+    "../../home/home.module.css",
+    "../../../../components/exomem/CodeSlots.module.css",
     "../../../../components/exomem/phone.module.css",
     "../../../../components/exomem/Button.module.css",
     "../../../../components/exomem/Modal.module.css",
@@ -140,15 +145,7 @@ before(() => {
         assert.ok(next, "an unexpected lock status read");
         return next();
       },
-      unlockCodeWrap: (input: { kind: string }) => {
-        assert.equal(input.kind, "recovery");
-        return Promise.resolve({
-          wrapId: "00000000-0000-4000-8000-000000000001",
-          wrap: cell.wrap,
-          keyCheckValue: cell.keyCheck,
-          rootKeyVersion: 1,
-        });
-      },
+      unlockCodeWrap: (input: { kind: string } & LockAppCodes) => lockApi.unlockCodeWrap(input),
       startLockWait: (input: { operation: string }) => lockApi.startLockWait(input),
       cancelLockWait: (input: { proof: CeremonyProof }) => lockApi.cancelLockWait(input),
       issueLockChallenge: unused,
@@ -163,28 +160,19 @@ before(() => {
       unlockWithPasswordCheck: unused,
     },
   });
-  // The factor checks have their own suites; here a check passes when the person clicks it.
-  mock.module("../../_factors/factor-flow.tsx", {
-    namedExports: {
-      ProofDialog: ({ need, onProved }: { need: string; onProved: () => void }) =>
-        createElement(
-          "button",
-          {
-            type: "button",
-            onClick: () => {
-              proofsAsked.push(need);
-              onProved();
-            },
-          },
-          `Pass the ${need} check`
-        ),
-    },
-  });
+  // Keep the proof dialog mounted for real. Its answer can arrive after Cancel.
   mock.module("../../_factors/factor-api.ts", {
     namedExports: {
-      sendEmailCheck: unused,
-      passEmailCheck: unused,
-      readFactors: unused,
+      sendEmailCheck: async () => ({}),
+      passEmailCheck: async () => {
+        proofsAsked.push("mailbox");
+        await pendingCheck;
+      },
+      checkApp: async () => {
+        proofsAsked.push("factor_check");
+        await pendingCheck;
+      },
+      readFactors: async () => ({ card: { passkeys: [], authenticatorApp: { state: "active" } } }),
       refusalCode: (error: unknown) => (error instanceof HostedBrowserError ? error.code : null),
     },
   });
@@ -194,11 +182,25 @@ beforeEach(async () => {
   cell = await lockedCell();
   reads = [];
   proofsAsked = [];
+  pendingCheck = undefined;
   lockApi = {
     startLockWait: () => assert.fail("no request starts in this test"),
     cancelLockWait: () => assert.fail("no request is cancelled in this test"),
+    unlockCodeWrap: (input) => {
+      assert.equal(input.kind, "recovery");
+      return Promise.resolve(servedRecoveryWrap());
+    },
   };
 });
+
+function servedRecoveryWrap() {
+  return {
+    wrapId: "00000000-0000-4000-8000-000000000001",
+    wrap: cell.wrap,
+    keyCheckValue: cell.keyCheck,
+    rootKeyVersion: 1,
+  };
+}
 
 let cleanup: (() => Promise<void>) | null = null;
 afterEach(async () => {
@@ -209,6 +211,7 @@ afterEach(async () => {
 async function mount(element: ReactElement) {
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
     url: "http://localhost/exomem/home",
+    pretendToBeVisual: true,
   });
   Object.assign(dom.window.HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) {
@@ -223,6 +226,8 @@ async function mount(element: ReactElement) {
     window: dom.window,
     document: dom.window.document,
     navigator: dom.window.navigator,
+    HTMLElement: dom.window.HTMLElement,
+    requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
     IS_REACT_ACT_ENVIRONMENT: true,
   })) {
     originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -283,7 +288,20 @@ async function mount(element: ReactElement) {
         ?.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
     });
   };
-  return { root, text, button, fact, until, click, type, submit };
+  async function check(name: string) {
+    const input = document.querySelector<HTMLInputElement>(`dialog[open] input[name="${name}"]`);
+    assert.ok(input);
+    const setter = Object.getOwnPropertyDescriptor(
+      dom.window.HTMLInputElement.prototype,
+      "value"
+    )!.set!;
+    await act(async () => {
+      setter.call(input, "123456");
+      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    assert.equal(proofsAsked.length, 1);
+  }
+  return { root, text, button, fact, until, click, type, submit, check };
 }
 
 async function lockSection(props: { revision?: number; onNoticesStale?: () => void } = {}) {
@@ -438,10 +456,13 @@ it("states the lost path's terms, then starts the request once the emailed code 
     page.fact("If the cell locks before it runs"),
     "The request ends and the vault is lost"
   );
-  assert.equal(page.fact("Sign-in factor lost, no code"), "The request can’t start and the vault is lost");
+  assert.equal(
+    page.fact("Sign-in factor lost, no code"),
+    "The request can’t start and the vault is lost"
+  );
 
   await page.click("Start the request");
-  await page.click("Pass the mailbox check");
+  await page.check("email-check-code");
   await page.until(() => page.text().includes("Request started"), "the started request");
   assert.deepEqual(starts, ["delete", "delete"]);
   assert.deepEqual(proofsAsked, ["mailbox"]);
@@ -505,6 +526,142 @@ it("sends a locked cell's export with an unlock proof bound to its id and recipi
   );
 });
 
+// Date.now is the device's clock; the server's verification reads `new Date()`, the real time.
+// Fast is past the minute a proof may run ahead of the server; slow outlasts its five minutes.
+for (const [device, skew] of [
+  ["two minutes fast", 120_000],
+  ["ten minutes slow", -600_000],
+] as const) {
+  it(`dates a locked cell's export proof on the server's clock when the device runs ${device}`, async () => {
+    const realNow = Date.now;
+    const deviceClock = mock.method(Date, "now", () => realNow.call(Date) + skew);
+    const sent: LockedCellProof[] = [];
+    try {
+      const page = await gate({
+        status: lockedStatus(null),
+        run: async (lock) => {
+          sent.push(lock);
+          return null;
+        },
+      });
+      await page.click("Use the recovery code");
+      await page.type("Recovery or contact code", cell.recoveryCode);
+      await page.submit("Unlock");
+      await page.until(() => sent.length === 1, "the export call");
+    } finally {
+      deviceClock.mock.restore();
+    }
+    assert.ok(sent[0]);
+    await cell.verify(
+      "exportLockedCell",
+      { exportId: EXPORT_ID, recipient: RECIPIENT, supersedesExportId: null },
+      sent[0].proof
+    );
+  });
+}
+
+it("has the server refuse an export proof dated outside its window on the server's clock", async () => {
+  // A status that carries the fast device's clock dates the proof two minutes ahead of the server.
+  const realNow = Date.now;
+  const deviceClock = mock.method(Date, "now", () => realNow.call(Date) + 120_000);
+  const sent: LockedCellProof[] = [];
+  try {
+    const page = await gate({
+      status: { ...lockedStatus(null), serverNow: new Date(Date.now()).toISOString() },
+      run: async (lock) => {
+        sent.push(lock);
+        return null;
+      },
+    });
+    await page.click("Use the recovery code");
+    await page.type("Recovery or contact code", cell.recoveryCode);
+    await page.submit("Unlock");
+    await page.until(() => sent.length === 1, "the export call");
+  } finally {
+    deviceClock.mock.restore();
+  }
+  assert.ok(sent[0]);
+  await assert.rejects(
+    cell.verify(
+      "exportLockedCell",
+      { exportId: EXPORT_ID, recipient: RECIPIENT, supersedesExportId: null },
+      sent[0].proof
+    ),
+    { code: "CEREMONY_PROOF_REFUSED" }
+  );
+});
+
+it("asks a locked authenticator app for its code now and the next one, then one code to export", async () => {
+  const unlocks: unknown[] = [];
+  lockApi.unlockCodeWrap = async (input) => {
+    unlocks.push(input);
+    return servedRecoveryWrap();
+  };
+  const sent: LockedCellProof[] = [];
+  const page = await gate({
+    status: { ...lockedStatus(null), totpRequired: true, totpLocked: true },
+    run: async (lock) => {
+      sent.push(lock);
+      return null;
+    },
+  });
+  await page.click("Use the recovery code");
+  await page.type("Recovery or contact code", cell.recoveryCode);
+  await page.type("Authenticator app code", "111111");
+  await page.type("The next code", "222222");
+  await page.submit("Unlock");
+  await page.until(() => page.button("Start the export"), "the export step");
+  assert.deepEqual(unlocks, [
+    { cellId: CELL, kind: "recovery", totpCode: "111111", nextTotpCode: "222222" },
+  ]);
+
+  // The unlock's pair lifted the lock, so the export asks for one fresh code.
+  assert.equal(page.text().includes("The next code"), false, page.text());
+  await page.type("Authenticator app code", "333333");
+  await page.submit("Start the export");
+  await page.until(() => sent.length === 1, "the export call");
+  assert.ok(sent[0]);
+  assert.equal(sent[0].totpCode, "333333");
+  assert.equal("nextTotpCode" in sent[0], false);
+});
+
+it("asks for two codes once a refusal says the authenticator app has just locked", async () => {
+  const unlocks: unknown[] = [];
+  lockApi.unlockCodeWrap = async (input) => {
+    unlocks.push(input);
+    if (unlocks.length === 1)
+      throw new HostedBrowserError({ code: "AUTHENTICATOR_PAIR_REQUIRED", message: "locked" }, 423);
+    return servedRecoveryWrap();
+  };
+  const page = await gate({
+    status: { ...lockedStatus(null), totpRequired: true },
+    run: async () => null,
+  });
+  await page.click("Use the recovery code");
+  await page.type("Recovery or contact code", cell.recoveryCode);
+  assert.equal(page.text().includes("The next code"), false, "an unlocked app asks for one code");
+  await page.type("Authenticator app code", "111111");
+  await page.submit("Unlock");
+  await page.until(
+    () =>
+      page
+        .text()
+        .includes(
+          "Your authenticator app is locked. Enter the code it shows now and the next one."
+        ),
+    "the locked app's refusal"
+  );
+  await page.type("Authenticator app code", "222222");
+  await page.type("The next code", "333333");
+  await page.submit("Unlock");
+  // The unlock's work runs on after its call; the test ends once the gate has moved past it.
+  await page.until(() => page.button("Start the export"), "the export step");
+  assert.deepEqual(unlocks, [
+    { cellId: CELL, kind: "recovery", totpCode: "111111" },
+    { cellId: CELL, kind: "recovery", totpCode: "222222", nextTotpCode: "333333" },
+  ]);
+});
+
 it("uses a matured export request without a proof, passing the checks it asks again", async () => {
   const sent: LockedCellProof[] = [];
   const wait = waitOf("export", "matured");
@@ -519,7 +676,7 @@ it("uses a matured export request without a proof, passing the checks it asks ag
   assert.ok(page.text().includes(`Closes ${dayMonthTime(wait.closesAt)}`));
   assert.equal(page.button("I lost every unlock method"), undefined, "one request at a time");
   await page.click("Use the request that waited");
-  await page.click("Pass the factor_check check");
+  await page.check("authenticator-code");
   await page.until(() => sent.length === 2, "the second call");
   assert.deepEqual(sent, [null, null]);
 });
@@ -533,4 +690,90 @@ it("leads an owner without a secret to the export request, not a choice of reque
   await page.until(() => page.fact("Request"), "the request's terms");
   assert.equal(page.fact("Request"), "Export the vault");
   assert.equal(page.button("Delete the account"), undefined);
+});
+
+it("a late factor check cannot use a request after Cancel", async () => {
+  const answer = Promise.withResolvers<void>();
+  pendingCheck = answer.promise;
+  let calls = 0;
+  const page = await gate({
+    status: lockedStatus(waitOf("export", "matured")),
+    run: async () => (++calls === 1 ? { code: "FACTOR_CHECK_REQUIRED", text: "check" } : null),
+  });
+  await page.click("Use the request that waited");
+  await page.check("authenticator-code");
+  await page.click("Cancel");
+  await act(async () => answer.resolve());
+  assert.equal(calls, 1);
+});
+
+it("a late email check cannot start a wait after Cancel", async () => {
+  const answer = Promise.withResolvers<void>();
+  pendingCheck = answer.promise;
+  let calls = 0;
+  lockApi.startLockWait = async () => {
+    if (++calls === 1)
+      throw new HostedBrowserError({ code: "EMAIL_CHECK_REQUIRED", message: "email" }, 403);
+    return waitOf("export", "waiting");
+  };
+  const page = await gate({ status: lockedStatus(null), run: () => assert.fail("no export") });
+  await page.click("I lost every unlock method");
+  await page.click("Start the request");
+  await page.check("email-check-code");
+  await page.click("Cancel");
+  await act(async () => answer.resolve());
+  assert.equal(calls, 1);
+});
+
+it("Back waits for a sent request before showing its outcome", async () => {
+  const answer = Promise.withResolvers<TenantLockWait>();
+  lockApi.startLockWait = () => answer.promise;
+  reads = [async () => lockedStatus(null), async () => lockedStatus(waitOf("delete", "waiting"))];
+  const page = await lockSection();
+  await page.click("Unlock…");
+  await page.click("I lost every unlock method");
+  await page.click("Delete the account");
+  await page.click("Start the request");
+  await page.click("Back");
+  assert.ok(page.button("Starting…"));
+  await act(async () => answer.resolve(waitOf("delete", "waiting")));
+  assert.match(page.text(), /Request started/);
+});
+
+it("Escape waits for a signed deletion to finish", async () => {
+  const { LockedCellGate } = await import("../locked-cell");
+  const answer = Promise.withResolvers<LockedCellRefusal>();
+  const calls: LockedCellProof[] = [];
+  let closed = false;
+  const page = await mount(
+    <LockedCellGate
+      status={lockedStatus(null)}
+      operation="deleteLockedCell"
+      arguments={{}}
+      email={null}
+      run={async (lock) => {
+        calls.push(lock);
+        return answer.promise;
+      }}
+      onClose={() => {
+        closed = true;
+      }}
+      onSignedOut={() => assert.fail("the session stays valid")}
+    />
+  );
+  await page.click("Use the recovery code");
+  await page.type("Recovery or contact code", cell.recoveryCode);
+  await page.submit("Unlock");
+  await page.until(() => calls.length, "the deletion");
+  await act(async () => {
+    document
+      .querySelector("dialog[open]")!
+      .dispatchEvent(new window.Event("cancel", { cancelable: true }));
+  });
+  assert.equal(closed, false);
+  await act(async () => answer.resolve({ code: null, text: "Deletion refused" }));
+  assert.match(page.text(), /Deletion refused/);
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0]);
+  await cell.verify("deleteLockedCell", {}, calls[0].proof);
 });

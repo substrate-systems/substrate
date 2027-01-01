@@ -1,375 +1,367 @@
-/* The journey page (Journey-Page board): the living field behind one centred column,
-   the wordmark top left, the signed-in email top right, and on pages an app opened,
-   the request's origin at the foot. Values from the board's markup; colours are tokens.
-   The board's `muted` ink (#A39E93 / #6B665C) is --fg-secondary, and its `panel`
-   (#12100E) is --bg-raised, the flow panel. */
-
+/* The flow pages: the landing's ground, type and header (landing/base.module.css), a web behind,
+   and one centred column of steps (docs/exomem-design/reference/pages/evermatter-landing.html,
+   its "start" pages). Under 700 px is a phone. Its larger sizes from 1900 px are
+   left out, and the web goes up behind the header (row (do) of the design record). */
 .page {
+  --header-height: 88px;
+  /* The step sits in the middle of the window: this band is as high as the header, less 6 px. */
+  --foot-height: 82px;
+  --field-top: 0;
+  --column: 500px;
+
+  display: flex;
+  flex-direction: column;
+  min-height: 100svh;
+}
+
+/* Under the site's own header, which is as high as this page's. */
+.inSite {
+  --field-top: calc(-1 * var(--header-height));
+
   position: relative;
-  min-height: 100vh;
-  min-height: 100dvh;
+  min-height: calc(100svh - var(--header-height));
+}
+
+.text {
   display: flex;
+  flex: 1 0 auto;
   flex-direction: column;
-  overflow: hidden;
-  --flow-clearance: 84px;
-  --gutter: 40px;
-  box-sizing: border-box;
-  /* The foot below the step is in the flow and takes its own height (.foot). */
-  padding: var(--flow-clearance) 0 0;
 }
 
-/* Equal flexible space centres the step. Header and origin clearance take priority
-   only when a tall step leaves too little room for equal space. */
-.page::before,
-.page::after {
-  content: "";
-  flex: 1 1 0px;
-  min-height: 0;
+.header {
+  width: 100%;
+  padding-inline: var(--page-margin);
 }
 
-.page::before {
-  margin-top: 0;
-}
-
-.page::after {
-  margin-bottom: 0;
-  min-height: 0;
-}
-
-/* The wordmark link also takes phone.module.css's hit area, whose position: relative wins or
-   loses by the order the two modules load in; the page's own placement must win either way. */
-.page > .wordmark {
-  position: absolute;
-  z-index: 1;
-  left: var(--gutter);
-  top: 29px;
-  line-height: 0;
-  color: var(--fg-primary);
-  text-decoration: none;
-}
-
-.platformGlyph {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  line-height: 1;
-}
-
-.headerControls {
-  position: absolute;
-  right: var(--gutter);
-  top: 23.5px;
-  /* Keep long addresses in the right half, clear of the wordmark. */
-  max-width: calc(50% - var(--gutter));
-  display: flex;
-  align-items: center;
-  /* The board ends the email 40 px from the gutter, beside the 28 px theme control. */
-  gap: 12px;
-  z-index: 3;
-}
-.headerEmail {
+.email {
   min-width: 0;
-  white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
-  font-family: var(--font-mono-exo);
-  font-size: 12px;
   color: var(--fg-secondary);
+  font: 14.5px/23px var(--font-mono-exo);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .center {
   position: relative;
-  flex: none;
   display: flex;
+  flex: 1 0 auto;
   align-items: center;
   justify-content: center;
-  padding: 0 var(--gutter);
-  box-sizing: border-box;
+  /* Only the tallest steps meet this edge: at 1440 × 900 their last action stays in the window. */
+  padding: 12px var(--page-margin);
 }
 
 .column {
-  width: 460px;
-  max-width: 100%;
-  /* The field's fixed clear area cannot cover every tall step on a short phone. */
-  background: var(--bg-base);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 26px;
-}
-
-.tiles {
-  display: flex;
-  align-items: center;
-}
-
-.content {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 20px;
-  width: 100%;
-}
-
-.heading {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
+  gap: 28px;
+  width: min(var(--column), 100%);
   text-align: center;
 }
 
-/* An app's name can be one unbroken word of 64 characters: it wraps inside the
-   column rather than run past the screen. */
+.content {
+  position: relative;
+  width: 100%;
+}
+
+/* The step that goes, where it stood. Firefox 111 knows no `inert`, and React no longer answers a
+   press here. */
+.stepGoing {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 22px;
+  width: 100%;
+}
+
+.step > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* A name that an app gave itself can be a letter under a tower of accents: whatever part of a
+   step holds it cuts what would draw over the parts around it. */
+.step > *,
+.title {
+  clip-path: inset(-10px);
+}
+
+.heading {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+}
+
+/* Room for "Connect Claude Code to your memory" in one line at the largest title. */
+.headingWide {
+  width: max-content;
+  max-width: min(760px, calc(100vw - 2 * var(--page-margin)));
+}
+
+/* An app's name can be one unbroken word of 64 characters: it wraps inside the column. */
 .title {
   max-width: 100%;
+  font: 500 clamp(25px, 2.2vw, 38px) / 1.22 var(--font-mono-exo);
+  letter-spacing: -0.04em;
   overflow-wrap: anywhere;
-  margin: 0;
-  font-family: var(--font-mono-exo);
-  font-weight: 500;
-  font-size: 24px;
-  letter-spacing: -0.02em;
-  line-height: 1.25;
   text-wrap: balance;
 }
 
-/* Step changes focus the title for reading, without a control ring. */
+/* A step change focuses the title for reading, without a control's ring. */
 .page .title:focus {
   outline: none;
   box-shadow: none;
 }
 
 .lede {
-  margin: 0;
-  font-size: 14.5px;
-  line-height: 1.55;
+  max-width: 29em;
   color: var(--fg-secondary);
-  max-width: 440px;
-  text-wrap: pretty;
+  font-size: 17px;
+  line-height: 27px;
   overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 .notice {
   width: 100%;
 }
 
-/* A quiet text link under a step's controls. */
-.stepLink {
-  font-size: 13.5px;
-  line-height: 1.5;
-  color: var(--fg-secondary);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.stepLink:hover {
-  color: var(--fg-primary);
-}
-
-.stepLink:focus-visible {
-  outline: 2px solid var(--fg-primary);
-  outline-offset: 2px;
-}
-
-/* Transient failures reserve a text row; the factual notices keep their cards. */
+/* A failed attempt, as one line. */
 .errorNotice {
-  font-size: 13.5px;
-  line-height: 1.5;
   color: var(--fg-primary);
-  text-align: center;
+  font-size: 15px;
+  line-height: 23px;
+  text-wrap: pretty;
+}
+
+/* A quiet link or button under a step's controls. */
+.stepLink {
+  position: relative;
+  padding: 4px 8px;
+  border-radius: 8px;
+  color: var(--fg-secondary);
+  font-size: 16px;
+  line-height: 24px;
+  cursor: pointer;
+  transition: color 0.2s;
+}
+
+/* A line of small text: under the code, or under a step's main action. */
+.note {
+  color: var(--fg-secondary);
+  font: 14.5px/23px var(--font-mono-exo);
+  text-wrap: pretty;
+}
+
+.note a {
+  color: var(--fg-primary);
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 
 .form {
+  display: grid;
+  gap: 18px;
   width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 20px;
+  text-align: left;
 }
 
 .fields {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+  display: grid;
+  gap: 18px;
 }
 
-/* A field or card and what sits right under it (the challenge), with no gap between. */
-.group {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-}
-
-/* Turnstile's one-click check: zero-high until Cloudflare asks for a click. */
+/* Cloudflare's one-click check takes room only while it asks for a click. */
 .challenge {
+  position: absolute;
   width: 100%;
 }
 
 .challengeShown {
+  display: grid;
+  gap: 14px;
   width: 100%;
-  padding-top: 12px;
 }
 
 .actions {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 22px;
   width: 100%;
 }
 
 .primary {
+  display: grid;
   width: 100%;
-  display: flex;
 }
 
-.primary > * {
-  flex: 1;
-  text-decoration: none;
-  display: inline-flex;
+.or {
+  display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  margin-block: -4px;
+  color: var(--fg-secondary);
+  font-size: 13.5px;
+  line-height: 24px;
 }
 
-/* A step's one panel: the scopes, the code step's email. */
+.or::before,
+.or::after {
+  flex: 1;
+  border-top: 1px solid var(--exo-rule);
+  content: "";
+}
+
+/* A step's one panel: what an app may do, or where the code went. */
 .panel {
-  width: 100%;
   box-sizing: border-box;
-  background: var(--bg-raised);
-  border: 1px solid var(--exo-border-card);
-  border-radius: var(--r-card);
-  padding: 16px 18px;
-  display: flex;
-  flex-direction: column;
+  width: 100%;
+  padding: 17px 20px;
+  border: 1px solid var(--exo-border-input);
+  border-radius: 17px;
+  background: var(--bg-elevated);
   text-align: left;
 }
 
-/* A friend's note on the invitation (Journey board, "invite"): an amber edge, the note,
-   and the inviter's name. */
+/* A friend's note on the invitation, and the friend's name. */
 .inviteNote {
-  width: 100%;
-  box-sizing: border-box;
-  margin: 0;
-  border-left: 2px solid var(--exo-amber);
-  padding: 2px 0 2px 16px;
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 2px 0 2px 16px;
+  border-left: 2px solid var(--exo-amber);
   text-align: left;
 }
 
 .inviteNoteText {
-  margin: 0;
-  font-size: 14.5px;
-  line-height: 1.55;
   color: var(--fg-primary);
+  font-size: 17px;
+  line-height: 27px;
   overflow-wrap: anywhere;
 }
 
 .inviteNoteBy {
-  font-family: var(--font-mono-exo);
-  font-size: 12px;
-  line-height: normal;
   color: var(--fg-secondary);
+  font: 14.5px/23px var(--font-mono-exo);
 }
 
-/* The invitation's price (Journey board, "invite" and "inviteexisting"). The board's label
-   and amount keep the font's own line height; only the note sets one. */
 .price {
-  gap: 6px;
-  line-height: normal;
+  display: grid;
+  gap: 4px;
+  padding: 16px 18px;
+  border-radius: 15px;
 }
 
-/* A panel's small label above its value: the price card's. */
-.panelLabel {
-  font-family: var(--font-mono-exo);
-  font-size: 11px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--fg-muted);
-}
-
-.priceLabel {
-  color: var(--exo-amber-text);
+.priceLabel,
+.priceNote {
+  color: var(--fg-secondary);
+  font-size: 14.5px;
+  line-height: 23px;
 }
 
 .priceRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 10px;
-  flex-wrap: wrap;
 }
 
 .priceMain {
-  font-family: var(--font-mono-exo);
-  font-size: 22px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  color: var(--fg-primary);
+  font: 500 20px/28px var(--font-mono-exo);
+  letter-spacing: -0.03em;
 }
 
 .priceWas {
-  font-family: var(--font-mono-exo);
-  font-size: 13px;
   color: var(--fg-secondary);
+  font: 14.5px/28px var(--font-mono-exo);
 }
 
-.priceNote {
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--fg-secondary);
+/* Where the code went, with the way back to another address. */
+.sent {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 16px;
 }
 
-.sentAddress {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--fg-primary);
+.sentWhere {
+  display: contents;
 }
 
 .sentLabel {
   flex: none;
   color: var(--fg-secondary);
+  white-space: nowrap;
 }
+
+.sentAddress {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .sentChange {
-  min-height: 40px;
-  padding: 12px 6px;
-  margin: -12px -6px;
-  border: 0;
-  background: transparent;
+  position: relative;
+  flex: none;
   color: var(--fg-secondary);
-  font: inherit;
   text-decoration: underline;
-  text-underline-offset: 3px;
+  text-underline-offset: 4px;
   cursor: pointer;
 }
 
+/* 40 px to tap, with the word where the design draws it. */
+.sentChange::after {
+  position: absolute;
+  inset: -8px -6px;
+  content: "";
+}
+
 .scopes {
-  gap: 11px;
-  font-size: 14px;
-  line-height: normal;
-  margin: 0;
-  list-style: none;
+  font-size: 16.5px;
 }
 
 .scope {
-  display: flex;
-  gap: 12px;
-  align-items: baseline;
+  position: relative;
+  padding: 5px 0 5px 30px;
 }
 
-.scopeMark {
-  font-family: var(--font-mono-exo);
-  color: var(--fg-secondary);
+.scope::before {
+  position: absolute;
+  top: 14px;
+  left: 2px;
   width: 12px;
-  flex: none;
+  height: 6px;
+  border: solid var(--fg-primary);
+  border-width: 0 0 1.6px 1.6px;
+  content: "";
+  transform: rotate(-45deg);
 }
 
 .scopePaused {
   color: var(--fg-secondary);
+}
+
+.scopePaused::before {
+  top: 19px;
+  height: 0;
+  border-color: var(--fg-secondary);
+  border-width: 0 0 1.6px;
+  transform: none;
 }
 
 .scopePaused .scopeText {
@@ -377,117 +369,105 @@
 }
 
 .scopeNote {
-  margin-left: auto;
-  font-family: var(--font-mono-exo);
-  font-size: 11.5px;
+  margin-left: 12px;
   color: var(--fg-secondary);
+  font: 14px/20px var(--font-mono-exo);
 }
 
 .scopeFootnote {
-  overflow-wrap: anywhere;
-  font-size: 12.5px;
+  margin-top: 9px;
+  padding-top: 13px;
+  border-top: 1px solid var(--exo-rule);
   color: var(--fg-secondary);
-  padding-top: 8px;
-  border-top: 1px solid var(--exo-border-card);
+  font-size: 15px;
+}
+
+/* Where the answer goes, then what the app calls itself. */
+.origin {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 14px;
+  margin-top: 7px;
+  line-height: 23px;
+}
+
+.origin dd {
+  overflow: hidden;
+  color: var(--fg-primary);
+  overflow-wrap: anywhere;
 }
 
 .choices {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: 10px;
+  width: 100%;
 }
 
 .choice {
-  width: 100%;
-  min-height: 72px;
-  box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 14px 16px;
-  border-radius: var(--r-pop);
-  border: 1px solid var(--exo-border-card);
-  background: var(--bg-raised);
-  color: var(--fg-primary);
-  cursor: pointer;
+  gap: 16px;
+  padding: 13px 18px 13px 13px;
+  border: 1px solid var(--exo-border-input);
+  border-radius: 19px;
+  background: var(--bg-elevated);
   text-align: left;
-  font: inherit;
-  /* The board's rows keep the font's own line height. */
-  line-height: normal;
-  transition: border-color var(--dur-hover) ease;
+  cursor: pointer;
+  transition:
+    border-color 0.2s,
+    background 0.2s,
+    transform 0.2s;
 }
 
-.choice:hover {
-  border-color: var(--exo-border-strong);
+.choice:active {
+  transform: scale(0.99);
 }
 
 .choiceGlyph {
-  width: 40px;
-  height: 40px;
+  display: grid;
   flex: none;
+  place-items: center;
   box-sizing: border-box;
-  border-radius: var(--r-pop);
-  background: var(--bg-base);
-  border: 1px solid var(--exo-border-card);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-mono-exo);
-  font-size: 15px;
+  width: 50px;
+  height: 50px;
+  border: 1px solid var(--exo-border-input);
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  font: 500 19px/1 var(--font-mono-exo);
 }
 
 .choiceText {
+  display: grid;
   flex: 1;
+  gap: 1px;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
 }
 
 .choiceName {
-  font-size: 15px;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 26px;
 }
 
 .choiceAlso {
-  font-size: 12.5px;
   color: var(--fg-secondary);
+  font-size: 15px;
+  line-height: 22px;
 }
 
 .choiceCta {
-  width: 128px;
-  max-width: 40%;
   flex: none;
-  text-align: right;
-  font-family: var(--font-mono-exo);
-  font-size: 12.5px;
   color: var(--fg-secondary);
-  white-space: normal;
-  overflow-wrap: anywhere;
+  font: 14px/20px var(--font-mono-exo);
 }
 
-/* An app already connected to this Exomem: current state, so amber. */
-.choiceCta.current {
+.choiceWords {
+  white-space: nowrap;
+}
+
+/* An app that is connected already: current state, so amber. */
+.current {
   color: var(--exo-amber-text);
-}
-
-.working {
-  width: 100%;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--exo-border-card);
-  overflow: hidden;
-  position: relative;
-}
-
-.workingBar {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 30%;
-  background: var(--fg-primary);
-  opacity: 0.6;
-  animation: jWork 1.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
 }
 
 /* "Signed in as {email} · Switch account" takes at most two lines: it breaks only before
@@ -498,9 +478,8 @@
   flex-wrap: wrap;
   justify-content: center;
   max-width: 100%;
-  font-family: var(--font-mono-exo);
-  font-size: 12px;
   color: var(--fg-secondary);
+  font: 14px/23px var(--font-mono-exo);
   white-space: pre;
 }
 
@@ -540,319 +519,158 @@
   min-width: 0;
 }
 
-.signedIn .inlineButton {
-  flex: none;
-}
-
 .inlineButton {
-  border: 0;
-  background: transparent;
-  padding: 0;
+  position: relative;
+  flex: none;
   color: var(--fg-primary);
-  font: inherit;
   text-decoration: underline;
+  text-underline-offset: 4px;
   cursor: pointer;
 }
 
-.reviewerLink {
-  min-height: 32px;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  font-family: var(--font-sans-exo);
-  font-size: 12px;
-  color: var(--fg-secondary);
-  text-decoration: underline;
-  cursor: pointer;
-}
-
-.reviewerNote {
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--fg-secondary);
-  text-align: center;
-  max-width: 380px;
-}
-
-/* A live or settled line: an amber dot and wrapping mono text. */
+/* A live or settled line: an amber dot beside small text. */
 .statusLine {
   display: flex;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  gap: 10px;
   align-items: center;
-  font-family: var(--font-mono-exo);
-  font-size: 12.5px;
+  gap: 10px;
+  max-width: 100%;
   color: var(--fg-secondary);
-}
-
-.waiting {
-  font-size: 12px;
+  font: 14.5px/23px var(--font-mono-exo);
+  overflow-wrap: anywhere;
 }
 
 .dot {
-  width: 7px;
-  height: 7px;
+  flex: none;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   background: var(--exo-amber);
-  flex: none;
 }
 
 .waiting .dot {
-  animation: jpBlink 1.4s ease-in-out infinite;
+  animation: blink 1.3s ease-in-out infinite alternate;
 }
 
-.done .dot {
-  box-shadow: 0 0 10px var(--exo-amber);
-}
-
-.tune {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-/* Whether the picked level was saved: one quiet line under the switch. */
-.saveNote {
-  margin: 0;
-  font-family: var(--font-mono-exo);
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--fg-secondary);
-  text-align: center;
-}
-
-.blockHead {
-  display: flex;
-  justify-content: space-between;
-  font-family: var(--font-mono-exo);
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--exo-amber-text);
-}
-
-.blockCount {
-  color: var(--fg-secondary);
-}
-
-.block {
-  position: relative;
-  width: 100%;
-  box-sizing: border-box;
-  height: 74px;
-  overflow: hidden;
-  border: 1px solid var(--exo-border-card);
-  border-radius: 8px;
-  background: var(--bg-raised);
-  padding: 10px 12px;
-  font-family: var(--font-mono-exo);
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--fg-secondary);
-  white-space: pre-wrap;
-  text-align: left;
-}
-
-.block::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 34px;
-  background: linear-gradient(transparent, var(--bg-raised));
-}
-
-.pasteRow {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.pasteHint {
-  flex: 1;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--fg-secondary);
-  text-align: left;
-}
-
-/* The page's foot stacks the request's origin above the source offer, so the origin clears
-   the offer however many lines the offer wraps to. It sits in the flow after the lower
-   spacer and holds at least the bottom clearance, so a wrapped origin or offer moves the
-   step up instead of running over it. */
-.foot {
-  order: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  gap: 4px;
-  min-height: var(--flow-clearance);
-}
-
-/* The board draws the footer in its muted ink at 80%; at full strength it keeps AA on
-   the light ground, where 80% would not. */
-.footer {
-  display: flex;
-  justify-content: center;
-  padding: 0 var(--gutter);
-  text-align: center;
-  font-family: var(--font-mono-exo);
-  font-size: 12px;
-  color: var(--fg-secondary);
-  overflow-wrap: anywhere;
-}
-
-.footerText {
-  /* Clear the origin text without hiding the flexible lower field. */
-  position: relative;
-  background: var(--bg-base);
-}
-
-.status {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
-
-/* The phone layout, up to 640 px wide: the one Exomem breakpoint (phone.module.css). */
-@media (max-width: 640px), (max-height: 480px) {
-  .page {
-    --gutter: 16px;
-    --flow-bottom-band: 150px;
-  }
-
-  /* Centre between the phone bands, yielding the offset before the top clearance. */
-  .center {
-    translate: 0
-      clamp(
-        calc((var(--flow-clearance) - var(--flow-bottom-band)) / 2),
-        calc(50% + var(--flow-clearance) - 50vh),
-        0px
-      );
-    translate: 0
-      clamp(
-        calc((var(--flow-clearance) - var(--flow-bottom-band)) / 2),
-        calc(50% + var(--flow-clearance) - 50dvh),
-        0px
-      );
-  }
-
-  /* A phone takes the reviewer's entry over at least 40 px, as every phone target. */
-  .reviewerLink {
-    min-height: 40px;
-  }
-
-  .headerEmail {
-    display: none;
-  }
-
-  .title {
-    font-size: 22px;
-  }
-
-  .column {
-    width: 358px;
-  }
-}
-
-/* Explicit grouping preserves the strict height condition through compiler lowering. */
-@media (max-width: 640px) and (not (min-height: 720px)), (max-height: 480px) {
-  .tiles {
-    display: none;
-  }
-
-  .column {
-    gap: 14px;
-  }
-}
-
-/* On a desktop only some steps repeat the signed-in email under the actions. */
-@media (min-width: 641px) and (min-height: 481px) {
-  .phoneOnly {
-    display: none;
-  }
-
-  .reviewerNoteInLede {
-    display: none;
-  }
-}
-
-@media (max-width: 640px), (max-height: 480px) {
-  .reviewerNoteApart {
-    display: none;
-  }
-}
-
-/* Journey-Page · jIn .6s cubic-bezier(.16,1,.3,1) both — content fades up in */
-@keyframes jIn {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-
+@keyframes blink {
   to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-/* Journey-Page · jWork 1.4s cubic-bezier(.45,0,.55,1) infinite — working bar */
-@keyframes jWork {
-  0% {
-    left: -30%;
-  }
-
-  100% {
-    left: 100%;
-  }
-}
-
-/* Journey-Page · jpBlink 1.4s ease-in-out infinite — waiting dot blinks */
-@keyframes jpBlink {
-  0%,
-  100% {
-    opacity: 1;
-  }
-
-  50% {
     opacity: 0.3;
   }
 }
 
-.content > div {
+.tune {
+  display: grid;
+  gap: 14px;
   width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 20px;
 }
 
-/* The code step: the slots, and one line under them that says what happened. */
-.code {
+.saveNote {
+  color: var(--fg-secondary);
+  font: 14.5px/23px var(--font-mono-exo);
+  text-align: center;
+}
+
+/* The instructions to paste, by their name, with the start of their text, which fades out. */
+.block {
+  display: grid;
+  gap: 12px;
+  box-sizing: border-box;
   width: 100%;
+  padding: 18px;
+  border: 1px solid var(--exo-border-input);
+  border-radius: 15px;
+  background: var(--bg-elevated);
+  text-align: left;
+}
+
+.blockHead {
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+}
+
+.blockCount {
+  color: var(--fg-secondary);
+  font: 14px/20px var(--font-mono-exo);
+}
+
+.blockText {
+  position: relative;
+  max-height: 66px;
+  overflow: hidden;
+  color: var(--fg-secondary);
+  font: 14px/22px var(--font-mono-exo);
+  white-space: pre-wrap;
+  mask-image: linear-gradient(var(--fg-primary) 30%, transparent);
+}
+
+.pasteHint {
+  color: var(--fg-secondary);
+  font-size: 14.5px;
+  line-height: 21px;
+}
+
+/* What a step is about, as names and values. */
+.facts {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 4px 18px;
+  border: 1px solid var(--exo-border-input);
+  border-radius: 15px;
+  background: var(--bg-elevated);
+  text-align: left;
+}
+
+.facts > div {
+  display: grid;
+  gap: 3px;
+  padding: 12px 0;
+}
+
+.facts > div + div {
+  border-top: 1px solid var(--exo-rule);
+}
+
+.facts dt {
+  color: var(--fg-secondary);
+  font-size: 14.5px;
+  line-height: 21px;
+}
+
+.facts dd {
+  font-size: 16px;
+  line-height: 24px;
+}
+
+/* The code: its label where the step has one, the slots, and one line that says what happened. */
+.code {
+  display: grid;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+}
+
+.codeLabel {
+  color: var(--fg-secondary);
+  font-size: 15px;
+  line-height: 24px;
 }
 
 .codeLine {
-  margin: 0;
-  font-size: 13.5px;
-  line-height: 1.5;
   color: var(--fg-secondary);
+  font: 14.5px/23px var(--font-mono-exo);
   text-align: center;
+  text-wrap: pretty;
 }
 
 .codeLineAlert {
   color: var(--fg-primary);
+  font: 15px/23px var(--font-sans-exo);
+  text-align: left;
 }
 
 /* The support link breaks before itself, never inside, so it reads as one phrase on a phone. */
@@ -860,64 +678,140 @@
   white-space: nowrap;
 }
 
-/* Where the code went, in one line under the slots. */
-.sentLine {
-  display: flex;
-  align-items: baseline;
-  justify-content: center;
-  gap: 10px;
-  max-width: 100%;
-  font: 400 12.5px var(--font-mono-exo);
-}
-
-/* The code step's picture of the email, as an inbox lists it. */
-.mailRow {
-  flex-direction: row;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  border-radius: var(--r-pop);
-}
-
-.mailMark {
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  border: 1px solid var(--exo-border-card);
-  background: var(--bg-base);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.mailText {
-  min-width: 0;
-  flex: 1;
+.foot {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: var(--foot-height);
+  padding-bottom: 14px;
 }
 
-.mailSender {
-  color: var(--fg-primary);
-  font-size: 13.5px;
-  font-weight: 600;
-}
-
-.mailAddress {
+/* Where an app's request comes from. A host can be 253 characters in one word. */
+.request {
+  align-self: center;
+  max-width: calc(100% - 2 * var(--page-margin));
+  margin-bottom: 4px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13.5px;
   color: var(--fg-secondary);
+  font: 14.5px/23px var(--font-mono-exo);
+  overflow-wrap: anywhere;
+  text-align: center;
+  text-wrap: balance;
 }
 
-/* Text for screen readers only, such as the "Email from" before the drawn sender. */
-.srOnly {
+.source {
+  color: var(--fg-secondary);
+  font: 13px/21px var(--font-sans-exo);
+  /* Tailwind's reset takes the underline off every link, and a colour alone draws none. */
+  text-decoration: underline;
+  text-decoration-color: var(--exo-border-strong);
+  text-underline-offset: 3px;
+}
+
+/* Text for screen readers only. */
+.status {
   position: absolute;
   width: 1px;
   height: 1px;
+  margin: -1px;
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .stepLink:hover {
+    color: var(--fg-primary);
+  }
+
+  .choice:hover {
+    border-color: var(--exo-border-strong);
+    background: var(--bg-hover);
+  }
+}
+
+@media (max-width: 820px) {
+  .email {
+    margin-right: 6px;
+  }
+
+  .page {
+    --header-height: 72px;
+    --foot-height: 98px;
+  }
+}
+
+@media (max-width: 699px) {
+  .page {
+    /* A thumb reaches a step that sits a little above the middle. */
+    --foot-height: 124px;
+    --field-top: var(--header-height);
+  }
+
+  .inSite {
+    --field-top: 0;
+  }
+
+  .email {
+    max-width: 36vw;
+    margin-right: 0;
+    font-size: 12.5px;
+  }
+
+  .center {
+    padding-block: 14px;
+  }
+
+  .lede {
+    font-size: 16px;
+    line-height: 25px;
+  }
+
+  /* The design leaves these words out; a screen reader keeps them, and the sign stays. */
+  .choiceWords {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .foot {
+    padding-bottom: 20px;
+  }
+}
+
+/* The header names the account on every width; only some steps on a desktop repeat it. A phone
+   on its side is not a desktop. */
+@media (min-width: 700px) and (min-height: 481px) {
+  .phoneOnly {
+    display: none;
+  }
+}
+
+@media (max-width: 699px) and (max-height: 700px) {
+  .sentLabel {
+    display: none;
+  }
+
+  .sentAddress {
+    margin-right: auto;
+    margin-left: 0;
+  }
+}
+
+@media (min-width: 1900px) {
+  /* The landing's text grows here (landing/base.module.css), and a step's does not. */
+  :is(main, div).page {
+    font-size: 18px;
+    line-height: 29px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .waiting .dot {
+    animation: none;
+  }
 }
