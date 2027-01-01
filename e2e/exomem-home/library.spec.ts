@@ -70,8 +70,16 @@ const LIBRARY = {
       state: "ready",
       stale: true,
       items: [
-        { kind: "note", title: "Folding a lantern", ref: "evermatter://memory/folding" },
-        { kind: "collection", title: "Paper stock", ref: "evermatter://memory/stock" },
+        {
+          kind: "note",
+          title: "Folding a lantern",
+          ref: "evermatter://memory/00000000-0000-4000-8000-000000000400",
+        },
+        {
+          kind: "collection",
+          title: "Paper stock",
+          ref: "evermatter://memory/00000000-0000-4000-8000-000000000401",
+        },
       ],
     },
   },

@@ -210,8 +210,8 @@ type SearchedView = Exclude<LibraryView, { of: "topic" }>;
 
 /**
  * The server's words for a view. The browser never sends one of these arguments. The server answers
- * only filters that it keeps an index for, such as a page's type, day, tags and project. It refuses
- * a field of the page's own, such as `entity_type`, in every memory that it serves.
+ * filters that it keeps an index for, such as a page's type, day, tags and project. By a field of
+ * the page's own, such as `entity_type`, it refuses the question or opens every page for it.
  */
 function filtersOf(view: SearchedView): LibraryFilters {
   switch (view.of) {

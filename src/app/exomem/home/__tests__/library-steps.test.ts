@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { LibraryPages } from "@/lib/exomem-hosted/cloud-library";
-import { FIRST_STEP, type Step, type Turned, turned } from "../library-steps";
+import { FIRST_STEP, pageFrom, type Step, type Turned, turned } from "../library-steps";
 
 /** A memory server that answers 25 at a time and ranks 100 pages to one question. */
 function server(days: string[]) {
@@ -114,4 +114,19 @@ it("a search that ends early asks for a narrower phrase, and never goes on by da
     lacks: "narrower",
     skip: false,
   });
+});
+
+it("comes to an end when the memory leads back to an answer that the list has passed", () => {
+  const given = server(numbered(30).map((_, number) => day(number)))({});
+  for (const lead of [
+    () => ({ continuation: "same" }),
+    ({ continuation }: Step) => ({ continuation: continuation === "a" ? "b" : "a" }),
+  ]) {
+    const { page } = pageFrom(FIRST_STEP, (step) => ({ ...given, ...lead(step) }), {
+      query: "",
+      total: null,
+      keep: () => false,
+    });
+    assert.deepEqual(page, { hits: [], next: null, lacks: "rest", skip: false });
+  }
 });
