@@ -12,6 +12,7 @@ export const PLAN_GROUPS = [
   ["idea", "Ideas"],
   ["area", "Areas"],
   ["dropped", "Dropped"],
+  ["away", "Put away"],
 ] as const;
 export type Standing = (typeof PLAN_GROUPS)[number][0];
 
@@ -56,24 +57,25 @@ export function planItem(row: Row, today: string): PlanItem {
   const status = text(values.status);
   const unsure = status !== "" && !STATUSES.includes(status);
   const from = dayOf(values.window_start);
-  // A plan can have a field of its own for a deadline.
-  const to = dayOf(values.window_end) ?? dayOf(values.due);
+  // A plan can have a field of its own for a deadline, and the first of the two that passes counts.
+  const to = [dayOf(values.window_end), dayOf(values.due)].filter((day) => day !== null).sort()[0];
   const as = (standing: Standing, when = ""): PlanItem => ({
     row,
     title: text(values.title) || "Without a name",
     standing,
     when,
     from,
-    to,
+    to: to ?? null,
     unsure,
   });
   // An area only gathers items. It has no state, and nobody finishes it.
   if (values.kind === "area") return as("area");
   if (status === "completed") return as("done", to ? sayDay(to, today) : "");
   if (status === "cancelled") return as("dropped");
-  if (values.lifecycle === "archived") return as("dropped", "put away");
   // A memory can have statuses of its own, and Home does not know which of them are finished.
-  if (unsure) return as("now", valueWord(status, { type: "enum", unit: null }));
+  const said = valueWord(status, { type: "enum", unit: null });
+  if (values.lifecycle === "archived") return as("away", said);
+  if (unsure) return as("now", said);
   if (to && to < today) {
     const late = between(to, today);
     return as("late", `${late} ${late === 1 ? "day" : "days"} late`);
@@ -135,6 +137,7 @@ export function planWords(plan: Plan): string {
     [plan.idea.length, plan.idea.length === 1 ? "idea" : "ideas"],
     [plan.area.length, plan.area.length === 1 ? "area" : "areas"],
     [plan.dropped.length, "dropped"],
+    [plan.away.length, "put away"],
   ];
   return parts
     .filter(([number]) => number > 0)

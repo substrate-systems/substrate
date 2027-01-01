@@ -38,10 +38,13 @@ it("an item stands where its state and its days put it", () => {
   // A plan can keep its deadline in a field of its own.
   assert.deepEqual(stands({ due: "2026-10-05" }), ["late", "7 days late"]);
   assert.deepEqual(stands({ status: "in-review" }), ["now", "in-review"]);
-  // What was finished and put away is done; what was put away unfinished is not late.
+  // The first of the two that passes counts.
+  assert.deepEqual(stands({ window_end: "2026-11-01", due: "2026-10-05" })[0], "late");
+  assert.deepEqual(stands({ window_end: "2026-10-05", due: "2026-11-01" })[0], "late");
+  // What was finished and put away is done. Of a status of its own, Home knows only that.
   const away = { lifecycle: "archived", due: "2026-10-05" };
   assert.deepEqual(stands({ ...away, status: "completed" })[0], "done");
-  assert.deepEqual(stands({ ...away, status: "active" }), ["dropped", "put away"]);
+  assert.deepEqual(stands({ ...away, status: "handed_over" }), ["away", "Handed over"]);
 });
 
 it("an area is nobody's next step, and the sum names what the line leaves out", () => {
@@ -55,7 +58,8 @@ it("an area is nobody's next step, and the sum names what the line leaves out", 
   );
   assert.equal(nextItem(plan), null);
   assert.equal(planWords(plan), "1 done, 1 area, 1 dropped");
-  const names = (...rows: Parameters<typeof planFields>[0]) => planFields(rows).map(({ name }) => name);
+  const names = (...rows: Parameters<typeof planFields>[0]) =>
+    planFields(rows).map(({ name }) => name);
   assert.ok(names(...plan.done.map(({ row }) => ({ ...row, id: "x" }))).includes("lifecycle"));
   assert.ok(!names(item("New", { lifecycle: "active" })).includes("lifecycle"));
   assert.equal(

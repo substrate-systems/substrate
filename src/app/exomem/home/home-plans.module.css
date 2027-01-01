@@ -413,7 +413,7 @@
   border-style: dashed;
 }
 
-.timeline [data-bar="dropped"] {
+.timeline [data-bar]:is([data-bar="dropped"], [data-bar="away"]) {
   border-color: var(--exo-border-strong);
 }
 

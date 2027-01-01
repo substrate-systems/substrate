@@ -52,12 +52,12 @@ The groups of a plan SHALL be counted by Home from the items that it read, and H
 #### Scenario: A person chooses a bar
 
 - **WHEN** a person chooses a bar
-- **THEN** the table lists the rows that the bar stands for, with the filters and days in force, and the total of a bar that counts items is the number of the bar
+- **THEN** the table lists the rows that the bar stands for, with the filters and days in force, and the total of a bar that counts items is the number of the bar, except for a bar by a field with times
 
-#### Scenario: A bar by time meets a time without its zone
+#### Scenario: A person chooses a bar by a field with times
 
-- **WHEN** the table of such a bar also holds a time without its zone, which no step can count
-- **THEN** the page says that the table has such times and that the charts leave them out
+- **WHEN** the table opens with the days of such a bar
+- **THEN** the page says that the table goes by the written day and that a bar, which needs the time zone of each time, can give another number
 
 #### Scenario: Two words begin with the same number
 
@@ -81,7 +81,7 @@ A chart by time SHALL say how many items of the collection have no day that it c
 
 #### Scenario: A sum would mix currencies
 
-- **WHEN** a collection has a currency field with more than one currency and none is chosen
+- **WHEN** the rows of a collection name more than one currency, or only some of them name one, and none is chosen
 - **THEN** Home offers no sum, average, lowest or highest, asks for a currency, and its filter offers the whole currencies
 
 ### Requirement: A plan reads as a line through time
@@ -129,7 +129,7 @@ The name of the collection and the way back SHALL show at once. Home SHALL show 
 
 ### Requirement: A value stands as it was saved
 
-Home SHALL show a number with its own digits and SHALL round only an average. A fixed word SHALL change only its first letter and its underscores, so that two words never read as one.
+Home SHALL show a number with its own digits and SHALL round only an average. Of the fixed words, only one of three or more small letters, also with underscores between them, SHALL get a capital and spaces. Two bars or two choices SHALL NOT read the same.
 
 #### Scenario: A small dose and a blood group
 

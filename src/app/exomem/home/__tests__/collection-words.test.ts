@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { spanAfter, spanAt, spanBefore, stepOf, within } from "../collection-view";
-import { averageWord, filterWord, measureWord, stepWord, valueWord } from "../collection-words";
+import {
+  averageWord,
+  filterWord,
+  measureWord,
+  stepWord,
+  valueWord,
+  valueWords,
+} from "../collection-words";
 
 it("says a value as a person reads it, and shows as written what does not fit its field", () => {
   const at = (value: unknown, type: string, unit: string | null = null) =>
@@ -26,6 +33,11 @@ it("says a value as a person reads it, and shows as written what does not fit it
   for (const word of ["O-", "A-", "3-5", "3_5", "mm", "M", "iPhone", "5 mg"])
     assert.equal(at(word, "enum"), word);
   assert.equal(at("täidetud_osaliselt", "enum"), "Täidetud osaliselt");
+  assert.deepEqual(valueWords(["hall", "Hall", "in_use"], { type: "enum", unit: null }), [
+    "hall",
+    "Hall",
+    "In use",
+  ]);
   assert.equal(at(0.125, "number", "mg"), "0.125 mg");
   assert.equal(at(0.004, "number"), "0.004");
   assert.equal(at(0.1 + 0.2, "number"), "0.3");

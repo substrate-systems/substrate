@@ -33,10 +33,7 @@ export const averageWord = (value: number): string =>
     roundingPriority: "morePrecision",
   }).format(value);
 
-/**
- * "in_use" is "In use". Every other word stays as it is: "O-", "3-5" and "mm" mean what they say,
- * and two words never become one.
- */
+/** "in_use" is "In use". Every other word stays as it is: "O-", "3-5" and "mm" mean what they say. */
 const fixedWord = (word: string): string =>
   /^(?=.{3})\p{Ll}+(?:_\p{Ll}+)*$/u.test(word)
     ? word.charAt(0).toUpperCase() + word.slice(1).replaceAll("_", " ")
@@ -99,6 +96,17 @@ export function valueWord(
   }
   if (field?.type === "enum") return fixedWord(text);
   return linked(text);
+}
+
+/** Values beside each other. Where two would read the same, as "hall" and "Hall", both stay as saved. */
+export function valueWords(
+  values: readonly unknown[],
+  field: Pick<Field, "type" | "unit">
+): string[] {
+  const words = values.map((value) => valueWord(value, field));
+  return words.map((word, place) =>
+    words.some((other, at) => at !== place && other === word) ? String(values[place] ?? "") : word
+  );
 }
 
 /** A filter as the chip that takes it away says it. */

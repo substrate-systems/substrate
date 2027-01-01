@@ -26,6 +26,7 @@ const SAYS: Record<Standing, string> = {
   area: "An area",
   done: "Done",
   dropped: "Dropped",
+  away: "Put away",
 };
 
 function PlanRow({ id, title, count: number }: CollectionList["collections"][number]) {

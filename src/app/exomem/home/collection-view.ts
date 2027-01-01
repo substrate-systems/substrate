@@ -222,10 +222,17 @@ export function firstGroup(about: Pick<CollectionFields, "fields" | "key">): str
 export const isCurrency = (field?: Pick<Field, "name">): boolean =>
   /(^|_)currency$/i.test(field?.name ?? "");
 
-/** Amounts of several currencies cannot be added or compared, so one is chosen first. */
-export const needsCurrency = (currency: Field | undefined, filters: readonly Filter[]): boolean =>
+/**
+ * Amounts of several currencies cannot be added or compared, so one is chosen first. `kinds` is how
+ * many the collection holds, with "none" as one of them, or null where Home does not know it.
+ */
+export const needsCurrency = (
+  currency: Field | undefined,
+  kinds: number | null,
+  filters: readonly Filter[]
+): boolean =>
   currency !== undefined &&
-  currency.values?.length !== 1 &&
+  (kinds === null || kinds > 1) &&
   !filters.some(({ field, op }) => field === currency.name && op === "eq");
 
 /** The filters with more of them, or null where the read of rows would not take them all. */

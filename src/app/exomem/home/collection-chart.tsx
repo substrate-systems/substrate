@@ -7,7 +7,7 @@ import type {
   CollectionNumber,
   Refused,
 } from "@/lib/exomem-hosted/cloud-collections";
-import { type Show, useCollectionRead, useWords } from "./collection-state";
+import { type Show, useCollectionRead, useKinds } from "./collection-state";
 import { Way } from "./collection-table";
 import {
   asFilters,
@@ -41,7 +41,7 @@ import {
   measureWord,
   numberWord,
   stepWord,
-  valueWord,
+  valueWords,
 } from "./collection-words";
 import { count } from "./home-format";
 import { Grey } from "./home-placeholders";
@@ -122,11 +122,8 @@ export function Chart({
       : fields.find(
           (field) => isNumber(field) && "field" in view.measure && field.name === view.measure.field
         );
-  const currency = useWords(
-    id,
-    fields.some(isNumber) ? fields.find((field) => isCurrency(field)) : undefined
-  );
-  const waits = needsCurrency(currency, view.filters);
+  const currency = fields.some(isNumber) ? fields.find((field) => isCurrency(field)) : undefined;
+  const waits = needsCurrency(currency, useKinds(id, currency), view.filters);
   const measure: Measure = measured && !waits ? view.measure : { op: "count" };
   const say = sayFor(measure, measure.op === "count" ? undefined : measured);
   const steps = stepsOf(measure);
@@ -167,7 +164,7 @@ export function Chart({
               days: { field: by.name, ...within(spanAt(key, step), ours) },
             },
           }))
-        : read.value.groups.map((group) => categoryMark(group, by, view.filters));
+        : categoryMarks(read.value.groups, by, view.filters);
   const kind =
     view.chart && unfit(view.chart, by, marks) === null ? view.chart : firstChart(by, marks);
   /** The kind that a person asked for and that did not fit. Once it fits, there is nothing to say. */
@@ -312,25 +309,31 @@ export function Chart({
           {itemsWord(read.value.undated)} {read.value.undated === 1 ? "has" : "have"} no day in “
           {fieldWord(by!.name)}”, so {read.value.undated === 1 ? "it is" : "they are"} not drawn.
           {isTimed(by!) &&
-            " A time without its time zone is one of them, and the table has it under the day that it names."}
+            " A time without its time zone counts among them, and the table can have it under the day that is written."}
         </p>
       )}
     </section>
   );
 }
 
-function categoryMark({ value, measured }: Group, by: Field, filters: Filter[]): Mark {
-  const filter: Filter =
-    value === null || value === ""
-      ? { field: by.name, op: "missing" }
-      : { field: by.name, op: "eq", value };
-  const narrowed = withFilters(filters, [filter]);
-  return {
-    key: JSON.stringify(value),
-    label: valueWord(value, by) || "Empty",
-    value: measured,
-    next: narrowed && { filters: narrowed },
-  };
+function categoryMarks(groups: readonly Group[], by: Field, filters: Filter[]): Mark[] {
+  const words = valueWords(
+    groups.map(({ value }) => value),
+    by
+  );
+  return groups.map(({ value, measured }, place) => {
+    const filter: Filter =
+      value === null || value === ""
+        ? { field: by.name, op: "missing" }
+        : { field: by.name, op: "eq", value };
+    const narrowed = withFilters(filters, [filter]);
+    return {
+      key: JSON.stringify(value),
+      label: words[place] || "Empty",
+      value: measured,
+      next: narrowed && { filters: narrowed },
+    };
+  });
 }
 
 function OneNumber({

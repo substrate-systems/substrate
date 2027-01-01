@@ -62,12 +62,12 @@ The first column is a field named title or name, else the first text field of th
 
 A chart that does not fit stays visible, cannot be chosen and says why.
 The first group is the first text field, other than the name, whose values are few enough for the server to list them, else the first field with fixed words, else the first date, else none. Years are the sums of their months, and an average has no years.
-A value that does not match its field's type is shown as written. A number keeps its digits, and only an average is rounded. A fixed word gets a capital and loses its underscores, and nothing else, because "O-" and "3-5" are words of their own.
-A chart by time leaves out the items whose day the server cannot tell: no value, no date, or a time without a zone. The server counts them in the whole collection and not for the filter, and the chart says it that way. The table of a bar also lists a time without its zone, under the day that it names, and the page says so.
+A value that does not match its field's type is shown as written. A number keeps its digits, and only an average is rounded. A fixed word of three or more small letters, also with underscores between them, gets a capital and spaces. Every other one stays as saved, because "O-", "3-5" and "mm" are words of their own. Where two bars or two choices would then read the same, as "hall" and "Hall", both stand as saved.
+A chart by time leaves out the items whose day the server cannot tell: no value, no date, or a time without a zone. The server counts them in the whole collection and not for the filter, and the chart says it that way. The table of a bar goes by the written day. So it also lists a time without its zone, and where a collection keeps the offset in a field of its own, a bar can count an item under another day. Whenever days of a field with times are chosen, the page says that the two numbers can differ.
 More than 10,000 steps are not drawn, and the chart asks for longer ones.
 A bar keeps the filters and the days in force when it opens its rows; days of another field go on as filters. Where that makes more than the 16 filters that one question takes, the bar cannot be chosen.
 Items without a value, with an empty text or without the field are one group, "Empty", because one filter finds them all.
-Sums, averages, the lowest and the highest are offered only for a number field. When the collection has a field that is named for a currency, they need one chosen currency, unless all rows have the same. The server lists no values of a text field in the store's short form, so Home asks for the currencies with the plain grouping. Where there are too many to list, the filter takes a whole currency as it is typed.
+Sums, averages, the lowest and the highest are offered only for a number field. When the collection has a field that is named for a currency, they need one chosen currency, unless all rows have the same or none has any. A row without one beside rows in EUR is an amount that Home cannot place, so the choice is needed there too. Home asks for the currencies with the plain grouping, because the server lists no values of a text field in the store's short form and never says how many rows have none. Where there are too many to list, the filter takes a whole currency as it is typed.
 
 ## Numbers
 
@@ -84,8 +84,8 @@ The range of days has a from and a to date. The quick choices are a year, a mont
 ## Plans
 
 A plan is a collection with known fields, and it has a page of its own. The groups are, in this order: done, late, under way, waiting on someone, today, next, no date yet, ideas, and areas. What is blocked waits too. An area only gathers items and has no state, so it is never a next step.
-An item is late when its last day, or the deadline in a field `due`, is past and it is neither completed nor cancelled. A cancelled item is not shown in the line; the sum above the line counts it and the table has it.
-Home reads the items that were put away too, because an assistant puts a finished item away in the same step. A finished one is done, and one that was put away unfinished counts as dropped.
+An item has up to two last days, the end of its window and the deadline in a field `due`. It is late when the first of them is past and it is neither completed nor cancelled. A cancelled item is not shown in the line; the sum above the line counts it and the table has it.
+Home reads the items that were put away too, because an assistant puts a finished item away in the same step. A completed one is done and a cancelled one dropped. The server puts away only what it takes as finished or dropped, and Home cannot tell which one a status of the memory's own means. So such an item is "Put away", with its status as its word. Like a dropped one, the sum counts it and the table has it.
 A memory can have statuses of its own, and Home cannot know which of them are finished. Such an item stands under way with its status as its word, and is never called late.
 The server does not place an item in these groups, so the browser does, for the items that it read, and counts them. Home reads at most 600 items of a plan. A longer one says how many it shows, and the table has the rest.
 The server describes no fields for a plan, so Home knows the fixed ones and adds those that the items hold.

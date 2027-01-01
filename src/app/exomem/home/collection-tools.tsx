@@ -27,7 +27,7 @@ import {
   type Sort,
   withFilters,
 } from "./collection-view";
-import { filterWord, itemsWord, stepWord, valueWord, wholeDay } from "./collection-words";
+import { filterWord, itemsWord, stepWord, valueWords, wholeDay } from "./collection-words";
 import { count } from "./home-format";
 import { useHome } from "./home-provider";
 import { planFields } from "./plan-view";
@@ -143,9 +143,9 @@ function FilterForm({
           <label>
             Is
             <select name="value">
-              {field.values.map((value) => (
+              {field.values.map((value, place) => (
                 <option key={value} value={value}>
-                  {valueWord(value, field)}
+                  {valueWords(field.values!, field)[place]}
                 </option>
               ))}
             </select>
@@ -565,10 +565,10 @@ export function DaysTool({
           })}
         </div>
       )}
-      {all && days && isTimed(field) && all.undated > 0 && (
+      {days && isTimed(field) && (
         <p className={styles.aside}>
-          A time without its time zone is in the table under the day that it names. The bars and the
-          charts leave it out.
+          The table goes by the day that is written. A bar can give another number, because it needs
+          the time zone of each time.
         </p>
       )}
     </section>

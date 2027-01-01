@@ -67,6 +67,13 @@ export function useCollectionRead<T extends object>(
   return read;
 }
 
+const wordsBody = (id: string, field: Field) => ({
+  id,
+  by: { field: field.name },
+  measure: { op: "count" },
+  plain: true,
+});
+
 /**
  * A field with the words that it holds. The memory lists none for a field with fixed words, nor
  * for a text in its fast store. A reader has to know the fixed ones, which a table shows as plain
@@ -76,13 +83,23 @@ export function useWords(id: string | undefined, field: Field | undefined): Fiel
   const asks = id && field && !field.values && (field.type === "enum" || isCurrency(field));
   const words = useCollectionRead<CollectionGroups>(
     "collections/groups",
-    asks ? { id, by: { field: field.name }, measure: { op: "count" }, plain: true } : null
+    asks ? wordsBody(id, field) : null
   );
   if (!field || !asks || words.state !== "live" || words.value.cut) return field;
   const values = words.value.groups.flatMap(({ value }) =>
     typeof value === "string" && value ? [value] : []
   );
   return { ...field, values };
+}
+
+/** How many values the rows of a field have, "none" as one of them, or null until that is known. */
+export function useKinds(id: string, field: Field | undefined): number | null {
+  const read = useCollectionRead<CollectionGroups>(
+    "collections/groups",
+    field ? wordsBody(id, field) : null
+  );
+  if (read.state !== "live" || read.value.cut) return null;
+  return new Set(read.value.groups.map(({ value }) => value || null)).size;
 }
 
 /** What is open over the page closes with Escape and with a press elsewhere. */

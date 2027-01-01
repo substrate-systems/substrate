@@ -344,7 +344,7 @@ test("a bar leads to the rows that it counts, and amounts wait for one currency"
   ).toBeVisible();
   await page.getByRole("button", { name: /^Mar 2026: 7\./ }).click();
   await expect(count).toHaveText("8 items");
-  await expect(page.getByText(/A time without its time zone is in the table/)).toBeVisible();
+  await expect(page.getByText(/The table goes by the day that is written/)).toBeVisible();
 
   // The server lists no values of a text here, so Filter asks for the currencies itself.
   await page.goto("about:blank");

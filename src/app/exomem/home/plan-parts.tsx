@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useLayoutEffect, useRef, useState } from "react";
 import { collectionHref, nextStep } from "./collection-view";
-import { itemsWord, stepWord, valueWord, wholeDay } from "./collection-words";
+import { itemsWord, stepWord, valueWord, valueWords, wholeDay } from "./collection-words";
 import { count } from "./home-format";
 import {
   type Goal,
@@ -19,8 +19,8 @@ import collections from "./home-collections.module.css";
 import library from "./home-library.module.css";
 import styles from "./home-plans.module.css";
 
-/** What moves through time. An area only gathers items, and the table has the dropped ones. */
-const LINE = PLAN_GROUPS.filter(([key]) => key !== "dropped" && key !== "area");
+/** What moves through time. An area only gathers items, and the table has what was left. */
+const LINE = PLAN_GROUPS.filter(([key]) => !["area", "dropped", "away"].includes(key));
 const NAMES = Object.fromEntries(PLAN_GROUPS) as Record<Standing, string>;
 
 const Sign = ({ of }: { of: Standing | "today" }) => (
@@ -330,7 +330,11 @@ export function PlanBoard({ id, plan }: { id: string; plan: Plan }) {
     const place = ORDERS[by].indexOf(value);
     return place < 0 ? ORDERS[by].length : place;
   };
-  const field = planFields([]).find(({ name }) => name === by);
+  const sorted = [...columns].sort(([a], [b]) => order(a) - order(b) || a.localeCompare(b, "en"));
+  const words = valueWords(
+    sorted.map(([value]) => value),
+    planFields([]).find(({ name }) => name === by) ?? { type: "enum", unit: null }
+  );
   return (
     <>
       <div className={styles.by}>
@@ -352,16 +356,14 @@ export function PlanBoard({ id, plan }: { id: string; plan: Plan }) {
         role="region"
         aria-label={`Items ${SIDES[by].toLowerCase()}`}
       >
-        {[...columns]
-          .sort(([a], [b]) => order(a) - order(b) || a.localeCompare(b, "en"))
-          .map(([value, items]) => (
-            <section key={value}>
-              <h2>
-                {valueWord(value, field) || "Empty"} <small>{count(items.length)}</small>
-              </h2>
-              <Cards id={id} items={items} by={by} />
-            </section>
-          ))}
+        {sorted.map(([value, items], place) => (
+          <section key={value}>
+            <h2>
+              {words[place] || "Empty"} <small>{count(items.length)}</small>
+            </h2>
+            <Cards id={id} items={items} by={by} />
+          </section>
+        ))}
       </div>
     </>
   );

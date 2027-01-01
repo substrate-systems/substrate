@@ -168,11 +168,16 @@ it("steps in time have no holes, and years are their months added up", () => {
 
 it("a sum over several currencies waits for one of them", () => {
   const currency = field("currency", "enum", ["EUR", "GBP"]);
-  assert.equal(needsCurrency(currency, []), true);
-  assert.equal(needsCurrency(currency, [{ field: "currency", op: "eq", value: "EUR" }]), false);
-  assert.equal(needsCurrency({ ...currency, values: ["EUR"] }, []), false);
-  assert.equal(needsCurrency({ ...currency, type: "string", values: null }, []), true);
-  assert.equal(needsCurrency(undefined, []), false);
+  // Two are EUR and none, as well as EUR and GBP; one is also a collection that names none at all.
+  for (const [kinds, waits] of [
+    [null, true],
+    [2, true],
+    [1, false],
+    [0, false],
+  ] as const)
+    assert.equal(needsCurrency(currency, kinds, []), waits, String(kinds));
+  assert.equal(needsCurrency(currency, 2, [{ field: "currency", op: "eq", value: "EUR" }]), false);
+  assert.equal(needsCurrency(undefined, null, []), false);
 });
 
 // Catches a bar that leads to other rows than it counted.
