@@ -143,7 +143,7 @@ gateway SHALL refuse to start while an accepted MCP host sits under no app origi
 #### Scenario: A new connection before the switch
 
 - **WHEN** the web app's `EXOMEM_PUBLIC_BASE_URL` is `https://substratesystems.io` and a new client connects to `https://mcp.evermatter.ai/mcp`
-- **THEN** the metadata names `https://evermatter.ai/api/exomem/oauth`, authorize on `evermatter.ai` gets a 307 to `substratesystems.io`, consent completes there, and the code exchanged on `evermatter.ai` gives a token for `https://mcp.evermatter.ai/mcp`
+- **THEN** the metadata names `https://evermatter.ai/api/evermatter/oauth`, authorize on `evermatter.ai` gets a 307 to `substratesystems.io`, consent completes there, and the code exchanged on `evermatter.ai` gives a token for `https://mcp.evermatter.ai/mcp`
 
 #### Scenario: A new MCP host without the product site setting
 
