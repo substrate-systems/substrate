@@ -18,7 +18,8 @@ import {
 } from "./library-kinds";
 import { useLibraryRead } from "./library-reads";
 import { useLibraryPlace } from "./library-place";
-import { FIRST_STEP, type Step, type Turned, turned } from "./library-steps";
+import { FIRST_STEP, pageFrom, type Step, type Turned } from "./library-steps";
+import { keyOf } from "./library-store";
 import styles from "./home-library.module.css";
 
 type Hit = LibraryPages["hits"][number];
@@ -338,16 +339,25 @@ export function PageList({
   const { library } = useHome();
   const first = { view, ...(query && { query }) };
   const [steps, setSteps] = useLibraryPlace<Step[]>(`steps ${JSON.stringify(first)}`, []);
-  const step = steps.at(-1) ?? FIRST_STEP;
-  const read = useLibraryRead<LibraryPages>(
-    "pages",
-    {
-      ...first,
-      ...(step.continuation && { continuation: step.continuation }),
-      ...(step.until && { until: step.until }),
+  const bodyOf = ({ continuation, until }: Step) => ({
+    ...first,
+    ...(continuation && { continuation }),
+    ...(until && { until }),
+  });
+  const begin = steps.at(-1) ?? FIRST_STEP;
+  const start = useLibraryRead<LibraryPages>("pages", bodyOf(begin), {
+    refresh: steps.length === 0,
+  });
+  const { step, page } = pageFrom(
+    begin,
+    (at) => {
+      const held = library.get(keyOf("pages", bodyOf(at)));
+      return held?.state === "live" ? (held.value as LibraryPages) : null;
     },
-    { refresh: steps.length === 0 }
+    { query, total, keep }
   );
+  const body = bodyOf(step);
+  const read = useLibraryRead<LibraryPages>("pages", body, { refresh: false });
   const box = useRef<HTMLDivElement>(null);
   /** To another page of the list: the eye and the keyboard go to where it begins. */
   const turn = (to: Step[]) => {
@@ -355,20 +365,19 @@ export function PageList({
     box.current?.focus({ preventScroll: true });
     box.current?.scrollIntoView({ block: "start" });
   };
-  const [tried, setTried] = useState<Step | null>(null);
+  const [tried, setTried] = useState("");
   /** The memory's mark goes out of date, so after a second failure the list begins again. */
   const again = () => {
-    if (steps.length > 0 && tried === step) {
+    const question = keyOf("pages", body);
+    if (tried === question && steps.length > 0) {
       library.forget("pages", first);
       return turn([]);
     }
-    setTried(step);
+    if (tried === question && step !== begin) start.again();
+    setTried(question);
     read.again();
   };
-  const page = read.state === "live" ? turned(step, read.value, { query, total, keep }) : null;
   const next = page?.next ?? null;
-  // React takes this up before it draws, so nobody sees a page without anything new.
-  if (page?.skip && next) setSteps([...steps.slice(0, -1), next]);
   const last = page && step.before !== null ? step.before + page.hits.length : null;
   const known = total !== null && last !== null && total >= last && !query;
   return (
@@ -380,7 +389,7 @@ export function PageList({
       aria-busy={read.state === "loading"}
       tabIndex={-1}
     >
-      {read.state === "loading" ? (
+      {read.state === "loading" || (read.state === "live" && !page) ? (
         <>
           <StillLoading>{query ? "Searching your memory…" : "Still loading…"}</StillLoading>
           <ListPlaceholder look={look} />
@@ -394,6 +403,7 @@ export function PageList({
           behind={read.value.behind ?? false}
           look={look}
           folders={folders}
+          findIn={keep ? "Find on the first page of Library" : "Find"}
           none={query ? "Nothing found." : steps.length > 0 ? "That was the last page." : empty}
         />
       )}
@@ -434,6 +444,7 @@ function LivePart({
   behind,
   look,
   folders,
+  findIn,
   none,
 }: {
   page: Turned;
@@ -441,6 +452,8 @@ function LivePart({
   behind: boolean;
   look: Look;
   folders: Folders;
+  /** The search that reaches what this list cannot show. */
+  findIn: string;
   none: string;
 }) {
   const { clock } = useHome();
@@ -453,9 +466,9 @@ function LivePart({
           : lacks === "narrower"
             ? "More may match. Try a narrower phrase."
             : lacks === "rest"
-              ? "More is saved than this list can show. Find reaches the rest."
+              ? `More is saved than this list can show. ${findIn} reaches the rest.`
               : lacks
-                ? `This list may not show everything that was changed ${onDay(lacks.day, clock)}. Find reaches the rest.`
+                ? `This list may not show everything that was changed ${onDay(lacks.day, clock)}. ${findIn} reaches the rest.`
                 : behind
                   ? "Your memory is still sorting what was saved last, so it may not be here yet."
                   : ""}
