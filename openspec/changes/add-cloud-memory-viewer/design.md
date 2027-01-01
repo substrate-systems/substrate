@@ -8,7 +8,7 @@ Do not add the offered but undrawn neighbourhood strip. This delivery is read-on
 ## Cell bridge
 
 Reuse the first-party browser grant and short-lived token mint in `cloud-home-mcp.ts`.
-Keep Home's existing operations unchanged. Add a narrow viewer wrapper for exactly three calls: `inspect_memory` with `graph.map`, `search_memory` and `read_page`.
+Keep Home's existing operations unchanged. Add a narrow viewer wrapper for exactly three calls: `inspect_memory` with `graph.map`, `search_memory` and `read_page`. Library's fixed reads share this wrapper; `open-library-in-home` names them.
 The memory server refuses a name that it does not list, and it keeps no earlier names.
 Routes select the operation and all fixed arguments. A browser never selects a tool, gateway, tenant or cell.
 
