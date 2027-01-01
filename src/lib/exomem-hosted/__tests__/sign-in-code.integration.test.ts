@@ -25,6 +25,7 @@ import { generateExternalToken, signInCodeForTokenDigest, tokenDigest } from "..
 import { mintSignInDeviceCookie } from "../sign-in-device";
 import { unlockSignInCodes } from "../sign-in-unlock";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
+import { testBrowser } from "./signing-in-browser";
 
 // The sign-in code against real PostgreSQL: the route tests mock the access module, so the
 // guarantees that live in SQL (one token behind the code, the attempt cap under a burst, the
@@ -37,8 +38,12 @@ const TENANT = "22222222-2222-4222-8222-222222222222";
 const EMAIL = "owner@example.com";
 
 /** A code try from a network address of its own, so one test's misses never fill another's budget. */
-type CodeTry = Omit<Parameters<typeof redeemSignInCode>[0], "network"> & { network?: string };
-const redeem = (input: CodeTry) => redeemSignInCode({ network: randomUUID(), ...input });
+type CodeTry = Omit<Parameters<typeof redeemSignInCode>[0], "network" | "browser"> & {
+  network?: string;
+  deviceCookie?: string | null;
+};
+const redeem = ({ deviceCookie = null, ...input }: CodeTry) =>
+  redeemSignInCode({ network: randomUUID(), browser: testBrowser({ deviceCookie }), ...input });
 
 function taggedSql(client: Pool | PoolClient): ExomemSql {
   return async (strings, ...values) => {
@@ -146,7 +151,8 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
 
   function redeemLink(link: { linkDigest: Buffer; challengeDigest: Buffer }) {
     return redeemMagicAccessTokenAtomic({
-        ...secondStepDigests(),
+      recordBrowser: async () => undefined,
+      ...secondStepDigests(),
       tokenDigest: link.linkDigest,
       browserChallengeDigest: link.challengeDigest,
       sessionDigest: Buffer.alloc(32, 0xa1),

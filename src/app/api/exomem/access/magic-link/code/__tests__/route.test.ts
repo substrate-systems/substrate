@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it, mock } from "node:test";
 import type { NextRequest } from "next/server";
 import { setOperationalEventSinkForTests } from "@/lib/exomem-hosted/observability";
+import type { SigningInBrowser } from "@/lib/exomem-hosted/recorded-browsers";
 
 // The device cookie that a sign-in sets is signed with the control-plane key.
 process.env.EXOMEM_CONTROL_PLANE_KEY = Buffer.alloc(32, 7).toString("base64url");
@@ -22,7 +23,7 @@ let redeemCalls: {
   code: string;
   browserChallenge: string;
   network: string;
-  deviceCookie?: string | null;
+  browser: SigningInBrowser;
   formNonce?: string | null;
   timeZone?: string | null;
   emailScheme?: string | null;
@@ -211,24 +212,25 @@ describe("sign-in code route", () => {
 
   it("hands the browser's device cookie to the budget check, and sets none on a refusal", async () => {
     const refused = await submit({ code: "000000" }, { device: "v1.1.device.mac" });
-    assert.equal(redeemCalls[0]!.deviceCookie, "v1.1.device.mac");
+    assert.equal(redeemCalls[0]!.browser.deviceCookie, "v1.1.device.mac");
     assert.equal(refused.status, 401);
     assert.deepEqual(await refused.json(), REFUSAL);
     assert.doesNotMatch(
       refused.headers.getSetCookie().join("\n"),
-      /(evermatter|exomem)_sign_in_device/
+      /(evermatter|exomem)_sign_in_device|recorded_browser/
     );
   });
 
   it("signs in on the right code, with spaces, and clears the challenge cookie", async () => {
     const response = await submit({ code: "482 913" });
     assert.equal(response.status, 200);
+    const browser = redeemCalls[0]?.browser;
     assert.deepEqual(redeemCalls, [
       {
         code: RIGHT_CODE,
         browserChallenge: CHALLENGE,
         network: "203.0.113.9",
-        deviceCookie: null,
+        browser: { token: browser?.token, userAgent: null, deviceCookie: null },
         formNonce: null,
         timeZone: null,
         emailScheme: null,
@@ -247,6 +249,9 @@ describe("sign-in code route", () => {
     assert.match(device ?? "", /Max-Age=34560000/);
     assert.match(device ?? "", /HttpOnly/i);
     assert.match(device ?? "", /SameSite=lax/i);
+    // The browser keeps the token that the account recorded, so its next sign-in sends no email.
+    assert.ok(browser?.token);
+    assert.match(cookies, new RegExp(`evermatter_recorded_browser=${browser.token};`));
     const body = await response.json();
     assert.equal(body.destination, "/exomem/home");
     assert.equal(JSON.stringify(body).includes(RIGHT_CODE), false, "the code is not echoed");

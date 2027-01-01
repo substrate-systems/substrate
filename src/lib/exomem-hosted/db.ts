@@ -835,6 +835,15 @@ export type RedeemMagicAccessTokenInput = {
   /** The recovery session's digests, used when the account is pending enrolment. */
   recoverySessionDigest: Buffer;
   recoveryCsrfDigest: Buffer;
+  /**
+   * Records the browser of a new owner session in this transaction (`recordBrowserSignIn`). The
+   * caller passes it in, because its email module imports this one. `timeZoneBefore` is the
+   * account's zone from before this sign-in, which may overwrite it with the browser's.
+   */
+  recordBrowser: (
+    tx: ExomemSql,
+    signIn: { tenantId: string; timeZoneBefore: string | null }
+  ) => Promise<void>;
 };
 
 /** The second step and the recovery session each live this long (decisions 2 and 7). */
@@ -1053,13 +1062,13 @@ export async function redeemMagicAccessTokenAtomic(
     // and inserts the session only after a concurrent recovery or enrolment has committed.
     const locked = await tx`
       /* exomem:redeem-magic-access-token-lock */
-      SELECT tenant.id
+      SELECT tenant.id, tenant.time_zone
       FROM exomem_access_tokens AS token
       JOIN exomem_tenants AS tenant ON tenant.id = token.tenant_id
       WHERE token.token_digest = ${input.tokenDigest}
       FOR UPDATE OF tenant
     `;
-    const lockedTenant = locked.rows[0] as { id: string } | undefined;
+    const lockedTenant = locked.rows[0] as { id: string; time_zone: string | null } | undefined;
     if (!lockedTenant) return null;
     const factors = await readOwnerFactorState(tx, lockedTenant.id);
     if (factors && (factors.pending || factors.hasFactor)) {
@@ -1167,6 +1176,10 @@ export async function redeemMagicAccessTokenAtomic(
       input.themeChoice ?? null,
       input.emailScheme ?? null
     );
+    await input.recordBrowser(tx, {
+      tenantId: row.tenant_id,
+      timeZoneBefore: lockedTenant.time_zone,
+    });
     return {
       kind: "session",
       userId: row.user_id,

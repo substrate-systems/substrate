@@ -34,6 +34,8 @@ const EVENT_NAMES = new Set([
   "access.email.delivery_failed",
   "access.email.cancelled",
   "access.logout.succeeded",
+  "access.sign_out_everywhere.succeeded",
+  "access.recorded_browser.failed",
   "access.request.denied",
   "access.start.accepted",
   "access.start.admission_paced",

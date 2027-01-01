@@ -21,6 +21,7 @@ import { exomemErrors } from "./errors";
 import { emitAccessEvent } from "./http";
 import { EXOMEM_RATE_LIMITS, giveBackExomemRateLimit, takeExomemRateLimit } from "./rate-limit";
 import { revokeEveryGrant } from "./grant-revocation";
+import { forgetOtherBrowsers, recordBrowserSignIn, type SigningInBrowser } from "./recorded-browsers";
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
 import { checkCeremonyChallenge, consumeChallengeDigest, mintCeremonyChallenge } from "./sign-in-challenge";
 import { knownSignInDevice } from "./sign-in-device";
@@ -547,12 +548,14 @@ export async function cancelResetByAppCode(
  * Finishes a due reset after a fresh emailed code, in one transaction under the tenant row lock:
  * every passkey revoked with the cause `reset`, the app and every code key gone, every earlier
  * session and pending sign-in or email change ended, every assistant grant revoked, pending
- * enrolment cleared, the reset marked finished and this browser signed in on the emailed code.
+ * enrolment cleared, every other recorded browser forgotten, the reset marked finished and this
+ * browser signed in on the emailed code.
  * Unwired records refuse the finish without touching the reset; a lock that came on during the
  * wait cancels it with `lock` — committed before the refusal answers.
  */
 export async function finishSignInReset(input: {
   pendingDigest: Buffer;
+  browser: SigningInBrowser;
   settings: SignInFactorSettings;
   records?: KeysSideRecords;
 }): Promise<SessionMaterial & { sessionId: string; tenantId: string; formNonce: string | null }> {
@@ -628,6 +631,7 @@ export async function finishSignInReset(input: {
       RETURNING id
     `;
     if (finished.rows.length !== 1) throw exomemErrors.signInResetRefused();
+    await forgetOtherBrowsers(tx, pending.tenantId, input.browser);
     const session = await tx`
       /* exomem:sign-in-reset-session */
       INSERT INTO exomem_sessions (
@@ -638,6 +642,7 @@ export async function finishSignInReset(input: {
       )
       RETURNING id
     `;
+    await recordBrowserSignIn(tx, { tenantId: pending.tenantId, browser: input.browser });
     return { sessionId: session.rows[0]!.id as string };
   });
   if ("locked" in outcome) throw exomemErrors.signInResetLocked();

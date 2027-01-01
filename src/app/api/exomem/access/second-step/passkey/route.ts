@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { exomemErrors } from "@/lib/exomem-hosted/errors";
+import { signingInBrowser } from "@/lib/exomem-hosted/recorded-browsers";
 import { completeSecondStepWithPasskey } from "@/lib/exomem-hosted/second-step";
 import { browserAdmission, secondStepCompleted } from "@/lib/exomem-hosted/second-step-routes";
 import { pendingDigestFromRequest } from "@/lib/exomem-hosted/sign-in-factor-cookies";
@@ -24,7 +25,8 @@ export async function POST(request: Request): Promise<NextResponse> {
       digest,
       credentialField<AuthenticationResponseJSON>(body),
       signInFactorSettings(),
-      browserAdmission(request)
+      browserAdmission(request),
+      signingInBrowser(request)
     );
     return secondStepCompleted(request, requestId, completed);
   });

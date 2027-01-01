@@ -1,4 +1,5 @@
 import { executeExomemSql } from "./db";
+import { RECORDED_BROWSER_DAYS } from "./recorded-browsers";
 
 type SignInFactorStatePruned = {
   usedChallenges: number;
@@ -6,13 +7,16 @@ type SignInFactorStatePruned = {
   emailChecks: number;
   recoverySessions: number;
   unconfirmedApps: number;
+  recordedBrowsers: number;
 };
 
 /**
  * Deletes sign-in factor rows that can no longer do anything: used ceremony challenges and proofs
  * past their expiry, which can no longer verify, and expired second steps, email checks and
- * recovery sessions, and authenticator-app enrolments that expired unconfirmed. A recovery session's email checks go with it. Each table loses at most
- * `limit` rows per run, oldest first, by its expiry index; the reconcile cron calls it every run.
+ * recovery sessions, and authenticator-app enrolments that expired unconfirmed. A recovery session's
+ * email checks go with it. Recorded browsers without a sign-in for as long as their cookie lasts go
+ * too. Each table loses at most `limit` rows per run, oldest first, by its index; the reconcile cron
+ * calls it every run.
  */
 export async function pruneExpiredSignInFactorState(
   limit = 1_000
@@ -58,11 +62,21 @@ export async function pruneExpiredSignInFactorState(
     )
     RETURNING 1
   `;
+  const recordedBrowsers = await executeExomemSql`
+    /* exomem:prune-recorded-browsers */
+    DELETE FROM exomem_recorded_browsers WHERE (tenant_id, browser_digest) IN (
+      SELECT tenant_id, browser_digest FROM exomem_recorded_browsers
+      WHERE last_signed_in_at <= now() - ${RECORDED_BROWSER_DAYS} * interval '1 day'
+      ORDER BY last_signed_in_at LIMIT ${bounded}
+    )
+    RETURNING 1
+  `;
   return {
     usedChallenges: usedChallenges.rows.length,
     pendingSignIns: pendingSignIns.rows.length,
     emailChecks: emailChecks.rows.length,
     recoverySessions: recoverySessions.rows.length,
     unconfirmedApps: unconfirmedApps.rows.length,
+    recordedBrowsers: recordedBrowsers.rows.length,
   };
 }

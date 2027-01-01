@@ -33,6 +33,7 @@ import {
   renderExomemSubscriptionEndedEmail,
   renderExomemVaultImportedEmail,
 } from "@/lib/email-templates/exomem-lifecycle";
+import { renderExomemNewBrowserEmail } from "@/lib/email-templates/exomem-new-browser";
 import { exomemPageUrl } from "@/lib/exomem-hosted/public-origin";
 
 export type EmailSample = { id: string; number: string; note: string; email: RenderedExomemEmail };
@@ -334,6 +335,45 @@ export function exomemEmailSamples(now: Date, publicBaseUrl: string): EmailSampl
         setupUrl: url("/exomem/setup"),
         holdEndsAt: at(2 * DAY),
         inviterName: "Alex",
+        timeZone: ZONE,
+      }),
+    },
+    {
+      id: "new-browser",
+      number: "—",
+      note: "sign-in from a new browser (not drawn)",
+      email: renderExomemNewBrowserEmail({
+        browser: "Chrome on Windows",
+        at: now,
+        further: false,
+        hasFactor: false,
+        homeUrl: home,
+        timeZone: ZONE,
+      }),
+    },
+    {
+      id: "new-browser-factor",
+      number: "—",
+      note: "the same, to an account with a passkey, browser unknown",
+      email: renderExomemNewBrowserEmail({
+        browser: null,
+        at: now,
+        further: false,
+        hasFactor: true,
+        homeUrl: home,
+        timeZone: ZONE,
+      }),
+    },
+    {
+      id: "new-browser-further",
+      number: "—",
+      note: "the one that waited for the limit",
+      email: renderExomemNewBrowserEmail({
+        browser: "Firefox on Android",
+        at: now,
+        further: true,
+        hasFactor: false,
+        homeUrl: home,
         timeZone: ZONE,
       }),
     },

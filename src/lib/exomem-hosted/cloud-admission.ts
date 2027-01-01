@@ -35,6 +35,7 @@ import {
   type ExomemPaddleConfig,
   type ExomemPaddleEnvironment,
 } from "./paddle-config";
+import { recordBrowserSignIn, type SigningInBrowser } from "./recorded-browsers";
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
 
 // 16 lowercase base32 characters (a-z2-7), matching migration 0056's
@@ -241,6 +242,8 @@ export type RedeemCloudInviteInput = {
   monthlyUpdateEmail?: boolean;
   /** The second step's factor check, when an existing owner with a factor completes it here. */
   ownerFactorCheck?: OwnerFactorCheck;
+  /** Recorded without an email: the admission opens the account. */
+  browser?: SigningInBrowser;
 };
 
 export type RedeemedCloudAccess = {
@@ -417,6 +420,9 @@ export async function redeemCloudInviteAtomic(
     `;
     const session = sessionResult.rows[0] as { id: string } | undefined;
     if (!session) throw exomemErrors.accessTokenInvalid();
+    if (input.browser) {
+      await recordBrowserSignIn(tx, { tenantId, browser: input.browser, admission: true });
+    }
 
     const consumedResult = await tx`
       UPDATE exomem_invites
@@ -528,6 +534,7 @@ export type CloudInviteRedemptionOptions = {
   themeChoice?: ExomemThemeChoice | null;
   monthlyUpdateEmail?: boolean;
   ownerFactorCheck?: OwnerFactorCheck;
+  browser?: SigningInBrowser;
 };
 
 /**
@@ -550,6 +557,7 @@ export async function redeemCloudInviteByDigest(
     themeChoice: options.themeChoice ?? null,
     monthlyUpdateEmail: options.monthlyUpdateEmail,
     ownerFactorCheck: options.ownerFactorCheck,
+    browser: options.browser,
   });
   return row && { ...row, ...session };
 }
@@ -592,6 +600,7 @@ export async function admitFirstCloudOAuthInviteAtomic(input: {
   /** The new owner's "Monthly update email" setting: on only when the signup showed the switch and left it on. Absent is off. */
   monthlyUpdateEmail?: boolean;
   ownerFactorCheck?: OwnerFactorCheck;
+  browser?: SigningInBrowser;
 }): Promise<CloudOAuthInviteAdmission | null> {
   try {
     // Security review finding 15: without this, an OAuth transaction minted
@@ -776,6 +785,9 @@ export async function admitFirstCloudOAuthInviteAtomic(input: {
       `;
       const session = sessionResult.rows[0] as { id: string } | undefined;
       if (!session) throw new CloudOAuthAdmissionRejected();
+      if (input.browser) {
+        await recordBrowserSignIn(tx, { tenantId, browser: input.browser, admission: true });
+      }
 
       if (!isComplimentary) {
         await consumeCloudOAuthInvite(tx, invite, owner.id, tenantId, session.id);

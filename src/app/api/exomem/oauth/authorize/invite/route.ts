@@ -24,6 +24,7 @@ import {
   EXOMEM_RATE_LIMITS,
   takeExomemRateLimit,
 } from "@/lib/exomem-hosted/rate-limit";
+import { applyRecordedBrowserCookie, signingInBrowser } from "@/lib/exomem-hosted/recorded-browsers";
 import { tokenDigest } from "@/lib/exomem-hosted/security";
 import {
   applySessionCookies,
@@ -114,6 +115,7 @@ export async function POST(request: Request): Promise<NextResponse> {
         timeZone: normalizeTimeZone((body as Record<string, unknown>).timeZone),
         emailScheme: exomemEmailScheme((body as Record<string, unknown>).emailScheme),
         themeChoice: exomemThemeChoice((body as Record<string, unknown>).themeChoice),
+        browser: signingInBrowser(request),
       });
     } catch (caught) {
       // Reachable when the owner of a pre-payment account, which keeps its factors (a deleted one
@@ -134,6 +136,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     for (const [name, value] of Object.entries(oauthNoStoreHeaders()))
       response.headers.set(name, value);
     await applySessionCookies(response, session, request);
+    applyRecordedBrowserCookie(response, request);
     applySignInDeviceCookie(response, admitted.tenantId);
     if (connected) clearOAuthContinuationCookie(response);
     return response;

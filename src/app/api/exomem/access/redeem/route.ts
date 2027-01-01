@@ -17,6 +17,7 @@ import {
   EXOMEM_RATE_LIMITS,
   takeExomemRateLimit,
 } from "@/lib/exomem-hosted/rate-limit";
+import { applyRecordedBrowserCookie, signingInBrowser } from "@/lib/exomem-hosted/recorded-browsers";
 import { tokenDigest } from "@/lib/exomem-hosted/security";
 import { applySessionCookies, validatePublicAccessRequest } from "@/lib/exomem-hosted/sessions";
 import { applySignInDeviceCookie } from "@/lib/exomem-hosted/sign-in-device";
@@ -93,7 +94,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       admitted = await admitInviteForBrowser({
         inviteDigest,
         oauth,
-        options: { timeZone, emailScheme, themeChoice, monthlyUpdateEmail },
+        options: {
+          timeZone,
+          emailScheme,
+          themeChoice,
+          monthlyUpdateEmail,
+          browser: signingInBrowser(request),
+        },
       });
     } catch (error) {
       // An existing owner with a factor: the invitation waits, unused, for the second step.
@@ -114,6 +121,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     );
     signInReturn.clear(response);
     await applySessionCookies(response, admitted.session, request);
+    applyRecordedBrowserCookie(response, request);
     applySignInDeviceCookie(response, admitted.tenantId);
     if (admitted.connected) clearOAuthContinuationCookie(response);
     if (!admitted.viaOAuth) {

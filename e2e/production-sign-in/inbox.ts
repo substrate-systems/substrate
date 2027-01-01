@@ -3,6 +3,7 @@
 // is the site's sign-in proof secret (bot-check.ts).
 
 import { signInCodeSubject } from "../../src/lib/email-templates/exomem-access";
+import { NEW_BROWSER_SUBJECT } from "../../src/lib/email-templates/exomem-new-browser";
 import { EXOMEM_SENDER } from "../../src/lib/exomem-hosted/mail-sender";
 
 export type InboxMessage = {
@@ -39,14 +40,18 @@ async function listMessages(): Promise<InboxMessage[]> {
 
 /**
  * The code in the first email that the site's sender sent at or after `since`, waiting up to
- * `timeoutMs`. Mail from any other sender is ignored; a site email without a code fails at once.
+ * `timeoutMs`. Mail from any other sender is ignored, and so is the email about an earlier sign-in
+ * from a new browser. Any other site email without a code fails at once.
  */
 export async function waitForCode(since: Date, timeoutMs = 120_000): Promise<string> {
   const { sender } = inboxSettings();
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const fresh = (await listMessages()).filter(
-      (message) => message.from.toLowerCase() === sender && new Date(message.receivedAt) >= since
+      (message) =>
+        message.from.toLowerCase() === sender &&
+        message.subject !== NEW_BROWSER_SUBJECT &&
+        new Date(message.receivedAt) >= since
     );
     // The list is newest first; the oldest fresh message answers this request.
     const message = fresh.at(-1);

@@ -10,6 +10,9 @@ import { SHORT_LINES_NOTE } from "../../reading/short-lines";
 import { slotText, type ClaimFacts, type ClaimSlot } from "./claims";
 import { gist, privacySummary, PROVIDERS } from "./summary";
 
+/** Set at the release that changes what this page says. */
+const REVISED = "1 January 2027";
+
 export const metadata = buildExomemMetadata({
   title: "Evermatter Cloud Privacy Policy",
   description:
@@ -33,7 +36,7 @@ export default function ExomemPrivacyPage() {
   return (
     <ExomemPublicPage
       title="Privacy"
-      note="Revised 28 December 2026"
+      note={`Revised ${REVISED}`}
       drawing={{ summary: privacySummary(exportOffered) }}
       start={
         <div data-prose>
@@ -54,6 +57,15 @@ export default function ExomemPrivacyPage() {
             status. Ordinary Cloud sign-in is passwordless. Directory reviewers use dedicated
             credentials for a separate sample account; the authentication database stores a password
             hash, not the raw password.
+          </li>
+          <li>
+            <strong>Browsers that sign in:</strong> when somebody signs in to your account from a
+            browser that we don&apos;t recognise, we email you: the time, the kind of browser, and
+            what to do if it wasn&apos;t you. To notice a new browser, we keep a random code in a
+            cookie on it, which stays after you sign out. With your account we keep a scrambled copy
+            of that code and the time of the last sign-in there. We keep both for up to 400 days
+            after that sign-in. Our copy goes earlier if you delete your account. Our legal basis is
+            our legitimate interest in keeping your account safe (GDPR Article 6(1)(f)).
           </li>
           <li>
             <strong>Your knowledge store:</strong> Markdown, media, links, metadata, searches, and

@@ -16,6 +16,7 @@ import { requestExomemEmailChange } from "../email-change";
 import { generateExternalToken, signInCodeForTokenDigest, tokenDigest } from "../security";
 import { pruneExpiredSignInFactorState } from "../sign-in-factor-retention";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
+import { testBrowser } from "./signing-in-browser";
 
 // Migration 0112's guarantee against real PostgreSQL: an account that holds a passkey or an
 // authenticator app, or is pending enrolment, gets no owner session from the emailed code alone,
@@ -267,6 +268,7 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
       code: signInCodeForTokenDigest(linkDigest),
       browserChallenge: challenge,
       network: randomUUID(),
+      browser: testBrowser(),
       formNonce: "app-form-nonce",
     });
     assert.ok(outcome.ok && outcome.kind === "second_step");
@@ -298,7 +300,7 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
     assert.equal(changes.rows[0]!.n, 0);
   });
 
-  it("prunes expired challenges, second steps, email checks, recovery sessions and unconfirmed apps, and keeps live ones", async () => {
+  it("prunes expired challenges, second steps, email checks, recovery sessions, unconfirmed apps and recorded browsers, and keeps live ones", async () => {
     const session = await insertSession(pool, []);
     // An account holds one active app row, so the live unconfirmed app belongs to a second account.
     const otherUser = randomUUID();
@@ -336,6 +338,11 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
          VALUES ($1, '{"sealed":"opaque"}'::jsonb, ${window[0]}, ${window[1]})`,
         [expired ? TENANT : otherTenant]
       );
+      await pool.query(
+        `INSERT INTO exomem_recorded_browsers (tenant_id, browser_digest, last_signed_in_at)
+         VALUES ($1, $2, now() - $3 * interval '1 day')`,
+        [TENANT, randomBytes(32), expired ? 401 : 399]
+      );
     }
 
     assert.deepEqual(await pruneExpiredSignInFactorState(), {
@@ -344,6 +351,7 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
       emailChecks: 1,
       recoverySessions: 1,
       unconfirmedApps: 1,
+      recordedBrowsers: 1,
     });
     const left = await pool.query(
       `SELECT
@@ -352,12 +360,13 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
          (SELECT count(*)::int FROM exomem_session_email_checks WHERE expires_at > now()) AS checks,
          (SELECT count(*)::int FROM exomem_recovery_sessions WHERE expires_at > now()) AS recovery,
          (SELECT count(*)::int FROM exomem_totp_authenticators WHERE expires_at > now()) AS apps,
+         (SELECT count(*)::int FROM exomem_recorded_browsers) AS browsers,
          (SELECT count(*)::int FROM exomem_sign_in_used_challenges) +
          (SELECT count(*)::int FROM exomem_sign_in_pending) +
          (SELECT count(*)::int FROM exomem_session_email_checks) +
          (SELECT count(*)::int FROM exomem_recovery_sessions) +
          (SELECT count(*)::int FROM exomem_totp_authenticators) AS total`
     );
-    assert.deepEqual(left.rows[0], { challenges: 1, pending: 1, checks: 1, recovery: 1, apps: 1, total: 5 });
+    assert.deepEqual(left.rows[0], { challenges: 1, pending: 1, checks: 1, recovery: 1, apps: 1, browsers: 1, total: 5 });
   });
 });
