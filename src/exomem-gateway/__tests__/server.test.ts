@@ -189,12 +189,10 @@ describe("standalone Exomem gateway adapter", () => {
       handleCloudMcp: async (_request, dependencies) => {
         calls += 1;
         if (calls > 1) return new Response("other tenant");
-        // The cloud handler's hold: give the slot back while the cell restarts.
+        // The cloud handler gives the place back when a slot counts the call, before any hold.
         dependencies?.serverSlot?.release();
         await cellReturned;
-        dependencies?.serverSlot?.take();
-        const next = await fetch(`${baseUrl}/mcp`, { method: "POST" });
-        return new Response(next.status === 503 ? "held" : "not counted again");
+        return new Response("held");
       },
     });
     const baseUrl = await listen(server);
@@ -304,11 +302,12 @@ describe("standalone Exomem gateway adapter", () => {
 
     it("tells the client 408, ends the cell's request and frees the slot", async () => {
       let signal: AbortSignal | undefined;
+      let ended = false;
       await withGateway(
         async (request) => {
           if (signal) return new Response("next");
           signal = request.signal;
-          await request.text();
+          await request.text().finally(() => (ended = true));
           return new Response("never");
         },
         async (baseUrl, socket) => {
@@ -319,6 +318,7 @@ describe("standalone Exomem gateway adapter", () => {
           assert.match(text, /connection: close/i);
           assert.match(text, /\{"error":"REQUEST_BODY_UNAVAILABLE"\}/);
           await waitFor(() => signal?.aborted === true, "the request to be aborted");
+          await waitFor(() => ended, "the handler to end");
           const next = await fetch(`${baseUrl}/mcp`, { method: "POST", body: "{}" });
           assert.equal(await next.text(), "next");
         }
@@ -340,43 +340,11 @@ describe("standalone Exomem gateway adapter", () => {
           const answer = readAll(socket);
           socket.write(unfinished);
           assert.match(await answer, /^HTTP\/1\.1 408 /);
-          const next = await fetch(`${baseUrl}/mcp`, { method: "POST", body: "{}" });
-          assert.equal(await next.text(), "next", "the slot is free before the lookup settles");
+          const post = () => fetch(`${baseUrl}/mcp`, { method: "POST", body: "{}" });
+          assert.equal((await post()).status, 503, "the running lookup keeps its place");
           lookup.resolve();
           await waitFor(() => cancelled, "the late reply to be cancelled");
-        }
-      );
-    });
-
-    it("refuses new requests while too many callers left with their lookups still running", async () => {
-      const lookup = Promise.withResolvers<void>();
-      const signals: AbortSignal[] = [];
-      let calls = 0;
-      let ended = 0;
-      await withGateway(
-        async (request) => {
-          calls += 1;
-          signals.push(request.signal);
-          if (calls <= 4) {
-            await lookup.promise;
-            ended += 1;
-          }
-          return new Response("served");
-        },
-        async (baseUrl) => {
-          for (let left = 1; left <= 4; left += 1) {
-            const leaving = await connectedSocket(Number(new URL(baseUrl).port));
-            leaving.write("POST /mcp HTTP/1.1\r\nHost: gateway\r\nContent-Length: 0\r\n\r\n");
-            await waitFor(() => calls === left, `lookup ${left} to start`);
-            leaving.destroy();
-            await waitFor(() => signals[left - 1].aborted, `caller ${left} to leave`);
-          }
-          const post = () => fetch(`${baseUrl}/mcp`, { method: "POST", body: "{}" });
-          assert.equal((await post()).status, 503);
-          assert.equal(calls, 4, "the refused request starts no lookup");
-          lookup.resolve();
-          await waitFor(() => ended === 4, "the four lookups to end");
-          assert.equal(await (await post()).text(), "served");
+          assert.equal(await (await post()).text(), "next");
         }
       );
     });

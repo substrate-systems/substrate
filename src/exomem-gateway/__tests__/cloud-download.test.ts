@@ -633,7 +633,7 @@ describe("Cloud download ticket at the gateway", () => {
 
   it("keeps media streams in a pool of their own, so a full pool never takes MCP's slots", async () => {
     let serverSlotsGivenBack = 0;
-    const serverSlot = { release: () => (serverSlotsGivenBack += 1), take: () => undefined };
+    const serverSlot = { release: () => (serverSlotsGivenBack += 1) };
     const playing = new TextEncoder().encode("playing");
     // More media slots than the MCP pool has in all: if they shared a pool, MCP would be full.
     const mediaSlots = 20;

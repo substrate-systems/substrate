@@ -1,32 +1,28 @@
+import { GATEWAY_WAIT_MS } from "../lib/exomem/gateway-wait";
+
 /**
  * The slots that a customer's ordinary calls share: MCP, uploads, downloads with a login, discovery
  * and import recipients (share-gateway-slots-per-customer).
  *
- * A call that finds no free slot waits for a moment instead of being refused. While it waits it
- * counts neither here nor in the server (server.ts), so a waiting call never blocks one that could
- * run. Calls of one app start in order of arrival, and customers take turns.
- *
- * The server has more places than there are slots here. With as many places as slots, running calls
- * would fill the server, and it would refuse a call before that call could wait here.
+ * A call that finds no free slot waits for a moment instead of being refused. Calls of one app start
+ * in order of arrival, and a free slot goes to the waiting customer with the fewest running calls.
  */
 
 const DEFAULT_CALL_LIMIT = 16;
-// Below 16, one customer's eight slots would be more than half of them. Above 64, the request bodies
-// that the gateway reads, up to 1 MiB for each call, would take too much of its memory.
+// Below 16, one customer's eight slots would be more than half of them. At 64, the gateway keeps at
+// most 96 request bodies of 1 MiB each: those of 64 running calls and of 32 that wait after a hold.
 const MIN_CALL_LIMIT = 16;
 const MAX_CALL_LIMIT = 64;
 const MAX_CALLS_PER_APP = 4;
 const MAX_CALLS_PER_TENANT = 8;
 const MAX_WAITING_PER_TENANT = 8;
 const MAX_WAITING = 32;
-/** How long a request waits at most, in all its waits together. */
-export const MAX_WAIT_MS = 3_000;
 /** What a refusal by these limits tells the client to wait, in seconds. */
 export const CALL_SLOT_RETRY_AFTER = "1";
 
 /**
- * The most calls this process runs at once, from `EXOMEM_GATEWAY_MAX_INFLIGHT` (default 16). The one
- * value sizes the slots here and the server's own places. An unusable value throws at start.
+ * The most calls this process runs at once, from `EXOMEM_GATEWAY_MAX_INFLIGHT` (default 16). An
+ * unusable value throws at start.
  */
 export function cloudCallLimit(env: Record<string, string | undefined> = process.env): number {
   const raw = env.EXOMEM_GATEWAY_MAX_INFLIGHT?.trim();
@@ -40,23 +36,11 @@ export function cloudCallLimit(env: Record<string, string | undefined> = process
   return limit;
 }
 
-/** The server's own places: one for each call that runs, and one for each call that may come to wait here. */
-export function gatewayServerPlaces(): number {
-  return cloudCallLimit() + MAX_WAITING;
-}
-
 /**
- * One request's place in the gateway server (server.ts), which counts every request it serves. The
- * request gives it back when it asks for a slot here or waits for its cell (D5), and takes one again
- * when it has its slot. Taking it always succeeds, because the slots here bound these calls: a server
- * full of new requests must not keep a call from a slot that is free.
+ * One request's place in the gateway server (server.ts), which bounds the requests whose customer it
+ * does not know yet. The request gives it back for good when a pool counts it.
  */
-export type GatewayServerSlot = {
-  release(): void;
-  take(): void;
-  /** How long the request has waited in the server. It counts towards the wait here. */
-  waitedMs?: number;
-};
+export type GatewayServerSlot = { release(): void };
 
 export type CallSlotOutcome =
   | "taken"
@@ -65,8 +49,8 @@ export type CallSlotOutcome =
   /** The caller disconnected. */
   | "left";
 
-/** The limit that a refused call met. `queue`: too many calls waited. `server`: the server's own limits. */
-type Refusal = "app" | "tenant" | "pool" | "queue" | "server";
+/** The limit that a refused call met. `places`: the server's places for requests it does not know yet. */
+type Refusal = "app" | "tenant" | "pool" | "tenant_waiting" | "process_waiting" | "places";
 
 type WaitingCall = { start(): boolean; started(): void };
 
@@ -75,9 +59,16 @@ const inUse = { all: 0, byApp: new Map<string, number>(), byTenant: new Map<stri
 const waiting = new Map<string, WaitingCall[]>();
 const newCounts = () => ({
   since: new Date().toISOString(),
-  refused: { app: 0, tenant: 0, pool: 0, queue: 0, server: 0 } satisfies Record<Refusal, number>,
+  refused: {
+    app: 0,
+    tenant: 0,
+    pool: 0,
+    tenant_waiting: 0,
+    process_waiting: 0,
+    places: 0,
+  } satisfies Record<Refusal, number>,
   waited: 0,
-  longest_wait_ms: 0,
+  started_after_wait: 0,
 });
 let counts = newCounts();
 
@@ -107,36 +98,44 @@ export function releaseCount(byKey: Map<string, number>, key: string): void {
 }
 
 /**
- * Starts every waiting call that can run now. Each customer in turn starts one call and then goes to
- * the end of the line. Called whenever a slot becomes free, so a call that still waits cannot run.
+ * Gives a freed slot to the waiting customer with the fewest running calls; among equals, to the one
+ * whose turn is next. Called whenever a slot becomes free, so a call that still waits cannot run.
  */
-function startWaitingCalls(): void {
-  for (const [tenantId, calls] of waiting) {
+function startNextCall(): void {
+  const running = (tenantId: string) => inUse.byTenant.get(tenantId) ?? 0;
+  // The sort keeps the order of customers with equally many.
+  for (const [tenantId, calls] of [...waiting].sort(([a], [b]) => running(a) - running(b))) {
     const index = calls.findIndex((call) => call.start());
     if (index === -1) continue;
     const [call] = calls.splice(index, 1);
-    // A key that is set again comes last, and this loop reaches it again.
+    // A key that is set again comes last.
     waiting.delete(tenantId);
     if (calls.length) waiting.set(tenantId, calls);
     call.started();
+    return;
   }
 }
 
 /**
- * One call's slot. `take` waits for it, `maxWaitMs` at most in all; `release` gives it back and may
- * run more than once. `leave` also gives the server's place back, for a call that waits for its cell
- * and then takes its slot again.
+ * One call's slot. `take` waits for it; `release` gives it back and may run more than once. A held
+ * call takes its slot again. All its waits, and the time since it arrived at `arrivedAt` until it
+ * first asked for a slot, last `maxWaitMs` together at most.
  */
 export function cloudCallSlot(call: {
   app: string;
   tenantId: string;
   signal: AbortSignal;
+  arrivedAt: number;
   server?: GatewayServerSlot;
   maxWaitMs?: number;
 }) {
   const { app, tenantId, signal, server } = call;
   let held = false;
-  let waitLeftMs = Math.max(0, (call.maxWaitMs ?? MAX_WAIT_MS) - (server?.waitedMs ?? 0));
+  let waitLeftMs = call.maxWaitMs ?? GATEWAY_WAIT_MS;
+  const spendWait = (since: number) => {
+    waitLeftMs = Math.max(0, waitLeftMs - Math.max(0, Date.now() - since));
+  };
+  spendWait(call.arrivedAt);
 
   const limitMet = (): Refusal | null => {
     if ((inUse.byApp.get(app) ?? 0) >= MAX_CALLS_PER_APP) return "app";
@@ -145,7 +144,7 @@ export function cloudCallSlot(call: {
   };
   const start = (): boolean => {
     if (signal.aborted || limitMet()) return false;
-    server?.take();
+    server?.release();
     held = true;
     inUse.all += 1;
     inUse.byApp.set(app, (inUse.byApp.get(app) ?? 0) + 1);
@@ -158,16 +157,17 @@ export function cloudCallSlot(call: {
     inUse.all -= 1;
     releaseCount(inUse.byApp, app);
     releaseCount(inUse.byTenant, tenantId);
-    startWaitingCalls();
+    startNextCall();
   };
   /** Waits in line until the call starts, its time ends or its caller leaves. */
   const wait = async (): Promise<CallSlotOutcome> => {
     const calls = waiting.get(tenantId) ?? [];
     const allWaiting = [...waiting.values()].reduce((sum, { length }) => sum + length, 0);
     if (calls.length >= MAX_WAITING_PER_TENANT || allWaiting >= MAX_WAITING) {
-      countCallRefusal("queue");
+      countCallRefusal(allWaiting >= MAX_WAITING ? "process_waiting" : "tenant_waiting");
       return "busy";
     }
+    server?.release();
     const waitingCall: WaitingCall = { start, started: () => undefined };
     calls.push(waitingCall);
     waiting.set(tenantId, calls);
@@ -182,9 +182,7 @@ export function cloudCallSlot(call: {
       const end = (outcome: CallSlotOutcome) => {
         clearTimeout(timer);
         signal.removeEventListener("abort", onAbort);
-        const waitedMs = Math.min(Math.max(0, Date.now() - since), waitLeftMs);
-        waitLeftMs -= waitedMs;
-        counts.longest_wait_ms = Math.max(counts.longest_wait_ms, waitedMs);
+        spendWait(since);
         resolve(outcome);
       };
       const onAbort = () => {
@@ -204,8 +202,6 @@ export function cloudCallSlot(call: {
   return {
     async take(): Promise<CallSlotOutcome> {
       if (signal.aborted) return "left";
-      // The customer is known now, so the next request can have this one's turn at the server.
-      server?.release();
       // No waiting call could use a slot that is free now, so this call passes nobody.
       if (start()) return "taken";
       const outcome = await wait();
@@ -215,13 +211,10 @@ export function cloudCallSlot(call: {
         release();
         return "left";
       }
+      if (outcome === "taken") counts.started_after_wait += 1;
       return outcome;
     },
     release,
-    leave(): void {
-      release();
-      server?.release();
-    },
   };
 }
 

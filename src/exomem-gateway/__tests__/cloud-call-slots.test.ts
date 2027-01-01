@@ -69,13 +69,14 @@ function slowCell(firstByte = false, lookup: () => Promise<unknown> = async () =
       rates.push(key);
       return true;
     },
-    fetchCell: (async () => {
+    fetchCell: (async (_url, init) => {
       reached.push(`${access.tenant}/${access.app}`);
       return new Response(
         new ReadableStream<Uint8Array>({
           start(controller) {
             replies.push(controller);
             if (firstByte) controller.enqueue(new Uint8Array(1));
+            init?.signal?.addEventListener("abort", () => controller.error(init.signal!.reason));
           },
         })
       );
@@ -93,6 +94,17 @@ function slowCell(firstByte = false, lookup: () => Promise<unknown> = async () =
     );
   return { replies, reached, rates, call, dependencies };
 }
+
+/** The refusals of a gateway that refused only `some`. */
+const refusals = (some: Partial<ReturnType<typeof cloudCallCounts>["refused"]> = {}) => ({
+  app: 0,
+  tenant: 0,
+  pool: 0,
+  tenant_waiting: 0,
+  process_waiting: 0,
+  places: 0,
+  ...some,
+});
 
 /** Lets every step that waits only for a promise finish. */
 async function settle(): Promise<void> {
@@ -117,7 +129,11 @@ function collect(calls: Promise<Response>[]) {
 async function assertRefusedForNow(answer: Response): Promise<void> {
   assert.equal(answer.status, 429);
   assert.equal(answer.headers.get("retry-after"), "1");
-  assert.deepEqual(await answer.json(), { error: "RATE_LIMITED" });
+  assert.deepEqual(await answer.json(), {
+    error: "RATE_LIMITED",
+    message:
+      "The memory is busy with other calls. This call did not run, so you can send it again.",
+  });
 }
 
 /** One app has exactly its four slots: none was lost, and none was given back twice. */
@@ -150,30 +166,24 @@ describe("a call that waits for a slot", () => {
     assert.deepEqual(calls.statuses(), [200, 200, 200, 200, 200]);
     assert.equal(cell.reached.length, 5);
     assert.deepEqual(cell.rates, Array(5).fill("tenant-a:app-1"));
-    const { refused, waited, longest_wait_ms } = cloudCallCounts();
-    assert.deepEqual(refused, { app: 0, tenant: 0, pool: 0, queue: 0, server: 0 });
-    assert.deepEqual({ waited, longest_wait_ms }, { waited: 1, longest_wait_ms: 700 });
+    const { refused, waited, started_after_wait } = cloudCallCounts();
+    assert.deepEqual(refused, refusals());
+    assert.deepEqual({ waited, started_after_wait }, { waited: 1, started_after_wait: 1 });
   });
 
-  it("refuses a call after three seconds, with the time to try again and the limit it met", async () => {
+  it("refuses a call after ten seconds, with the time to try again and the limit it met", async () => {
     const cell = slowCell();
     for (let index = 0; index < 4; index += 1) await cell.call();
     const fifth = collect([cell.call()]);
     await settle();
-    mock.timers.tick(2_999);
+    mock.timers.tick(9_999);
     await settle();
     assert.deepEqual(fifth.statuses(), [undefined]);
     mock.timers.tick(1);
     await settle();
     await assertRefusedForNow(fifth.answers[0]!);
     assert.equal(cell.reached.length, 4, "the refused call never reached the cell");
-    assert.deepEqual(cloudCallCounts().refused, {
-      app: 1,
-      tenant: 0,
-      pool: 0,
-      queue: 0,
-      server: 0,
-    });
+    assert.deepEqual(cloudCallCounts().refused, refusals({ app: 1 }));
     // A slot that becomes free later is not given to the refused call.
     cell.replies[0].close();
     await settle();
@@ -190,15 +200,9 @@ describe("a call that waits for a slot", () => {
     }
     const other = cell.call({ tenant: "tenant-c" });
     await settle();
-    mock.timers.tick(3_000);
+    mock.timers.tick(10_000);
     for (const refused of [await ninth, await other]) await assertRefusedForNow(refused);
-    assert.deepEqual(cloudCallCounts().refused, {
-      app: 0,
-      tenant: 1,
-      pool: 1,
-      queue: 0,
-      server: 0,
-    });
+    assert.deepEqual(cloudCallCounts().refused, refusals({ tenant: 1, pool: 1 }));
   });
 
   it("starts the calls of one app in order of arrival", async () => {
@@ -233,7 +237,7 @@ describe("a call that waits for a slot", () => {
     await settle();
     assert.equal(calls.statuses().filter((status) => status === 200).length, 8);
     await assertRefusedForNow(await cell.call({ app: "app-5" }));
-    assert.equal(cloudCallCounts().refused.queue, 1);
+    assert.equal(cloudCallCounts().refused.tenant_waiting, 1);
     assert.equal((await cell.call({ tenant: "tenant-b" })).status, 200);
   });
 
@@ -249,13 +253,7 @@ describe("a call that waits for a slot", () => {
     await settle();
     assert.ok(waiting.statuses().every((status) => status === undefined));
     await assertRefusedForNow(await cell.call({ tenant: "tenant-e" }));
-    assert.deepEqual(cloudCallCounts().refused, {
-      app: 0,
-      tenant: 0,
-      pool: 0,
-      queue: 1,
-      server: 0,
-    });
+    assert.deepEqual(cloudCallCounts().refused, refusals({ process_waiting: 1 }));
   });
 
   it("lets customers take turns, so a long line of one never holds up the other", async () => {
@@ -267,7 +265,7 @@ describe("a call that waits for a slot", () => {
     await open("tenant-a", 4);
     await open("tenant-b", 4);
     await open("tenant-c", 8);
-    const first = cell.replies.slice(0, 8);
+    const others = cell.replies.slice(8);
     cell.reached.length = 0;
     const waiting = [
       ...Array.from({ length: 6 }, () => cell.call({ tenant: "tenant-a", app: "next" })),
@@ -275,7 +273,7 @@ describe("a call that waits for a slot", () => {
     ];
     await settle();
     assert.deepEqual(cell.reached, []);
-    for (const reply of first.slice(0, 5)) {
+    for (const reply of others.slice(0, 5)) {
       reply.close();
       await settle();
     }
@@ -286,8 +284,33 @@ describe("a call that waits for a slot", () => {
       "tenant-b/next",
       "tenant-a/next",
     ]);
-    mock.timers.tick(3_000);
+    mock.timers.tick(10_000);
     await Promise.all(waiting);
+  });
+
+  it("gives a freed slot to the customer with the fewest running calls", async () => {
+    const cell = slowCell();
+    for (const [tenant, count] of [
+      ["tenant-a", 7],
+      ["tenant-b", 8],
+      ["tenant-c", 1],
+    ] as const) {
+      for (let index = 0; index < count; index += 1) {
+        await cell.call({ tenant, app: `app-${index % 2}` });
+      }
+    }
+    const seven = collect([cell.call({ tenant: "tenant-a", app: "app-2" })]);
+    await settle();
+    const none = collect([cell.call({ tenant: "tenant-d" })]);
+    await settle();
+    assert.equal(cloudCallCounts().waited, 2);
+    cell.replies[7].close();
+    await settle();
+    assert.deepEqual(none.statuses(), [200], "the customer with no running call starts first");
+    assert.deepEqual(seven.statuses(), [undefined]);
+    cell.replies[8].close();
+    await settle();
+    assert.deepEqual(seven.statuses(), [200]);
   });
 
   it("leaves the line at once when the caller leaves, and makes room for the next call", async () => {
@@ -354,13 +377,13 @@ describe("a call that waits for a slot", () => {
     const abort = new AbortController();
     const waiting = collect([cell.call({ signal: abort.signal })]);
     await settle();
-    mock.timers.tick(2_000);
+    mock.timers.tick(9_000);
     const later = collect([cell.call(), cell.call()]);
     await settle();
     cell.replies[0].close();
     await settle();
     assert.deepEqual(waiting.statuses(), [200]);
-    // The first call would have waited for three seconds now.
+    // The first call would have waited for ten seconds now.
     mock.timers.tick(1_000);
     abort.abort();
     cell.replies[1].close();
@@ -371,7 +394,12 @@ describe("a call that waits for a slot", () => {
 
   it("frees the slot that a call got in the step in which its caller left", async () => {
     const slotFor = (abort: AbortController) =>
-      cloudCallSlot({ app: "app-1", tenantId: "tenant-a", signal: abort.signal });
+      cloudCallSlot({
+        app: "app-1",
+        tenantId: "tenant-a",
+        signal: abort.signal,
+        arrivedAt: Date.now(),
+      });
     const open = Array.from({ length: 4 }, () => slotFor(new AbortController()));
     for (const slot of open) assert.equal(await slot.take(), "taken");
     const abort = new AbortController();
@@ -382,19 +410,44 @@ describe("a call that waits for a slot", () => {
     assert.equal(await open[0].take(), "taken");
   });
 
-  it("bounds both waits of a held call by three seconds together", async () => {
+  it("counts the login lookup towards the ten seconds", async () => {
+    const lookups: (() => void)[] = [];
+    const cell = slowCell(false, () => new Promise<void>((resolve) => lookups.push(resolve)));
+    for (let index = 0; index < 4; index += 1) {
+      const call = cell.call();
+      lookups[index]();
+      await call;
+    }
+    const fifth = collect([cell.call()]);
+    mock.timers.tick(9_000);
+    lookups[4]();
+    await settle();
+    mock.timers.tick(999);
+    await settle();
+    assert.deepEqual(fifth.statuses(), [undefined]);
+    mock.timers.tick(1);
+    await settle();
+    await assertRefusedForNow(fifth.answers[0]!);
+  });
+
+  it("bounds both waits of a held call by ten seconds together", async () => {
     const signal = new AbortController().signal;
     const held = Array.from({ length: 4 }, () =>
-      cloudCallSlot({ app: "app-1", tenantId: "tenant-a", signal })
+      cloudCallSlot({ app: "app-1", tenantId: "tenant-a", signal, arrivedAt: Date.now() })
     );
     for (const slot of held) assert.equal(await slot.take(), "taken");
-    const call = cloudCallSlot({ app: "app-1", tenantId: "tenant-a", signal });
+    const call = cloudCallSlot({
+      app: "app-1",
+      tenantId: "tenant-a",
+      signal,
+      arrivedAt: Date.now(),
+    });
     const first = call.take();
-    mock.timers.tick(2_000);
+    mock.timers.tick(9_000);
     held[0].release();
     assert.equal(await first, "taken");
     // The cell stopped: the call gives its slot back, and another call takes it.
-    call.leave();
+    call.release();
     assert.equal(await held[0].take(), "taken");
     const second = call.take();
     await settle();
@@ -402,27 +455,6 @@ describe("a call that waits for a slot", () => {
     assert.equal(await Promise.race([second, settle()]), undefined);
     mock.timers.tick(1);
     assert.equal(await second, "busy");
-  });
-});
-
-describe("the time that a request has already waited in the server", () => {
-  beforeEach(() => mock.timers.enable({ apis: ["setTimeout", "Date"] }));
-  afterEach(() => mock.timers.reset());
-
-  it("counts towards the three seconds", async () => {
-    const slot = (waitedMs?: number) =>
-      cloudCallSlot({
-        app: "app-1",
-        tenantId: "tenant-a",
-        signal: new AbortController().signal,
-        server: { release: () => undefined, take: () => undefined, waitedMs },
-      });
-    for (let index = 0; index < 4; index += 1) assert.equal(await slot().take(), "taken");
-    const fifth = slot(2_000).take();
-    mock.timers.tick(999);
-    assert.equal(await Promise.race([fifth, settle()]), undefined);
-    mock.timers.tick(1);
-    assert.equal(await Promise.race([fifth, settle()]), "busy");
   });
 });
 
@@ -467,7 +499,7 @@ describe("the number of calls that one process serves", () => {
   });
 });
 
-describe("the server's places while calls wait", () => {
+describe("the server's places", () => {
   const previousPath = process.env.EXOMEM_CLOUD_MCP_PATH;
   before(() => {
     process.env.EXOMEM_CLOUD_MCP_PATH = "/mcp";
@@ -522,22 +554,17 @@ describe("the server's places while calls wait", () => {
     }
   }
 
-  it("serves other customers in the slot of a waiting call, then starts it from a freed slot", async () => {
+  it("gives a place back for good when a slot or the line counts the call", async () => {
     const cell = slowCell(true);
-    await gateway(cell, { maxInflight: 5 }, async (call) => {
+    await gateway(cell, { maxInflight: 1 }, async (call) => {
       for (let index = 0; index < 4; index += 1) assert.equal((await call()).status, 200);
       const fifth = call();
       await waitFor(() => cloudCallCounts().waited === 1, "the fifth call to wait");
-      // The server is full only with the neighbour's call, so the fifth call gave its slot back.
       assert.equal((await call({ tenant: "tenant-b" })).status, 200);
-      const sixth = await call({ tenant: "tenant-b" });
-      assert.equal(sixth.status, 503);
-      assert.equal(sixth.headers.get("retry-after"), "1");
       cell.replies[0].close();
       assert.equal((await fifth).status, 200);
-      assert.equal(cloudCallCounts().refused.server, 1);
-      // The server has five calls again: the waiting call took a slot of its own.
-      assert.equal((await call({ tenant: "tenant-b" })).status, 503);
+      assert.equal((await call({ tenant: "tenant-b" })).status, 200);
+      assert.deepEqual(cloudCallCounts().refused, refusals());
     });
   });
 
@@ -558,13 +585,7 @@ describe("the server's places while calls wait", () => {
         answers.map(({ status }) => status),
         Array(40).fill(200)
       );
-      assert.deepEqual(cloudCallCounts().refused, {
-        app: 0,
-        tenant: 0,
-        pool: 0,
-        queue: 0,
-        server: 0,
-      });
+      assert.deepEqual(cloudCallCounts().refused, refusals());
     });
   });
 
@@ -592,37 +613,6 @@ describe("the server's places while calls wait", () => {
     });
   });
 
-  it("starts a call that has a free slot also when new requests fill the server", async () => {
-    const full = Promise.withResolvers<void>();
-    const handleCloudMcp: GatewayServerOptions["handleCloudMcp"] = async (request, given) => {
-      if (request.headers.has("caller")) {
-        full.resolve();
-        await once(request.signal, "abort");
-        return new Response();
-      }
-      const { take, leave, release } = cloudCallSlot({
-        app: "app-1",
-        tenantId: "tenant-a",
-        signal: request.signal,
-        server: given?.serverSlot,
-      });
-      assert.equal(await take(), "taken");
-      // The cell stopped, and it accepts again when a new request has the only place.
-      leave();
-      await full.promise;
-      const outcome = await take();
-      release();
-      return new Response(outcome);
-    };
-    await gateway(slowCell(), { maxInflight: 1, handleCloudMcp }, async (call, baseUrl) => {
-      const held = fetch(`${baseUrl}/mcp`, { method: "POST" });
-      const filler = assert.rejects(call());
-      assert.equal(await (await held).text(), "taken");
-      assert.equal((await call()).status, 503);
-      void filler;
-    });
-  });
-
   /** How many requests the server has seen, and how many of them ended or lost their client. */
   function watch(server: Server) {
     const seen = { arrived: 0, ended: 0 };
@@ -633,103 +623,48 @@ describe("the server's places while calls wait", () => {
     return seen;
   }
 
-  it("runs no more sign-in lookups at once than slots, and the other requests wait", async () => {
+  it("has 64 places, and a caller who leaves keeps its place until its lookup has ended", async () => {
     const lookups: (() => void)[] = [];
     const cell = slowCell(true, () => new Promise<void>((resolve) => lookups.push(resolve)));
     await gateway(cell, {}, async (call, _baseUrl, server) => {
       const seen = watch(server);
-      const calls = Array.from({ length: 16 }, (_, index) =>
-        call({ tenant: `tenant-${index % 4}` })
-      );
-      await waitFor(() => lookups.length === 16, "16 lookups");
-      const abort = new AbortController();
-      const leaver = assert.rejects(call({ signal: abort.signal }));
-      await waitFor(() => seen.arrived === 17, "the leaver");
-      calls.push(call({ tenant: "tenant-5" }));
-      await waitFor(() => seen.arrived === 18, "the last request");
-      await settle();
-      assert.equal(lookups.length, 16);
-      abort.abort();
-      await leaver;
-      await waitFor(() => seen.ended === 1, "the leaver to leave");
-      await settle();
-      lookups[0]();
-      await waitFor(() => lookups.length === 17, "the next lookup");
-      await waitFor(() => cell.replies.length === 1, "the first reply");
-      cell.replies[0].close();
-      for (const finish of lookups) finish();
-      const answers = await Promise.all(calls);
-      assert.deepEqual(
-        answers.map(({ status }) => status),
-        Array(17).fill(200)
-      );
-      assert.equal(lookups.length, 17, "the caller who left started no lookup");
-    });
-  });
-
-  it("refuses a request that gets no turn for its lookup within three seconds", async () => {
-    const lookups: (() => void)[] = [];
-    const cell = slowCell(true, () => new Promise<void>((resolve) => lookups.push(resolve)));
-    await gateway(cell, {}, async (call) => {
-      const calls = Array.from({ length: 16 }, (_, index) =>
-        call({ tenant: `tenant-${index % 4}` })
-      );
-      await waitFor(() => lookups.length === 16, "16 lookups");
-      const late = await call();
-      assert.equal(late.status, 503);
-      assert.equal(late.headers.get("retry-after"), "1");
-      assert.equal(lookups.length, 16, "no lookup started for it");
-      assert.equal(cloudCallCounts().refused.server, 1);
-      for (const finish of lookups) finish();
-      for (const answer of await Promise.all(calls)) assert.equal(answer.status, 200);
-    });
-  });
-
-  it("refuses a request at once when the server is full or too many lookups have no caller", async () => {
-    const lookups: (() => void)[] = [];
-    const cell = slowCell(true, () => new Promise<void>((resolve) => lookups.push(resolve)));
-    await gateway(cell, {}, async (call, _baseUrl, server) => {
-      const seen = watch(server);
-      const callAndLeave = async (count: number, ready: () => Promise<void>) => {
-        const abort = new AbortController();
-        const ended = seen.ended;
-        const calls = Array.from({ length: count }, () => call({ signal: abort.signal }));
-        const gone = Promise.allSettled(calls);
-        await ready();
-        const answered = seen.ended - ended;
-        abort.abort();
-        await gone;
-        await waitFor(() => seen.ended === ended + answered + count, "the callers to leave");
-        await settle();
+      const leaver = new AbortController();
+      const gone = assert.rejects(call({ signal: leaver.signal }));
+      await waitFor(() => lookups.length === 1, "the lookup of the caller who leaves");
+      const others = new AbortController();
+      const open = Array.from({ length: 63 }, () => call({ signal: others.signal }));
+      const ended = Promise.allSettled(open);
+      await waitFor(() => lookups.length === 64, "a lookup in every place");
+      const assertFull = async () => {
+        const refused = await call({ signal: AbortSignal.timeout(5_000) });
+        assert.equal(refused.status, 503);
+        assert.equal(refused.headers.get("retry-after"), "1");
+        assert.equal(lookups.length, 64, "no lookup started for the refused request");
       };
-      await callAndLeave(48, async () => {
-        await waitFor(() => seen.arrived === 48, "48 requests");
-        await settle();
-        assert.equal(lookups.length, 16);
-        const full = await call();
-        assert.equal(full.status, 503);
-        assert.equal(full.headers.get("retry-after"), "1");
-        await waitFor(() => seen.ended === 1, "the refusal to end");
-      });
-      // 16 lookups have no caller now. Three more times 16 make 64, which is the limit.
-      for (const expected of [32, 48, 64]) {
-        await callAndLeave(16, () => waitFor(() => lookups.length === expected, "16 more lookups"));
-      }
-      const refused = await call({ signal: AbortSignal.timeout(5_000) });
-      assert.equal(refused.status, 503);
-      assert.equal(cloudCallCounts().refused.server, 2);
-      for (const finish of lookups) finish();
+      await assertFull();
+      await waitFor(() => seen.ended === 1, "the refusal to end");
+      leaver.abort();
+      await gone;
+      await waitFor(() => seen.ended === 2, "the caller to leave");
+      await settle();
+      await assertFull();
+      lookups[0]();
       await settle();
       const next = call();
-      await waitFor(() => lookups.length === 65, "a lookup after the leftovers ended");
+      await waitFor(() => lookups.length === 65, "a lookup in the place that became free");
       lookups[64]();
       assert.equal((await next).status, 200);
+      assert.deepEqual(cloudCallCounts().refused, refusals({ places: 2 }));
+      others.abort();
+      await ended;
+      for (const finish of lookups) finish();
     });
   });
 
   it("forgets a waiting call whose client disconnects", async () => {
     const cell = slowCell(true);
-    await gateway(cell, {}, async (call) => {
+    await gateway(cell, {}, async (call, _baseUrl, server) => {
+      const seen = watch(server);
       for (let index = 0; index < 4; index += 1) await call();
       const abort = new AbortController();
       const leaver = assert.rejects(call({ signal: abort.signal }));
@@ -738,7 +673,7 @@ describe("the server's places while calls wait", () => {
       await waitFor(() => cloudCallCounts().waited === 2, "the next call to wait");
       abort.abort();
       await leaver;
-      await waitFor(() => cloudCallCounts().longest_wait_ms > 0, "the leaver to leave the line");
+      await waitFor(() => seen.ended === 1, "the leaver to leave the line");
       cell.replies[0].close();
       assert.equal((await next).status, 200);
       assert.equal(cell.reached.length, 5, "the cell never saw the leaver's call");
@@ -766,10 +701,15 @@ describe("the server's places while calls wait", () => {
   });
 
   it("shows an operator the refusals and waits on the readiness answer, and names nobody", async () => {
-    const cell = slowCell(true);
-    await gateway(cell, { maxInflight: 1 }, async (call, baseUrl) => {
-      assert.equal((await call({ tenant: "tenant-secret", app: "app-secret" })).status, 200);
+    const lookup = Promise.withResolvers<void>();
+    const cell = slowCell(true, () => lookup.promise);
+    await gateway(cell, { maxInflight: 1 }, async (call, baseUrl, server) => {
+      const seen = watch(server);
+      const secret = call({ tenant: "tenant-secret", app: "app-secret" });
+      await waitFor(() => seen.arrived === 1, "the first request");
       assert.equal((await call()).status, 503);
+      lookup.resolve();
+      assert.equal((await secret).status, 200);
       const answer = await fetch(`${baseUrl}/readyz`);
       assert.equal(answer.status, 200);
       const text = await answer.text();
@@ -778,9 +718,9 @@ describe("the server's places while calls wait", () => {
       assert.ok(Date.parse(calls.since) <= Date.now());
       assert.deepEqual(calls, {
         since: calls.since,
-        refused: { app: 0, tenant: 0, pool: 0, queue: 0, server: 1 },
+        refused: refusals({ places: 1 }),
         waited: 0,
-        longest_wait_ms: 0,
+        started_after_wait: 0,
       });
     });
   });

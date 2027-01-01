@@ -407,11 +407,15 @@ function callerLeft(): Response {
   return errorResponse(408, "REQUEST_BODY_UNAVAILABLE");
 }
 
-/** The answer for a call that got no slot. A rate limit answers 429 too, but names no time to wait. */
+/** The answer for a call that got no slot. A rate limit has the same code, and no message. */
 function withoutSlot(outcome: "busy" | "left"): Response {
   if (outcome === "left") return callerLeft();
   return Response.json(
-    { error: "RATE_LIMITED" },
+    {
+      error: "RATE_LIMITED",
+      message:
+        "The memory is busy with other calls. This call did not run, so you can send it again.",
+    },
     { status: 429, headers: { ...CACHE_HEADERS, "retry-after": CALL_SLOT_RETRY_AFTER } }
   );
 }
@@ -529,7 +533,7 @@ export type CloudGatewayDependencies = {
   /** The cell's base URL; a test points it at a stand-in cell. */
   cellOrigin?: (cellId: string) => string;
   findImportServingTarget?: typeof findImportServingTarget;
-  /** Set by server.ts, so a request that waits or is held gives back its place in the server. */
+  /** Set by server.ts, so a request that a pool counts gives back its place in the server. */
   serverSlot?: GatewayServerSlot;
   /** The service-notice header value for a cell, or null; a test injects its own. */
   serviceNoticeHeader?: (cellId: string) => Promise<string | null>;
@@ -610,6 +614,7 @@ export async function handleCloudMcpRequest(
 ): Promise<Response> {
   const config = dependencies.config ?? loadExomemCloudConfig();
   const takeRateLimit = dependencies.takeRateLimit ?? takeExomemRateLimit;
+  const arrivedAt = Date.now();
 
   // 1. GET is refused before anything else is even parsed.
   if (request.method === "GET") {
@@ -643,10 +648,9 @@ export async function handleCloudMcpRequest(
     app: identityKey,
     tenantId: access.tenantId,
     signal: request.signal,
+    arrivedAt,
     server: dependencies.serverSlot,
   });
-  // The slot returns when the caller leaves, also while a lookup below is still waiting.
-  request.signal.addEventListener("abort", slot.release, { once: true });
   // No body byte is read yet, so a call that waits for its slot holds none of it in memory.
   const outcome = await slot.take();
   if (outcome !== "taken") return withoutSlot(outcome);
@@ -1095,6 +1099,7 @@ export async function handleCloudUploadRequest(
   request: Request,
   dependencies: CloudGatewayDependencies = {}
 ): Promise<Response> {
+  const arrivedAt = Date.now();
   const config = dependencies.config ?? loadExomemCloudConfig();
   const findLogin = dependencies.findLogin ?? findCloudOAuthLogin;
   const takeRateLimit = dependencies.takeRateLimit ?? takeExomemRateLimit;
@@ -1133,10 +1138,9 @@ export async function handleCloudUploadRequest(
     app: identityKey,
     tenantId: login.tenantId,
     signal: request.signal,
+    arrivedAt,
     server: dependencies.serverSlot,
   });
-  // The login check after the bytes can outlast the caller.
-  request.signal.addEventListener("abort", release, { once: true });
   const outcome = await take();
   if (outcome !== "taken") return withoutSlot(outcome);
   try {
@@ -1888,6 +1892,7 @@ export async function handleCloudDownloadRequest(
   request: Request,
   dependencies: CloudGatewayDependencies = {}
 ): Promise<Response> {
+  const arrivedAt = Date.now();
   const config = dependencies.config ?? loadExomemCloudConfig();
   const key = config.artifactSigningKey;
 
@@ -1941,6 +1946,7 @@ export async function handleCloudDownloadRequest(
       cellId: access.cellId,
       tenantId: access.tenantId,
       identityKey: `${access.tenantId}:${access.clientId}`,
+      arrivedAt,
       selector: { familyId: access.familyId, grantId: access.grantId },
       // Re-check the login as it is now, as the upload relay does.
       accepts: (login) => sameCloudOrigin(cloudOAuthOrigin(login), cloudOAuthOrigin(access)),
@@ -1987,6 +1993,7 @@ export async function handleCloudImportRecipientRequest(
   if (hasForbiddenGatewayHeaders(request.headers)) {
     return errorResponse(400, "HOSTED_SELECTOR_REJECTED");
   }
+  const arrivedAt = Date.now();
   const stop = new AbortController();
   const deadline = performance.now() + IMPORT_RECIPIENT_TIMEOUT_MS;
   const signal = AbortSignal.any([
@@ -2023,9 +2030,10 @@ export async function handleCloudImportRecipientRequest(
       app: `${identity}:${access.clientId}`,
       tenantId: access.tenantId,
       signal: request.signal,
+      arrivedAt,
       server: dependencies.serverSlot,
       // This route answers within its own deadline, the wait included.
-      maxWaitMs: deadline - performance.now(),
+      maxWaitMs: IMPORT_RECIPIENT_TIMEOUT_MS,
     });
     release = slot.release;
     const outcome = await slot.take();
@@ -2187,9 +2195,17 @@ type DownloadCaller = {
   /** Whether the login, as it is now, is the one this credential may use. */
   accepts(login: ActiveCloudOAuthLogin): boolean;
   refuse(): Response;
-  /** A ticket of either kind: the stream counts in the media pool and is served as a download. */
-  ticket?: boolean;
-};
+} & (
+  | {
+      /** A ticket of either kind: the stream counts in the media pool and is served as a download. */
+      ticket: true;
+    }
+  | {
+      ticket?: undefined;
+      /** When the request arrived: its wait for a shared slot counts from then. */
+      arrivedAt: number;
+    }
+);
 
 /**
  * What every download credential shares once the caller is identified: a selected
@@ -2228,14 +2244,14 @@ async function serveDownloadForLogin(
         }
       );
     }
-    // The media pool bounds these streams, so they leave the server's in-flight count (cap
-    // shared with MCP) rather than fill it for as long as a viewer keeps watching.
+    // The media pool counts this stream from here, so it gives its place in the server back.
     dependencies.serverSlot?.release();
   } else {
     const slot = cloudCallSlot({
       app: caller.identityKey,
       tenantId: caller.tenantId,
       signal: request.signal,
+      arrivedAt: caller.arrivedAt,
       server: dependencies.serverSlot,
     });
     const outcome = await slot.take();
@@ -2394,6 +2410,7 @@ export async function handleCloudDiscoveryRequest(
   request: Request,
   dependencies: CloudGatewayDependencies = {}
 ): Promise<Response> {
+  const arrivedAt = Date.now();
   const config = dependencies.config ?? loadExomemCloudConfig();
   const takeRateLimit = dependencies.takeRateLimit ?? takeExomemRateLimit;
 
@@ -2425,6 +2442,7 @@ export async function handleCloudDiscoveryRequest(
     app: identityKey,
     tenantId: access.tenantId,
     signal: request.signal,
+    arrivedAt,
     server: dependencies.serverSlot,
   });
   const outcome = await slot.take();

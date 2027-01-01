@@ -177,7 +177,7 @@ function cellAccepts(origin: URL, timeoutMs: number, signal: AbortSignal): Promi
 }
 
 /** The in-flight slot a held request gives back while it waits, and takes again when the cell accepts. */
-export type HeldInflightSlot = Pick<CloudCallSlot, "leave" | "take">;
+export type HeldInflightSlot = Pick<CloudCallSlot, "release" | "take">;
 
 export type HoldOutcome =
   /** The cell accepts connections, and the request holds an in-flight slot again. */
@@ -207,7 +207,7 @@ export async function holdForCell(input: {
   const { origin, upstream, deadline, signal } = input;
   const releaseHold = takeHoldSlot(input.tenantId, upstream);
   if (!releaseHold) return "full";
-  input.inflight.leave();
+  input.inflight.release();
   try {
     while (true) {
       const remaining = deadline - Date.now();
