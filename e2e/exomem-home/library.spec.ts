@@ -192,7 +192,7 @@ test("one kind is read to its end, and a page opens and leads back", async ({ pa
   await shot(page, "note");
   await page.getByRole("button", { name: "the old mill" }).click();
   await expect(page).toHaveURL(/\/page\/00000000-0000-4000-8000-000000000001$/);
-  await expect(page.getByText("This page can’t be read right now.")).toBeVisible();
+  await expect(page.getByText("This page could not be found in your memory.")).toBeVisible();
   await page.goBack();
   await page.goBack();
   await expect(title(page, "Insights")).toBeVisible();
