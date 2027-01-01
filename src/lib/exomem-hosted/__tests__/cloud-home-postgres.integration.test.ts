@@ -2189,6 +2189,37 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       return { status: response.status, body: await json(response), calls: cell.calls };
     };
 
+    it("waits longer for a list than for a page", async (t) => {
+      const alice = await owner();
+      const timeout = t.mock.method(AbortSignal, "timeout");
+      const longest = () => {
+        const waits = timeout.mock.calls.map((call) => call.arguments[0]!);
+        timeout.mock.resetCalls();
+        return Math.max(...waits);
+      };
+      await read(alice, "list", { of: "collections" }, { collections: [] });
+      assert.equal(longest(), 12_000);
+      for (const [handle, operation, path, body] of [
+        [handleCloudLibraryRequest, "pages", "library/pages", { view: { of: "newest" } }],
+        [
+          handleCloudViewerRequest,
+          "read",
+          "viewer/read",
+          { tenantId: alice.tenantId, ref: "Knowledge Base/Notes/example.md" },
+        ],
+      ] as const) {
+        await (handle as (...of: unknown[]) => Promise<Response>)(
+          browserRequest(alice, "POST", `/api/exomem/cloud/${path}`, body),
+          operation,
+          {
+            fetchCell: fakeCell(() => ({})).fetchCell,
+            env: { ...env, EXOMEM_CLOUD_VIEWER_ENABLED: "true" },
+          }
+        );
+        assert.equal(longest(), operation === "pages" ? 12_000 : 5_000, operation);
+      }
+    });
+
     it("stays off where only Library is on, and needs Library", async () => {
       const alice = await owner();
       const bob = await owner();

@@ -117,6 +117,8 @@ export class HomeMove extends Component<Props> {
 
   private readonly pressed = (event: MouseEvent) => {
     this.fromBar = Boolean((event.target as Element).closest?.("[data-home-bar]"));
+    // A link pressed before Back has shown its page goes on as a link.
+    if ((event.target as Element).closest?.("a[href]")) this.travelled = null;
     this.entry = window.history.state;
   };
 
