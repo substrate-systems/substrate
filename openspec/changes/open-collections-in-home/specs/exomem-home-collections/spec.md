@@ -81,8 +81,8 @@ A chart by time SHALL say how many items of the collection have no day that it c
 
 #### Scenario: A sum would mix currencies
 
-- **WHEN** the rows of a collection name more than one currency, or only some of them name one, and none is chosen
-- **THEN** Home offers no sum, average, lowest or highest, asks for a currency, and its filter offers the whole currencies
+- **WHEN** a currency that an amount waits for has more than one value in the collection, or is missing in some rows, and none is chosen
+- **THEN** Home offers no sum, average, lowest or highest of that amount, asks for a currency, and its filter offers the whole currencies
 
 ### Requirement: A plan reads as a line through time
 
