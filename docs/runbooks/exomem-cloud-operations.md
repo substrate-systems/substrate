@@ -1941,16 +1941,17 @@ The counts leave out ticket downloads, upload sessions, the gateway hold and the
 
 `EXOMEM_GATEWAY_MAX_INFLIGHT` sets the number of slots per process, from 16 to 64.
 The default is 16. Any other value stops the gateway at start. Raise it when
-`pool` grows. Eight times the number of customer servers, up to 64, leaves slots
-for every customer. When `places` grows, look for slow login lookups: this
+`pool` grows. Eight times the number of customer servers leaves slots for every
+customer, for up to eight servers. When `places` grows, look for slow login lookups: this
 setting does not change the places. At 64, the gateway keeps at most 64 bodies of
-running calls and 32 of waiting calls in memory, each of at most 1 MiB. Watch its
-memory and its database connections after the change. The platform chart does not
-render this variable yet, so the change starts there. To undo it, remove the
+running calls in memory, and those of the waiting and held calls, which
+`EXOMEM_CLOUD_HOLD_MAX` bounds together. Each is at most 1 MiB. Watch its memory
+after the change. The platform chart does not render this variable yet, so the change starts there. To undo it, remove the
 variable.
 
-Known gap: an MCP reply that its client does not read keeps its slot, because the
-gateway cannot tell it from a stream on which nothing happens.
+Known gap: an MCP reply that its client does not read keeps its slot until the
+connection closes. Eight of them take all of a customer's slots. The gateway does
+not check for unsent bytes yet.
 
 ## The gateway hold
 
