@@ -86,6 +86,26 @@
   font: 400 16px/24px var(--font-sans-exo);
 }
 
+/* The ring goes around the whole field, its sign included. */
+.find input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.find:has(input:focus-visible) {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  box-shadow:
+    0 0 0 2px var(--bg-panel),
+    0 0 0 4px var(--exo-amber),
+    0 0 0 7px var(--exo-focus-ring);
+}
+
+/* The browser draws its own way to empty the field, and draws it blue. */
+.find input::-webkit-search-cancel-button {
+  filter: grayscale(1);
+}
+
 .find input::placeholder {
   color: var(--fg-placeholder);
 }
@@ -269,6 +289,7 @@
 .first a {
   color: var(--fg-primary);
   font: 400 15px/24px var(--font-sans-exo);
+  text-decoration: underline;
   text-underline-offset: 4px;
 }
 

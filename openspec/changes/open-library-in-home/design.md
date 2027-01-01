@@ -24,7 +24,7 @@ The browser names a view, not a tool or an argument. The route turns it into the
 | A topic | The page's `topics` field |
 
 The server stores evidence as a source page with the tag, so the tag separates the two.
-A key that the memory does not know gives an empty list. Entities and files use the full answer, because only that one holds the folder that names an entity's kind and the kind of a file. The browser gets the folder's name and not the path.
+A key that the memory does not know gives an empty list. Every list but that of one page type uses the full answer, because only that one holds the folder that names an entity's kind and the kind of a file. The browser gets the folder's name and not the path.
 The bridge keeps the viewer's rules: a strict body, session, Origin, CSRF and tenant binding before a token is minted, a five-second deadline and a bounded answer.
 A page is read by a memory address, a short id or a path. The server gives other addresses to views that are no page, and reading one of those can write a small mark, so the route refuses them.
 

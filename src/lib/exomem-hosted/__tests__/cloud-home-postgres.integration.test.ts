@@ -2223,7 +2223,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       const alice = await owner();
       const tag = "page.tags";
       const cases = [
-        [{ of: "everything" }, {}, "compact"],
+        [{ of: "everything" }, {}, "full"],
         [
           { of: "newest" },
           { types: ["insight", "pattern", "research-note", "failure", "entity", "experiment"] },
@@ -2250,11 +2250,11 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
           { types: ["source"], tags: ["evidence"], file_types: ["image"] },
           "full",
         ],
-        [{ of: "project", key: "example" }, { projects: ["example"] }, "compact"],
+        [{ of: "project", key: "example" }, { projects: ["example"] }, "full"],
         [
           { of: "topic", key: "gardening" },
           { filters: { "page.frontmatter:/topics": { $contains: "gardening" } } },
-          "compact",
+          "full",
         ],
       ] as const;
       for (const [view, filter, detail] of cases) {

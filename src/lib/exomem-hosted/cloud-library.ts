@@ -156,10 +156,6 @@ function filtersOf(view: LibraryView): LibraryFilters {
 
 type LibraryOperation = "counts" | "topics" | "pages" | "page";
 
-/** Views whose pages say by themselves what they are; the others need the full answer. */
-const namesItsKind = (view: LibraryView) =>
-  !["newest", "entities", "files", "sources", "evidence"].includes(view.of);
-
 /** Library's four reads through the viewer's owner-bound bridge. */
 export function handleCloudLibraryRequest(
   request: Request,
@@ -227,8 +223,9 @@ export function handleCloudLibraryRequest(
           query: body.query ?? "",
           ...filtersOf(body.view),
           limit: PAGE_SIZE,
-          // Only the full answer holds an entity's folder and a file's kind.
-          detail: namesItsKind(body.view) ? "compact" : "full",
+          // Only the full answer holds an entity's folder and a file's kind; a list of one type
+          // has neither.
+          detail: body.view.of === "type" ? "compact" : "full",
           deep: false,
           ...(body.continuation ? { more: body.continuation } : {}),
           options: { graph_enrich: false },
