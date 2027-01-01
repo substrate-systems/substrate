@@ -6,7 +6,7 @@ import type { HomePage } from "./home-frame";
 import styles from "./home-frame.module.css";
 
 /** Left to right, as in the bar and the menu: a move sideways goes the way that they stand. */
-const ORDER: readonly HomePage[] = ["overview", "apps", "settings"];
+const ORDER: readonly HomePage[] = ["overview", "library", "apps", "settings"];
 
 const GROW = { duration: 540, easing: "cubic-bezier(.22, .9, .24, 1)" };
 const RISES = {
@@ -40,6 +40,8 @@ type Left = {
 type Props = {
   /** Which page `children` is; null where there is only one. */
   page: HomePage | null;
+  /** The address without its "#": a part of Library is a page of its own under the same entry. */
+  path?: string | null;
   children: ReactNode;
 };
 
@@ -87,25 +89,42 @@ export class HomeMove extends Component<Props> {
   private fromBar = false;
   /** Set by Back and Forward until the page is there. */
   private travelled: { drawn: boolean } | null = null;
+  /** What the router keeps with this place in the history. */
+  private entry: unknown = null;
 
   componentDidMount() {
     document.addEventListener("click", this.pressed, { capture: true });
     // Before the router's own listener, after which the new page is there.
     window.addEventListener("popstate", this.travel, { capture: true });
+    window.addEventListener("hashchange", this.jumped);
+    this.entry = window.history.state;
   }
 
   componentWillUnmount() {
     document.removeEventListener("click", this.pressed, { capture: true });
     window.removeEventListener("popstate", this.travel, { capture: true });
+    window.removeEventListener("hashchange", this.jumped);
     this.stop();
   }
 
   private readonly pressed = (event: MouseEvent) => {
     this.fromBar = Boolean((event.target as Element).closest?.("[data-home-bar]"));
+    this.entry = window.history.state;
+  };
+
+  /**
+   * A link to another "#" of the same page is the browser's own jump, whose place in the history
+   * holds nothing for the router: on the way back to it, only the address would change.
+   */
+  private readonly jumped = () => {
+    if (window.history.state === null && this.entry)
+      window.history.replaceState({ ...this.entry, place: undefined }, "");
   };
 
   private readonly travel = (event: PopStateEvent) => {
     this.fromBar = false;
+    // A jump on the page itself is no way back to another one.
+    if (window.location.pathname === this.props.path) return;
     // A swipe back on a phone has shown the page already; it would come twice.
     this.travelled = { drawn: event.hasUAVisualTransition };
   };
@@ -130,8 +149,19 @@ export class HomeMove extends Component<Props> {
   }
 
   componentDidUpdate(before: Props, _state: unknown, left: Left | null) {
-    const { page } = this.props;
-    if (before.page === page) return;
+    const { page, path } = this.props;
+    if (before.page === page) {
+      if (before.path === path) return;
+      // One part of Library to another: the title is read out, and the keyboard goes on there.
+      if (!this.travelled) {
+        // The router looks for what the "#" names, finds nothing and leaves the page where it was.
+        window.scrollTo({ top: 0, behavior: "instant" });
+        // A page with a name behind its "#" draws its title a moment later.
+        requestAnimationFrame(() => this.place.current && this.moveFocus(null));
+      }
+      this.travelled = null;
+      return;
+    }
     // From now on a page comes in as a whole (home-pages.module.css).
     if (before.page && page) this.place.current!.dataset.moved = "";
     const travelled = this.travelled !== null;
@@ -147,13 +177,13 @@ export class HomeMove extends Component<Props> {
    * The keyboard goes on at the part that the address names, or else at the new page's title, and
    * after a return at the tile it left. A part in a pane takes the focus as the pane opens.
    */
-  private moveFocus(from: HomePage) {
+  private moveFocus(from: HomePage | null) {
     const place = this.place.current!;
     const named = document.getElementById(window.location.hash.slice(1));
     if (named?.closest("dialog")) return;
     if (named && !named.hidden)
       return continueFrom(named.querySelector<HTMLElement>("h2") ?? named);
-    const tile = place.querySelector<HTMLElement>(`[data-tile="${from}"]`);
+    const tile = from && place.querySelector<HTMLElement>(`[data-tile="${from}"]`);
     if (tile) return tile.focus({ preventScroll: true });
     const title = place.querySelector<HTMLElement>("h1");
     if (title) continueFrom(title);

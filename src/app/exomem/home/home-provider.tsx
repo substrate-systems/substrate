@@ -37,6 +37,7 @@ import { useHomeExport } from "./home-export";
 import { useHomeFactors } from "../_factors/home-factors";
 import { HeldRootProvider } from "../_lock/held-root";
 import { useHomeReads } from "./home-reads";
+import { LibraryStore } from "./library-store";
 
 function subscribeToBrowserSession(notify: () => void) {
   const onSignIn = (event: StorageEvent) => {
@@ -70,6 +71,7 @@ type HomeOptions = {
   storageOffered?: boolean;
   accessLogOffered?: boolean;
   viewerOffered?: boolean;
+  libraryOffered?: boolean;
 };
 
 const HomeContext = createContext<ReturnType<typeof useHomeWork> | null>(null);
@@ -153,6 +155,8 @@ function useHomeWork({
     setSigningOut(false);
     if (ok) {
       setSignedOut(true);
+      // The pages stay behind the closing words, so what they showed of the memory goes now.
+      library.close();
     } else {
       signOutResult.current = null;
       setPageMessage("We could not sign you out. Your session is still active. Try again.");
@@ -225,6 +229,7 @@ function useHomeWork({
     onLockStale,
   });
   const [storageOpen, setStorageOpen] = useState(false);
+  const [library] = useState(() => new LibraryStore());
   const actions = useHomeActions(reads, goToSignIn);
   /** The app that Apps shows. It stays the same one when the owner comes back to the page. */
   const [shownApp, showApp] = useState<string | null>(null);
@@ -254,6 +259,7 @@ function useHomeWork({
     exportDialogs,
     emailChange,
     owner,
+    library,
     storageOpen,
     openStorage: () => setStorageOpen(true),
     closeStorage() {
@@ -309,6 +315,7 @@ function HomeSession({ children, ...session }: Session & { children: ReactNode }
           <HomeWeb
             live={live && home.liveView}
             lost={inHome && lostAt !== null}
+            reading={page === "library"}
             activity={
               pulse
                 ? {
@@ -321,6 +328,7 @@ function HomeSession({ children, ...session }: Session & { children: ReactNode }
           />
           <HomeFrame
             page={reachable}
+            libraryOffered={home.libraryOffered}
             live={live}
             activityKey={pulse ? activityEventKey(pulse) : undefined}
             news={news && { unread: news.unread, onOpen: news.onOpen }}

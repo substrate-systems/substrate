@@ -47,7 +47,8 @@ export async function proxy(req: NextRequest): Promise<NextResponse> {
 // bots included. Next.js reads this at build time, so it must stay an inline literal. It
 // only narrows which requests start the proxy; the checks above still decide. A path with
 // a dot anywhere under /exomem is treated as a file, which is stricter than the extension
-// check above; no Exomem page has a dotted segment. `missing` keeps client navigations and
+// check above. Home's pages of saved notes have a dotted segment, so opening one directly does not
+// refresh the theme cookie; the next page does. `missing` keeps client navigations and
 // prefetches, which those checks skip, from starting it. The second source repeats
 // PRODUCT_APP_PAGES (product-pages.ts) because a literal cannot import it; the proxy matcher
 // test fails when a page is missing here. Those root paths are app pages on the product site.

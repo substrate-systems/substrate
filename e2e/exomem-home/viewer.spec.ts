@@ -11,7 +11,7 @@ const graph = {
   state: "complete",
   available: true,
   reason: null,
-  snapshot: null,
+
   observed_at: "2026-10-15T00:00:00Z",
   ranking_complete: true,
   truncation: [],

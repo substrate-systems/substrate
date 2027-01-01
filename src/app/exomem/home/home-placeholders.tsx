@@ -26,7 +26,7 @@ export const goesOnFrom = (since: number | null) =>
  * Grey in the shape of what loads. A page of Home loads in steps, and the grey of the next step
  * takes the place of the first one's.
  */
-function Grey({
+export function Grey({
   first = false,
   className = "",
   children,
@@ -54,7 +54,7 @@ function Grey({
  * there, so it is as high as they are. It is always inside a part that is hidden from a screen
  * reader, which hears one sentence instead.
  */
-function Line({ width }: { width: number }) {
+export function Line({ width }: { width: number }) {
   return (
     <span className={grey.line} style={{ width }}>
       {"\u00a0"}
@@ -228,7 +228,14 @@ function SettingsPlaceholder() {
 }
 
 /** What stands on a page of Home until Home knows whose it is and how it does. */
-export function PagePlaceholder({ page, levels }: { page: HomePage; levels: boolean }) {
+export function PagePlaceholder({
+  page,
+  levels,
+}: {
+  /** Library has its own (library-loading.tsx), because its pages differ in shape. */
+  page: Exclude<HomePage, "library">;
+  levels: boolean;
+}) {
   if (page === "apps") return <AppsPlaceholder levels={levels} first />;
   if (page === "settings") return <SettingsPlaceholder />;
   return <TilesPlaceholder />;

@@ -144,3 +144,10 @@
 .inPanel[aria-disabled="true"] {
   cursor: default;
 }
+
+/* Like the rows beside it that open something. */
+@media (hover: hover) and (pointer: fine) {
+  .inPanel:not([aria-disabled="true"]):hover {
+    background: var(--bg-hover);
+  }
+}

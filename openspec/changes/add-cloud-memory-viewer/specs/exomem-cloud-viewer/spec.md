@@ -105,6 +105,11 @@ Authorization loss SHALL clear that content instead of retaining it as an unreac
 - **THEN** the reader shows that part with the page's own notes, and says that it is the first part
 - **AND** it opens although the source gives no path
 
+#### Scenario: A request names an address that is no page
+
+- **WHEN** a request asks to read an address other than a memory address, a short id or a path, also with white space or a control character around it
+- **THEN** the bridge refuses it without calling the memory server
+
 #### Scenario: A rule releases only an excerpt
 
 - **WHEN** the source returns an excerpt instead of the page

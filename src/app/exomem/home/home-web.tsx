@@ -43,7 +43,7 @@ const Drawing = memo(function Drawing({
   );
 });
 
-/** While nothing else moves, a mouse beside the page's content draws the closest notes to it. */
+/** A mouse beside the page's content draws the closest notes to it. */
 function Lean({ layout }: { layout: HomeWebLayout }) {
   const host = useRef<SVGSVGElement>(null);
   useEffect(() => {
@@ -101,11 +101,14 @@ function Lean({ layout }: { layout: HomeWebLayout }) {
 export function HomeWeb({
   live = false,
   lost = false,
+  reading = false,
   activity,
 }: {
   live?: boolean;
   /** Evermatter cannot be reached. */
   lost?: boolean;
+  /** The page is there to be read: the web stays beside its text. */
+  reading?: boolean;
   activity?: AliveEvent & { key: string };
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -129,11 +132,11 @@ export function HomeWeb({
   return (
     <div
       ref={host}
-      className={`${styles.web}${live ? ` ${styles.live}` : ""}${lost ? ` ${styles.lost}` : ""}`}
+      className={`${styles.web}${live ? ` ${styles.live}` : ""}${lost ? ` ${styles.lost}` : ""}${reading ? ` ${styles.reading}` : ""}`}
       aria-hidden="true"
     >
       {layout && <Drawing layout={layout} width={width} live={live} />}
-      {layout && !live && !lost && <Lean layout={layout} />}
+      {layout && !lost && <Lean layout={layout} />}
     </div>
   );
 }

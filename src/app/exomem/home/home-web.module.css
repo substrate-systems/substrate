@@ -25,6 +25,26 @@
   --web-note: 34%;
 }
 
+/* Where there is something to read, it clears: it stays beside the page's column and behind the
+   header. */
+.reading {
+  mask-image:
+    linear-gradient(
+      90deg,
+      var(--fg-primary) calc(50% - 660px),
+      transparent calc(50% - 570px),
+      transparent calc(50% + 570px),
+      var(--fg-primary) calc(50% + 660px)
+    ),
+    linear-gradient(180deg, var(--fg-primary) 0, transparent 150px);
+}
+
+@media (max-width: 699px) {
+  .reading {
+    mask-image: linear-gradient(180deg, var(--fg-primary) 0, transparent 150px);
+  }
+}
+
 /* What it stands for cannot be reached. */
 .lost {
   opacity: 0.5;

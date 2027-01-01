@@ -690,7 +690,11 @@ export default function ViewerClient() {
                           <NoteMarkdown body={reader.note.notes} title={title} onRead={openNote} />
                         )}
                         {reader.note.notesCut && <p>These notes are longer than shown.</p>}
-                        <NoteMarkdown body={reader.note.body} title={title} onRead={openNote} />
+                        {reader.note.leftOut === "all_but_excerpt" ? (
+                          <p>{reader.note.body}</p>
+                        ) : (
+                          <NoteMarkdown body={reader.note.body} title={title} onRead={openNote} />
+                        )}
                         {reader.note.leftOut === "later_parts" && (
                           <p>This is the first part of a longer text.</p>
                         )}

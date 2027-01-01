@@ -189,7 +189,11 @@ export type CloudHomeLiveLevels = {
 };
 export type CloudHomeLevelsView = CloudHomeLiveLevels | CloudHomeUnavailable;
 export type CloudHomeActivityView =
-  | ({ state: "live" } & z.infer<typeof ActivityPayload>)
+  | ({
+      state: "live";
+      /** The memory also lists what the owner read in Home, and the events here leave that out. */
+      home_reads?: true;
+    } & z.infer<typeof ActivityPayload>)
   | CloudHomeUnavailable;
 /** The releases the owner has not dismissed, newest first; none when nothing qualifies. */
 export type CloudHomeWhatsNewView =
@@ -252,18 +256,32 @@ type HomeToolCall =
       };
     };
 
+/** The filters that Library's views stand for (cloud-library.ts). */
+export type LibraryFilters = {
+  types?: string[];
+  tags?: string[];
+  file_types?: string[];
+  projects?: string[];
+  filters?: Record<string, unknown>;
+};
+
 // The tools that a memory server lists, with fixed arguments. It refuses every other name.
 export type CloudViewerToolCall =
   | {
       name: "inspect_memory";
-      arguments: { operation: "graph.map"; arguments: { max_nodes: 200; max_edges: 400 } };
+      arguments:
+        | { operation: "graph.map"; arguments: { max_nodes: 200; max_edges: 400 } }
+        | {
+            operation: "schema.inspect";
+            arguments: { subject: "note-types" | "entity-types"; limit: 64 };
+          };
     }
   | {
       name: "search_memory";
-      arguments: {
+      arguments: LibraryFilters & {
         query: string;
-        limit: 20;
-        detail: "compact";
+        limit: 20 | 25;
+        detail: "compact" | "full";
         deep: false;
         more?: string;
         options: { graph_enrich: false };
@@ -271,7 +289,9 @@ export type CloudViewerToolCall =
     }
   | {
       name: "read_page";
-      arguments: { page: string; part: "text"; options: { include_raw: false } };
+      arguments:
+        | { page: string; part: "text"; options: { include_raw: false } }
+        | { page: "evermatter://map"; more?: string };
     };
 
 export type CellAnswer =
@@ -909,7 +929,31 @@ async function readCloudHomeActivity(
     },
     dependencies
   );
-  return read.state === "live" ? { state: "live", ...read.value } : read;
+  if (read.state !== "live") return read;
+  const own = await homeGrants(principal, read.value.events);
+  // What the owner reads in Home is not an app that recalls. What they save there is a save.
+  const events = read.value.events.filter(
+    ({ app_id, action }) => action !== "recalled" || !app_id || !own.has(app_id)
+  );
+  const left = events.length < read.value.events.length;
+  return { state: "live", ...read.value, events, ...(left && { home_reads: true as const }) };
+}
+
+/** Home's own logins among the apps that these events name. */
+async function homeGrants(
+  principal: CloudHomePrincipal,
+  events: readonly { app_id?: string | null }[]
+): Promise<ReadonlySet<string>> {
+  const named = [...new Set(events.flatMap(({ app_id }) => app_id ?? []))];
+  if (named.length === 0) return new Set();
+  const { rows } = await executeExomemSql`
+    SELECT oauth_grant.id FROM exomem_oauth_grants AS oauth_grant
+    JOIN exomem_oauth_clients AS client ON client.id = oauth_grant.client_id
+    WHERE oauth_grant.tenant_id = ${principal.tenantId}::uuid
+      AND client.admission_mode = 'first_party'
+      AND oauth_grant.id = ANY(${named}::uuid[])
+  `;
+  return new Set((rows as { id: string }[]).map(({ id }) => id));
 }
 
 /**
