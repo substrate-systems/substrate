@@ -1790,7 +1790,7 @@ ORDER BY since DESC;
 Follow the alarm's own runbook. An alarm that lasts hides no later one, because only the newest start counts. Some
 alarms have no sender that ends them. Leave such an alarm until its cause is gone, and then end it with one report to
 `/api/exomem/alerts/<that job's alert capability>`. The body holds `"schema_version":1`, the same `job` and `alert`,
-`"active":false`, and as `transition_id` 64 new random hexadecimal digits, which the `X-Exomem-Alert-Transition` header repeats.
+`"active":false`, and as `transition_id` 64 new random lowercase hexadecimal digits, which the `X-Exomem-Alert-Transition` header repeats.
 
 The email proof starts a sign-in the way a person does, and checks that the
 email arrives. Every 30 minutes it requests a start for
