@@ -43,7 +43,7 @@ export const rowsBody = (
     id,
     ...chosen(view, about.fields),
     ...(sort && { sort }),
-    columns: columnsOf(about, view.columns).map(({ name }) => name),
+    columns: columnsOf(about, of, view.columns).map(({ name }) => name),
     limit: view.size,
   };
 };
@@ -66,8 +66,8 @@ export function TablePlaceholder({ first }: { first?: boolean }) {
 /** As many as one question to the memory names, the one of the name among them. */
 const MOST_COLUMNS = 63;
 
-function Columns({ about, view, show }: { about: About; view: CollectionView; show: Show }) {
-  const [name, ...rest] = columnsOf(about, view.columns);
+function Columns({ of, about, view, show }: Omit<TableProps, "id" | "heading">) {
+  const [name, ...rest] = columnsOf(about, of, view.columns);
   const shown = rest.map((field) => field.name);
   return (
     <Drop label="Columns" className={styles.link}>
@@ -147,7 +147,7 @@ function Table({ of, id, about, view, show, heading }: TableProps) {
     // Only the moment of the change reads the first page again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [changed]);
-  const columns = columnsOf(about, view.columns);
+  const columns = columnsOf(about, of, view.columns);
   const order = orderOf(about, of, view);
   const page = read.state === "live" ? read.value : null;
   const first = mark?.first ?? 0;
@@ -168,7 +168,7 @@ function Table({ of, id, about, view, show, heading }: TableProps) {
           {page ? itemsWord(page.total) : ""}
           {changed && ". The collection changed, so the table began again."}
         </span>
-        <Columns about={about} view={view} show={show} />
+        <Columns of={of} about={about} view={view} show={show} />
       </div>
       {read.state === "loading" || old ? (
         <>

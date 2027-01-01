@@ -14,7 +14,7 @@ The browser SHALL name only a collection's id, fields, a row's id and listed ope
 
 A collection SHALL open with the columns that its own fields give. A person SHALL be able to sort it, filter it, choose its days and its columns, and go through its pages.
 The memory server SHALL sort and filter all rows, and not only those on screen.
-Until a person chooses an order, a collection SHALL open with the newest day of its first date first, or by name where it has no date, and a plan by name. The table SHALL show which column orders it.
+Until a person chooses an order, a collection SHALL open with the newest day of its first date first, or by name where it has no date, and a plan by name. Until a person chooses the columns, that day SHALL stand directly after the name. The table SHALL mark the column that orders it when that column is in the table.
 
 #### Scenario: The memory needs too long for an order that nobody chose
 

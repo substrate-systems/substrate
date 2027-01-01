@@ -158,13 +158,25 @@ export function nameOf({ fields, key }: Pick<CollectionFields, "fields" | "key">
   );
 }
 
-/** The columns that a table opens with: the name, then up to five that fit on one line. */
+/** The day that a collection is in order of. The days of a plan's items are not one such day. */
+const dayOf = ({ fields }: Pick<CollectionFields, "fields">, of: "collections" | "plans") =>
+  of === "collections" ? fields.find(isDate) : undefined;
+
+/**
+ * The columns that a table opens with: the name, its day, which also a phone then shows, and as
+ * many others as fit on one line.
+ */
 export function columnsOf(
   about: Pick<CollectionFields, "fields" | "key">,
+  of: "collections" | "plans",
   chosen: string[] | null
 ): Field[] {
   const name = nameOf(about);
-  const rest = about.fields.filter((field) => field !== name);
+  const day = chosen ? undefined : dayOf(about, of);
+  const rest = [
+    ...(day ? [day] : []),
+    ...about.fields.filter((field) => field !== name && field !== day),
+  ];
   const others = chosen
     ? rest.filter((field) => chosen.includes(field.name))
     : rest.filter(({ type }) => type !== "array" && type !== "object").slice(0, 5);
@@ -178,7 +190,7 @@ export function orderOf(
   { sort }: Pick<CollectionView, "sort">
 ): Sort | null {
   if (sort !== undefined) return sort;
-  const day = of === "collections" ? about.fields.find(isDate) : undefined;
+  const day = dayOf(about, of);
   if (day) return { field: day.name, descending: true };
   const name = nameOf(about);
   return name && isText(name) ? { field: name.name, descending: false } : null;

@@ -54,6 +54,17 @@ it("a table opens with the newest day first, else by name, until a person choose
   const first = { field: "flown_at", descending: true };
   const byName = { field: "title", descending: false };
   assert.deepEqual(orderOf(about, "collections", {}), first);
+  const wide = {
+    fields: ["title", "author", "maker"]
+      .map((name) => field(name, "string"))
+      .concat(about.fields[1]),
+    key: [],
+  };
+  const columns = (of: "collections" | "plans", chosen: string[] | null = null) =>
+    columnsOf(wide, of, chosen).map(({ name }) => name);
+  assert.deepEqual(columns("collections"), ["title", "flown_at", "author", "maker"]);
+  assert.deepEqual(columns("collections", ["author", "flown_at"]), ["title", "author", "flown_at"]);
+  assert.deepEqual(columns("plans"), ["title", "author", "maker", "flown_at"]);
   // The days of a plan's items are not one day on which something happened.
   assert.deepEqual(orderOf(about, "plans", {}), byName);
   assert.deepEqual(
@@ -84,14 +95,14 @@ it("a collection with unknown fields gets a name and a few columns", () => {
   assert.equal(nameOf({ fields: [field("x", "number")], key: [] })?.name, "x");
   const about = { fields, key: ["when", "maker"] };
   assert.deepEqual(
-    columnsOf(about, null).map(({ name }) => name),
+    columnsOf(about, "collections", null).map(({ name }) => name),
     ["maker", "when", "a", "b", "c", "d"]
   );
   assert.deepEqual(
-    columnsOf(about, ["parts"]).map(({ name }) => name),
+    columnsOf(about, "collections", ["parts"]).map(({ name }) => name),
     ["maker", "parts"]
   );
-  assert.deepEqual(columnsOf({ fields: [], key: [] }, null), []);
+  assert.deepEqual(columnsOf({ fields: [], key: [] }, "collections", null), []);
 });
 
 it("the first group is a field with a few values, then a date, then nothing", () => {
