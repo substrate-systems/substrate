@@ -9,6 +9,8 @@ export type FakeCollection = {
   plan?: boolean;
   /** Kept in files: the typed question about groups is refused, as the real server does. */
   inFiles?: boolean;
+  /** So many rows that an order takes too long, and a filtered count needs the longer limit. */
+  slow?: boolean;
   key?: string[];
   fields: Record<string, { type: string; unit?: string }>;
   /** Each with the id that names it. */
@@ -22,8 +24,9 @@ export type FakeCollection = {
 type Filter = { column: string; op: string; value?: unknown };
 type Typed = {
   where?: { all: { field: string; op: string; value?: unknown }[] };
+  execution_profile?: string;
   group_by: { field: string; bucket?: string; from?: string; to?: string }[];
-  aggregates: { measured: { op: string; field?: string } };
+  aggregates: { home_measured: { op: string; field?: string } };
   page: { limit: number; after?: string };
 };
 type Options = {
@@ -108,7 +111,8 @@ export function queryCollections(all: FakeCollection[], plans: boolean, args: Va
 
   if (options.query) {
     if (found.inFiles) return refusal("QUERY_UNAVAILABLE");
-    const { where, group_by, aggregates, page } = options.query;
+    const { where, group_by, aggregates, page, execution_profile } = options.query;
+    if (found.slow && where && execution_profile !== "analytics") return refusal("QUERY_TIMEOUT");
     const [{ field, bucket, from: first, to: last }] = group_by;
     for (const { field: column, op, value } of where?.all ?? []) {
       const { type } = found.fields[column] ?? { type: "" };
@@ -128,13 +132,13 @@ export function queryCollections(all: FakeCollection[], plans: boolean, args: Va
     const groups = grouped(rows, field, bucket)
       .map(([value, of]) => ({
         ...(value !== undefined && { [field]: value }),
-        rows: of.length,
-        measured: measure(of, aggregates.measured.op, aggregates.measured.field),
+        home_rows: of.length,
+        home_measured: measure(of, aggregates.home_measured.op, aggregates.home_measured.field),
       }))
       .sort((a, b) =>
         bucket
           ? String((a as Values)[field]).localeCompare(String((b as Values)[field]))
-          : (b.measured ?? 0) - (a.measured ?? 0)
+          : (b.home_measured ?? 0) - (a.home_measured ?? 0)
       );
     const begin = Number(page.after ?? 0);
     const answer = { flagged_rows: undated, flagged_scope: "collection" };
@@ -143,7 +147,7 @@ export function queryCollections(all: FakeCollection[], plans: boolean, args: Va
       const more = begin + 25 < rows.length;
       return {
         ...answer,
-        groups: groups.map((group) => ({ ...group, combined: { count: group.rows } })),
+        groups: groups.map((group) => ({ ...group, combined: { count: group.home_rows } })),
         combined: { count: rows.length },
         has_more: more,
         next_cursor: more ? String(begin + 25) : null,
@@ -180,6 +184,7 @@ export function queryCollections(all: FakeCollection[], plans: boolean, args: Va
   }
   const sort = args.sort_by as string | undefined;
   if (sort && !known.has(sort)) return refusal("INVALID_RECORD_QUERY_FIELD");
+  if (sort && found.slow) return refusal("QUERY_TIMEOUT");
   if (sort)
     rows = [...rows].sort(
       (a, b) =>

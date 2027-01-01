@@ -195,22 +195,27 @@ export type CollectionRows = z.infer<typeof RowsAnswer>;
 
 const Scalar = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 const Measured = z.number().nullish();
+/** What a typed answer calls its two numbers. It refuses a name that the field has already. */
+const ROWS = "home_rows";
+const MEASURED = "home_measured";
 const typedGroupsAnswer = (by: string) =>
   z
     .object({
       groups: z
         .array(z.record(z.string(), z.unknown()))
         .max(MOST_GROUPS)
-        .transform((groups) =>
-          groups.flatMap((group) => {
+        .transform((groups) => ({
+          sent: groups.length,
+          read: groups.flatMap((group) => {
             // A group of the rows without the field does not name it at all.
             const value = Scalar.safeParse(group[by] ?? null);
-            const number = Measured.safeParse(group.measured);
-            return value.success && number.success && typeof group.rows === "number"
-              ? [{ value: value.data, rows: group.rows, measured: number.data ?? null }]
+            const number = Measured.safeParse(group[MEASURED]);
+            const rows = group[ROWS];
+            return value.success && number.success && typeof rows === "number"
+              ? [{ value: value.data, rows, measured: number.data ?? null }]
               : [];
-          })
-        ),
+          }),
+        })),
       has_more: z.boolean(),
       next_cursor: z.string().nullish(),
       combined: z.unknown().optional(),
@@ -220,10 +225,13 @@ const typedGroupsAnswer = (by: string) =>
       // With a filter the server gives every group at once, and its cursor leads through the rows.
       const whole = answer.combined !== undefined && answer.combined !== null;
       return {
-        groups: answer.groups,
+        groups: answer.groups.read,
         continuation: whole ? null : answer.next_cursor || null,
-        // The server's own ceiling, past which no question gives the other groups.
-        cut: !whole && answer.has_more && !answer.next_cursor,
+        // The server's own ceiling, past which no question gives the other groups, or a group that
+        // Home cannot read: a chart of the rest would be wrong.
+        cut:
+          (!whole && answer.has_more && !answer.next_cursor) ||
+          answer.groups.read.length < answer.groups.sent,
         /** Rows of the whole collection whose day no step can hold, whatever the filter. */
         undated: answer.flagged_rows ?? 0,
       };
@@ -235,17 +243,20 @@ const PlainGroupsAnswer = z
       truncated: z.boolean(),
     }),
   })
-  .transform(({ aggregate }) => ({
-    groups: aggregate.groups.flatMap(({ value, count }) => {
+  .transform(({ aggregate }) => {
+    const groups = aggregate.groups.flatMap(({ value, count }) => {
       const scalar = Scalar.safeParse(value ?? null);
       return scalar.success
         ? [{ value: scalar.data, rows: count, measured: count as number | null }]
         : [];
-    }),
-    continuation: null as string | null,
-    cut: aggregate.truncated,
-    undated: 0,
-  }));
+    });
+    return {
+      groups,
+      continuation: null as string | null,
+      cut: aggregate.truncated || groups.length < aggregate.groups.length,
+      undated: 0,
+    };
+  });
 export type CollectionGroups = z.infer<typeof PlainGroupsAnswer>;
 
 const NumberAnswer = z
@@ -417,12 +428,12 @@ function typedGroups(body: z.infer<typeof GroupsBody>) {
       },
     ],
     aggregates: {
-      rows: { op: "count" },
-      measured: measure.op === "count" ? { op: "count" } : measure,
+      [ROWS]: { op: "count" },
+      [MEASURED]: measure.op === "count" ? { op: "count" } : measure,
     },
     order_by: by.bucket
       ? [{ field: by.field, direction: "asc" }]
-      : [{ field: "measured", direction: "desc" }],
+      : [{ field: MEASURED, direction: "desc" }],
     // With a filter all groups come at once, and the page would hold rows that nobody reads.
     page: {
       limit: where.length > 0 ? 1 : MOST,

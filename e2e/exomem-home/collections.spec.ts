@@ -385,3 +385,17 @@ test("a filter that the collection does not have says so, and leads back to all"
   await page.getByRole("button", { name: "Show all items" }).click();
   await expect(page.getByText("1 to 25 of 64")).toBeVisible();
 });
+
+test("a very large collection still counts, and a too slow order leads back", async ({ page }) => {
+  await open(page, [{ ...KITES, slow: true }]);
+  await page.goto(`${at("collections", KITES)}#sort=-name`);
+  await expect(page.getByText(/needs too long for this order or these filters/)).toBeVisible();
+  await page.getByRole("button", { name: "Show all items" }).click();
+  await expect(page.getByText("1 to 25 of 64")).toBeVisible();
+  await page.getByLabel("Find by name").fill("Kite 1");
+  await page.getByLabel("Find by name").press("Enter");
+  await page.getByRole("button", { name: "Chart", exact: true }).click();
+  await page.getByLabel("How to group it").selectOption("maker");
+  await expect(page.getByRole("button", { name: /^Ada Example: \d+\./ })).toBeVisible();
+  await expect(page.getByText(/needs too long/)).toHaveCount(0);
+});

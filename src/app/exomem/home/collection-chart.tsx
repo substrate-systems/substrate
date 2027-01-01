@@ -336,7 +336,7 @@ function OneNumber({
           ? total === 1
             ? "item"
             : "items"
-          : `${measureWord(measure)}, from ${itemsWord(held)}${held < total ? ` of ${count(total)} that hold a number` : ""}`}
+          : `${measureWord(measure)}, from ${held < total ? `the ${count(held)} of ${itemsWord(total)} that ${held === 1 ? "holds" : "hold"} a number` : itemsWord(held)}`}
       </span>
     </div>
   );

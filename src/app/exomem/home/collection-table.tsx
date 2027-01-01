@@ -172,9 +172,13 @@ function Table({ of, id, about, view, show, heading }: TableProps) {
         </>
       ) : read.state === "refused" && read.why === "absent" ? (
         <p className={library.empty}>This could not be found in your memory.</p>
-      ) : read.state === "refused" && read.why === "no_field" ? (
+      ) : read.state === "refused" &&
+        (read.why === "no_field" ||
+          (read.why === "too_long" && (narrowed || Boolean(view.sort)))) ? (
         <p className={library.empty}>
-          These filters or this order name something that is not here.{" "}
+          {read.why === "no_field"
+            ? "These filters or this order name something that is not here."
+            : "Your memory needs too long for this order or these filters."}{" "}
           <button
             type="button"
             className={styles.link}

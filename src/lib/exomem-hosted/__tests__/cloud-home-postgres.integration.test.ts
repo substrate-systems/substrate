@@ -2314,9 +2314,9 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         { by: { field: "maker" }, measure: { op: "sum", field: "price" } },
         {
           groups: [
-            { maker: "Ada", rows: 2, measured: 8.5 },
+            { maker: "Ada", home_rows: 2, home_measured: 8.5 },
             // Without the field at all, as the server writes a row that does not have it.
-            { rows: 1, measured: null },
+            { home_rows: 1, home_measured: null },
           ],
           has_more: true,
           next_cursor: "on",
@@ -2325,8 +2325,8 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.deepEqual(ranked.query, {
         version: 1,
         group_by: [{ field: "maker" }],
-        aggregates: { rows: count, measured: { op: "sum", field: "price" } },
-        order_by: [{ field: "measured", direction: "desc" }],
+        aggregates: { home_rows: count, home_measured: { op: "sum", field: "price" } },
+        order_by: [{ field: "home_measured", direction: "desc" }],
         page: { limit: 200 },
       });
       assert.deepEqual(ranked.body.value, {
@@ -2348,7 +2348,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
           filters: [{ field: "maker", op: "eq", value: "Ada" }],
         },
         {
-          groups: [{ flown_at: "2026-02-01", rows: 420, measured: 420, combined }],
+          groups: [{ flown_at: "2026-02-01", home_rows: 420, home_measured: 420, combined }],
           combined,
           has_more: true,
           next_cursor: "rows",
@@ -2366,10 +2366,17 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         version: 1,
         where: { all: [{ field: "maker", op: "eq", value: "Ada" }] },
         group_by: [{ field: "flown_at", bucket: "month", from: "2026-01-01", to: "2026-03-31" }],
-        aggregates: { rows: count, measured: count },
+        aggregates: { home_rows: count, home_measured: count },
         order_by: [{ field: "flown_at", direction: "asc" }],
         page: { limit: 1 },
       });
+      // A group that Home cannot read is not left out without a word.
+      const odd = [{ maker: ["Ada"], home_rows: 1, home_measured: 1 }];
+      const part = await typed(
+        { by: { field: "maker" }, measure: count },
+        { groups: odd, has_more: false }
+      );
+      assert.equal((part.body.value as { cut: boolean }).cut, true);
       const long = { by: { field: "maker" }, measure: count, long: true };
       const { query } = (await typed(long)) as { query: { execution_profile?: string } };
       assert.equal(query.execution_profile, "analytics");
