@@ -2897,6 +2897,11 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
     it("opens one page with what it is, and no vault path", async () => {
       const alice = await owner();
       const body = { ref: "abcdefg.hjkm" };
+      for (const code of ["REFERENCE_NOT_FOUND", "NOT_FOUND"]) {
+        const gone = await read(alice, "page", body, { error: { code } });
+        assert.deepEqual([gone.status, gone.body.state, gone.body.value], [200, "live", null]);
+      }
+      assert.equal((await read(alice, "page", body, { error: { code: "BUSY" } })).status, 503);
       const page = await read(alice, "page", body, {
         path: "Private/path.md",
         title: "Ada Example",

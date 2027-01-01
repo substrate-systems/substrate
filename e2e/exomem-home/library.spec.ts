@@ -451,6 +451,10 @@ test("an empty memory and a failed read are not the same", async ({ page }) => {
   await setCell(owner, { library: LIBRARY });
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("link", { name: "Insights 31" })).toBeVisible();
+  // A page that was deleted is neither: to try again would not bring it back.
+  await page.goto("/exomem/home/page/00000000-0000-4000-8000-000000000000");
+  await expect(page.getByText("This page could not be found in your memory.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
 });
 
 test("Home asks nothing of Library before it is opened", async ({ page }) => {

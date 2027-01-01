@@ -150,6 +150,11 @@ A page that the memory names only by its path SHALL stand in a list without a li
 Its text SHALL be shown without running scripts or loading remote pictures. It SHALL say when it is only a part or an excerpt.
 The route SHALL read only a memory address, a short id or a path, and SHALL refuse every other address.
 
+#### Scenario: A page is gone
+
+- **WHEN** a person opens the address of a page that the memory no longer has
+- **THEN** Home says that it could not be found, and does not offer another try
+
 #### Scenario: A page links to another page of the memory
 
 - **WHEN** the person presses that link

@@ -331,6 +331,8 @@ export function handleCloudLibraryRequest(
           arguments: { page: body.ref, part: "text", options: { include_raw: false } },
         }),
         answer: LibraryPageAnswer,
+        // A page that was deleted, or moved out of the memory.
+        absent: () => null,
       },
       dependencies
     );
