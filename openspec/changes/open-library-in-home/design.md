@@ -65,6 +65,7 @@ The rest of this section is about lists from the server's search. One question t
 When one day alone holds more than 100 pages, no question reaches the rest of that day. The list says so and goes on with the day before.
 A search has no order by day, so it ends at 100 matches and says that a narrower phrase finds more.
 A list ends when the server says that there are no more. When it ends below the memory's own count, or when a full answer does not say whether there are more, the list does not pass for complete.
+A list of one kind ends at the count, so it cannot know of a page in the folder that the count leaves out.
 A page without a date stands last, and a question by day never gives it. A list with a count then says that more is saved; a list without one, such as a project's, cannot know.
 A topic's view goes on by its own mark until it ends. It is incomplete when its state is not `ready`. When it says that it is `stale`, it can lack what was saved last, and the list says that.
 The marks of an incomplete answer to a search are those of the viewer's search. A list never says that it is complete when one of them is present.
