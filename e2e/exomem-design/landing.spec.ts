@@ -12,6 +12,7 @@ const HEADINGS = [
   "A year of small things, there when you ask",
   "Keep anything. Name it yourself.",
   "What it does for you",
+  "It remembers the music you love. And why.",
   "It sees what belongs together",
   "Three steps, then just talk",
   "We run it. You own it.",

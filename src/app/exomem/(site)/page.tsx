@@ -23,6 +23,7 @@ import { End } from "../landing/End";
 import { Footer } from "../landing/Footer";
 import { Graph } from "../landing/Graph";
 import { Hero } from "../landing/Hero";
+import { MusicWords } from "../landing/MusicWords";
 import { proofFigures } from "../landing/proof";
 import recallBenchmarks from "../landing/recall-benchmarks.json";
 import { Reveal } from "../landing/Reveal";
@@ -143,6 +144,7 @@ export default function ExomemPage() {
         <div id="how-it-works" />
         <div id="lp-true" />
         <Does />
+        <MusicWords />
         <Graph />
         <div id="lp-doors" />
         <section id="start" className={closing.start}>
