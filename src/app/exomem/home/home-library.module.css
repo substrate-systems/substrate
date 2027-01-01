@@ -801,6 +801,14 @@ section:first-of-type > .day {
   font-size: 13.5px;
 }
 
+.article .original {
+  white-space: pre-wrap;
+}
+
+.article summary {
+  cursor: pointer;
+}
+
 .article table {
   display: block;
   overflow-x: auto;

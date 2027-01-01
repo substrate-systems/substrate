@@ -312,4 +312,21 @@ describe("theme saves follow the current account and latest intent", () => {
       browser.restore();
     }
   });
+  it("says in our words that a save got no answer", async (context) => {
+    const browser = themeBrowser();
+    try {
+      accountCookie("account-d", "light");
+      applyExomemTheme(browser.root);
+      context.mock.method(globalThis, "fetch", async () => {
+        throw new TypeError("Failed to fetch");
+      });
+      assert.equal(await setExomemThemeChoice(browser.root, "dark"), false);
+      assert.deepEqual(exomemThemeSaveState(), {
+        status: "failed",
+        error: "The theme was not saved.",
+      });
+    } finally {
+      browser.restore();
+    }
+  });
 });

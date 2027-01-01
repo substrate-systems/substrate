@@ -18,6 +18,9 @@
 - [x] 2.3 The revision from the same commission (board B2): one short title per change that opens its sentence, older days folded into a count; a note served without a title shows its sentence. Inspected against the B2 board at desktop and phone, light and dark.
   - Evidence: CI production builds of `main` (55e1c7bc) and of the revision (ac045e1c, merged in #371), served by the Home end-to-end stand-ins with a disposable PostgreSQL 16, rendered in Chromium at 1440 and 390 px in both colour schemes: 9 titled notes over two days, a title opened under its row, 31 notes with "22 more · 12 – 21 Nov" folded, and the same notes without titles, each sentence standing in its row. Design source: `docs/exomem-design/reference/boards/whats-new-b/B2.dc.html`.
 
+- [ ] 2.4 Notes under their groups, with the small fixes folded; the reader of the monthly email accepts schema 3 of the notes file. Inspected at desktop and phone widths, light and dark, with and without groups.
+- [ ] 2.5 Remove the view by day with its scenario once every cell serves groups. The email's reader keeps schema 2, because stored months are read again.
+
 ## 3. Acceptance
 
 - [ ] 3.1 On a real Cloud cell after a rollout that carries a note, Home shows the note; after "Got it" and a reload it does not.

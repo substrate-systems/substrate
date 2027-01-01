@@ -22,7 +22,7 @@ const MISTYPED: Partial<Record<string, string>> = {
 
 /** The longest address, and the letters before its @, that the server takes (access.ts). */
 const LONGEST = 254;
-const NAME = /^[\w.!#$%*+/=?^{|}~-]+$/;
+const NAME = /^[\w.!#$%&'*+/=?^{|}~-]+$/;
 /**
  * One part of a domain, as a browser's email field takes it. Letters outside a-z are welcome: some
  * browsers show them to the page as they are, others in their xn-- form.

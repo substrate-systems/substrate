@@ -38,14 +38,22 @@ test("Home saves pasted text on the signed-in owner's cell and confirms reuse", 
   const otherCell = await request.get(cellControl(other.tenantId));
   expect((await ownCell.json()).pasteCalls).toEqual([text, text]);
   expect((await otherCell.json()).pasteCalls).toBeUndefined();
-  const warning = "Removed a card number before saving.";
+  const removed = "Removed a card number from the text before saving.";
+  const warning = `${removed} Tell the person; the kept text shows where it was.`;
+  // What the writer notes for an assistant stays off the page.
+  const registered = "NEW_SOURCE_KIND: registered 'pasted-text'. Edit the file to rename it.";
   await request.post(cellControl(owner.tenantId), {
-    data: { pasteWarnings: [warning], pasteWarningCount: 3 },
+    data: { pasteWarnings: [warning, registered], pasteWarningCount: 3 },
   });
   await paste.fill("A new passage.");
   await dialog.getByRole("button", { name: "Save text" }).click();
-  await dialog.getByText("Save warnings (3, 2 unavailable)", { exact: true }).click();
-  await expect(dialog.getByText(warning, { exact: true })).toBeVisible();
+  await expect(
+    dialog.getByText(`${removed} The kept text shows where it was.`, { exact: true })
+  ).toBeVisible();
+  await expect(
+    dialog.getByText("Check the saved text: some of it may have been taken out.")
+  ).toBeVisible();
+  await expect(dialog.getByText("NEW_SOURCE_KIND")).toHaveCount(0);
 });
 
 test("the paste route rejects another tenant, failed CSRF, links and oversized text before the cell", async ({

@@ -3,10 +3,18 @@
 import { Component, createRef, type ReactNode } from "react";
 import { continueFrom } from "../landing/continue-from";
 import type { HomePage } from "./home-frame";
+import { behindHash } from "./library-name";
 import styles from "./home-frame.module.css";
 
 /** Left to right, as in the bar and the menu: a move sideways goes the way that they stand. */
-const ORDER: readonly HomePage[] = ["overview", "library", "apps", "settings"];
+const ORDER: readonly HomePage[] = [
+  "overview",
+  "library",
+  "collections",
+  "plans",
+  "apps",
+  "settings",
+];
 
 const GROW = { duration: 540, easing: "cubic-bezier(.22, .9, .24, 1)" };
 const RISES = {
@@ -91,9 +99,12 @@ export class HomeMove extends Component<Props> {
   private travelled: { drawn: boolean } | null = null;
   /** What the router keeps with this place in the history. */
   private entry: unknown = null;
+  /** The frame in which a new part's title is looked for. */
+  private looks = 0;
 
   componentDidMount() {
     document.addEventListener("click", this.pressed, { capture: true });
+    document.addEventListener("keydown", this.typed, { capture: true });
     // Before the router's own listener, after which the new page is there.
     window.addEventListener("popstate", this.travel, { capture: true });
     window.addEventListener("hashchange", this.jumped);
@@ -102,13 +113,29 @@ export class HomeMove extends Component<Props> {
 
   componentWillUnmount() {
     document.removeEventListener("click", this.pressed, { capture: true });
+    document.removeEventListener("keydown", this.typed, { capture: true });
     window.removeEventListener("popstate", this.travel, { capture: true });
     window.removeEventListener("hashchange", this.jumped);
+    this.goesOn();
     this.stop();
   }
 
+  /** Whoever goes on before the title is there keeps the focus where they put it. */
+  private readonly goesOn = () => cancelAnimationFrame(this.looks);
+
+  /**
+   * Shift, Control or Alt alone moves nobody on: it also silences a screen reader. A field that a
+   * browser fills in can send a plain event, without a key.
+   */
+  private readonly typed = (event: KeyboardEvent) => {
+    if (event.key && !event.getModifierState(event.key)) this.goesOn();
+  };
+
   private readonly pressed = (event: MouseEvent) => {
+    this.goesOn();
     this.fromBar = Boolean((event.target as Element).closest?.("[data-home-bar]"));
+    // A link pressed before Back has shown its page goes on as a link.
+    if ((event.target as Element).closest?.("a[href]")) this.travelled = null;
     this.entry = window.history.state;
   };
 
@@ -122,6 +149,7 @@ export class HomeMove extends Component<Props> {
   };
 
   private readonly travel = (event: PopStateEvent) => {
+    this.goesOn();
     this.fromBar = false;
     // A jump on the page itself is no way back to another one.
     if (window.location.pathname === this.props.path) return;
@@ -150,14 +178,14 @@ export class HomeMove extends Component<Props> {
 
   componentDidUpdate(before: Props, _state: unknown, left: Left | null) {
     const { page, path } = this.props;
+    if (before.page === page && before.path === path) return;
+    this.entry = window.history.state ?? this.entry;
     if (before.page === page) {
-      if (before.path === path) return;
       // One part of Library to another: the title is read out, and the keyboard goes on there.
       if (!this.travelled) {
         // The router looks for what the "#" names, finds nothing and leaves the page where it was.
         window.scrollTo({ top: 0, behavior: "instant" });
-        // A page with a name behind its "#" draws its title a moment later.
-        requestAnimationFrame(() => this.place.current && this.moveFocus(null));
+        this.focusTitle();
       }
       this.travelled = null;
       return;
@@ -174,12 +202,24 @@ export class HomeMove extends Component<Props> {
   }
 
   /**
+   * A page with a name behind its "#" draws nothing until the address stands in the browser, which
+   * can take some frames where the device is busy. So its title is waited for, about a second long.
+   */
+  private focusTitle(frames = 60) {
+    this.goesOn();
+    this.looks = requestAnimationFrame(() => {
+      if (frames > 0 && !this.place.current!.querySelector("h1")) this.focusTitle(frames - 1);
+      else this.moveFocus(null);
+    });
+  }
+
+  /**
    * The keyboard goes on at the part that the address names, or else at the new page's title, and
    * after a return at the tile it left. A part in a pane takes the focus as the pane opens.
    */
   private moveFocus(from: HomePage | null) {
     const place = this.place.current!;
-    const named = document.getElementById(window.location.hash.slice(1));
+    const named = document.getElementById(behindHash());
     if (named?.closest("dialog")) return;
     if (named && !named.hidden)
       return continueFrom(named.querySelector<HTMLElement>("h2") ?? named);

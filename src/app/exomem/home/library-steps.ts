@@ -30,13 +30,24 @@ const dayOf = (hit?: Hit): string | null =>
 const dayBefore = (day: string): string =>
   new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 
+type List = {
+  query: string;
+  total: number | null;
+  /**
+   * For a list that the memory cannot ask for by itself: the answer also holds other pages, which
+   * the list leaves out.
+   */
+  keep?: (hit: Hit) => boolean;
+};
+
 /** What one answer shows, and where the list goes on. */
 export function turned(
   step: Step,
   { hits: given, continuation, cutOff, partial }: LibraryPages,
-  { query, total }: { query: string; total: number | null }
+  { query, total, keep }: List
 ): Turned {
-  const hits = given.filter(({ ref }) => !step.shown?.refs.includes(ref));
+  const fresh = given.filter(({ ref }) => !step.shown?.refs.includes(ref));
+  const hits = keep ? fresh.filter(keep) : fresh;
   const before = step.before === null ? null : step.before + hits.length;
   const from = step.from ?? dayOf(given[0]);
   const last = dayOf(given.at(-1));
@@ -44,7 +55,7 @@ export function turned(
     day: last,
     refs: [
       ...(step.shown?.day === last ? step.shown.refs : []),
-      ...hits.filter((hit) => dayOf(hit) === last).map(({ ref }) => ref),
+      ...fresh.filter((hit) => dayOf(hit) === last).map(({ ref }) => ref),
     ],
   };
   const on = (next: Omit<Step, "before" | "shown">): Turned => ({
@@ -55,6 +66,8 @@ export function turned(
     skip: hits.length === 0 && !partial,
   });
   const end = (lacks: Turned["lacks"]): Turned => ({ hits, next: null, lacks, skip: false });
+  // The rest of the answers hold only other pages, so nobody waits for them.
+  if (keep && total !== null && !query && before !== null && before >= total) return end(null);
   if (continuation) return on({ continuation, ...(step.until && { until: step.until }), from });
   if (!cutOff)
     return end(total !== null && !query && before !== null && before < total ? "rest" : null);
@@ -69,4 +82,28 @@ export function turned(
       skip: false,
     };
   return on({ until: last, from: null });
+}
+
+const questionOf = ({ continuation, until }: Step) => JSON.stringify([continuation, until]);
+
+/**
+ * The page of a list that begins at a step: past every answer that shows nothing of it, as far as
+ * the answers are here. `page` is null where the next answer still has to be read.
+ */
+export function pageFrom(
+  step: Step,
+  answerOf: (step: Step) => LibraryPages | null,
+  list: List
+): { step: Step; page: Turned | null } {
+  const passed = new Set<string>();
+  for (let at = step; ; ) {
+    const answer = answerOf(at);
+    const page = answer && turned(at, answer, list);
+    if (!page?.skip || !page.next) return { step: at, page };
+    passed.add(questionOf(at));
+    // A memory that leads back to an answer of before would keep the browser here for good.
+    if (passed.has(questionOf(page.next)))
+      return { step: at, page: { ...page, next: null, lacks: "rest", skip: false } };
+    at = page.next;
+  }
 }

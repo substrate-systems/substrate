@@ -72,6 +72,7 @@ type HomeOptions = {
   accessLogOffered?: boolean;
   viewerOffered?: boolean;
   libraryOffered?: boolean;
+  collectionsOffered?: boolean;
 };
 
 const HomeContext = createContext<ReturnType<typeof useHomeWork> | null>(null);
@@ -106,7 +107,11 @@ export function HomeProvider({ children, ...options }: HomeOptions & { children:
   );
   useEffect(() => {
     // A new sign-in needs a fresh server gate and a fresh copy of every owner-scoped view.
-    if (accountChanged) window.location.reload();
+    if (!accountChanged) return;
+    // What the account before this one searched and filtered stands behind the "#".
+    if (window.location.hash)
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+    window.location.reload();
   }, [accountChanged]);
   if (accountChanged) return null;
   return (
@@ -230,6 +235,16 @@ function useHomeWork({
   });
   const [storageOpen, setStorageOpen] = useState(false);
   const [library] = useState(() => new LibraryStore());
+  // A name, a filter and a searched word stand behind the "#", and go with what was read.
+  useEffect(
+    () =>
+      library.subscribe(() => {
+        if (!library.lost || !window.location.hash) return;
+        window.history.replaceState(window.history.state, "", window.location.pathname);
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      }),
+    [library]
+  );
   const actions = useHomeActions(reads, goToSignIn);
   /** The app that Apps shows. It stays the same one when the owner comes back to the page. */
   const [shownApp, showApp] = useState<string | null>(null);
@@ -315,7 +330,7 @@ function HomeSession({ children, ...session }: Session & { children: ReactNode }
           <HomeWeb
             live={live && home.liveView}
             lost={inHome && lostAt !== null}
-            reading={page === "library"}
+            reading={page === "library" || page === "collections" || page === "plans"}
             activity={
               pulse
                 ? {
@@ -329,6 +344,7 @@ function HomeSession({ children, ...session }: Session & { children: ReactNode }
           <HomeFrame
             page={reachable}
             libraryOffered={home.libraryOffered}
+            collectionsOffered={home.collectionsOffered}
             live={live}
             activityKey={pulse ? activityEventKey(pulse) : undefined}
             news={news && { unread: news.unread, onOpen: news.onOpen }}

@@ -42,6 +42,8 @@ async function signOut(answer: () => Promise<Response>) {
     self: dom.window,
     document: dom.window.document,
     HTMLElement: dom.window.HTMLElement,
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => undefined,
     IS_REACT_ACT_ENVIRONMENT: true,
     fetch: async (url: string) =>
       String(url).endsWith("/recovery/sign-out") ? answer() : refusal(503, "UNAVAILABLE")(),

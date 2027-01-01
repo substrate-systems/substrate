@@ -33,6 +33,39 @@ Home SHALL show each note as its short title, which opens its sentence. A note s
 - **WHEN** the cell serves notes as sentences only
 - **THEN** Home shows each sentence in place of a title
 
+### Requirement: A long list of changes stays short
+
+When a shown note names a group, Home SHALL show the newest four changes open and every other change behind one row for its group, closed at first, with the number of changes in it. Home SHALL show up to six changes open without rows for their groups. Notes in the group `fix` SHALL stand behind one row, "Smaller fixes", after the groups; where the shown notes are all fixes, the same numbers of them SHALL show open. Each change SHALL show in one place only.
+
+#### Scenario: More changes than fit at a glance
+
+- **WHEN** the releases to show hold six notes in `find`, then one in `lists` and two in `fix`
+- **THEN** the pane shows the first four notes, the rows "Finding things" with 2 and "Lists and plans" with 1, and the row "Smaller fixes" with 2 last
+
+#### Scenario: A few changes
+
+- **WHEN** the releases to show hold three notes in `find`, three in `save` and one in `fix`
+- **THEN** the pane shows the six changes and the row "Smaller fixes" with 1
+
+#### Scenario: Only small fixes
+
+- **WHEN** the releases to show hold one note, in `fix`
+- **THEN** the pane shows that note open and no row
+
+#### Scenario: Cell image without groups
+
+- **WHEN** the cell serves notes without groups
+- **THEN** Home shows the notes of the newest two release days and one row for the older days, with their number and dates
+
+### Requirement: The groups have fixed names and a fixed order
+
+The rows SHALL be, in this order: "Finding things" (`find`), "Saving and editing" (`save`), "Lists and plans" (`lists`), "Pictures, files and recordings" (`media`), "Apps and your own server" (`apps`), "Privacy and sharing" (`privacy`), "Speed and reliability" (`speed`), and "Other changes" for a note without a known group. Home SHALL show no row without changes.
+
+#### Scenario: A group that Home does not know
+
+- **WHEN** a newer cell image serves a note with a group that Home does not know, and the note is not among the open changes
+- **THEN** Home shows that note behind "Other changes", and every other note in its place
+
 ### Requirement: The owner dismisses What's new
 
 The opened notes SHALL offer "Got it", which records the version Home rendered for the owner's tenant. The record SHALL keep the higher of the stored and posted versions and SHALL refuse a value that is not a release version. After a dismissal the mark SHALL go and the notes SHALL stay readable, under an entry without the mark, until Home reloads. A reload SHALL show no notes up to that version.

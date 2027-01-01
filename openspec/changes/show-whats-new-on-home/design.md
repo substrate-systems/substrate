@@ -17,3 +17,13 @@ Home shows each release whose version is newer than the dismissed version and no
 ### The dismissal records the version the owner saw
 
 "Got it" posts the running version that Home rendered, not the time. A release that arrives after the page loaded stays new. The route refuses a version that is not a release version string and keeps the higher of the stored and posted versions, so a stale tab cannot bring old notes back.
+
+### The note's author chooses its group
+
+Evermatter's repository writes the group next to the note's title, and the cell serves it. Home keeps no list of titles and guesses nothing from the text. Home accepts a missing or an unknown group, because a cell can run an older or a newer image than Home expects.
+
+A pane that lists every change by day grows with each release and hides what an owner looks for. Four open changes and at most nine rows stay short; on a low screen the pane scrolls. Headings with open titles under each were drawn first and made the pane longer than the list they replaced. The groups have a fixed order, so an owner finds the same row in the same place each time.
+
+### The website reads the new notes file before a release writes it
+
+The monthly email reads each release's `release-notes.json` all or nothing. Schema 3 of that file adds `group` to each note, a text or null. The email accepts schemas 2 and 3 and does not use the group. This must be live before Evermatter's own change to schema 3 merges, because a run on its main can also write the missing file of an older release. Otherwise one unreadable file holds the whole month's email until the website accepts it.
