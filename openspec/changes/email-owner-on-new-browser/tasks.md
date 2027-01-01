@@ -17,7 +17,8 @@
 
 - [ ] 3.1 Add `bowser` as a direct dependency and the function that names a browser. Tests: common browsers, an empty and a very long User-Agent, and one that holds a sentence with an address.
 - [ ] 3.2 Add the kind and its template: the three remedies, the unknown browser, the limit lines, the count after a pause, and the time with its offset.
-- [ ] 3.3 Add samples to the email preview page and check them at phone width in both colour schemes.
+- [ ] 3.3 Check that an account under the tenant lock always has a recovery code. If not, give it a text whose steps work there.
+- [ ] 3.4 Add samples to the email preview page and check them at phone width in both colour schemes.
 
 ## 4. Texts and proof
 

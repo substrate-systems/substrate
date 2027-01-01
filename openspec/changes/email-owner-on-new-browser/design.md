@@ -65,10 +65,10 @@ The remedy depends on the account, read when the email is sent.
 > If it wasn’t you, change the password of this mailbox first, because our sign-in codes come here. Then open Home and go to Settings, then Sign-in. Add a passkey or an authenticator app: that signs out every other browser. Under Apps, disconnect every app you don’t know.
 >
 > *With a factor and a recovery code:*
-> If it wasn’t you, sign out and sign in again with your email. At the second step, choose “Lost your passkey or authenticator app?” and recover with your recovery code. That signs out every browser and removes every passkey, the authenticator app and every app connection. Then add a new passkey.
+> If it wasn’t you, change the password of this mailbox first, because our sign-in codes come here. Then sign out and sign in again with your email. At the second step, choose “Lost your passkey or authenticator app?” and recover with your recovery code. That signs out every browser and removes every passkey, the authenticator app and every app connection. Then add a new passkey.
 >
 > *With a factor and no recovery code:*
-> If it wasn’t you, open Home and go to Settings, then Sign-in. Remove every passkey and the authenticator app, then add a new passkey: that signs out every other browser. Under Apps, disconnect every app you don’t know.
+> If it wasn’t you, change the password of this mailbox first, because our sign-in codes come here. Then open Home and go to Settings, then Sign-in. Remove every passkey and the authenticator app, then add a new passkey: that signs out every other browser. Under Apps, disconnect every app you don’t know.
 >
 > [Open Home]
 >
@@ -80,7 +80,7 @@ For an unknown browser the first sentence starts "A browser we could not name si
 
 - *Without a factor*, the steps above are complete. Adding the first factor ends every other session and every app approval that is not yet used. Apps that are already connected stay until the person disconnects them.
 - *With a factor and a recovery code*, a recovery ends everything at once. It is a hard step: the person connects every app again.
-- *With a factor and no recovery code*, the person removes every factor and adds one again. The new one counts as a first factor and ends every other session. Removing a factor alone ends no session. Under the tenant lock the last unlock method cannot be removed, so this way is closed there.
+- *With a factor and no recovery code*, the person removes every factor and adds one again. The new one counts as a first factor and ends every other session. Removing a factor alone ends no session. Between the two steps the account has no factor, and the stranger's session is still live. Adding a factor then needs a code from the mailbox, which is why the email puts the mailbox first. Under the tenant lock the last unlock method cannot be removed, so this way can be closed there.
 
 No action signs out the other browsers by itself. Without the steps above, a session ends seven days after it started. A "Sign out other browsers" action in Home would replace the hard steps. It is a change of its own, and the email gets shorter when it exists.
 

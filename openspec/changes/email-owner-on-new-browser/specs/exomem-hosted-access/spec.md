@@ -89,12 +89,12 @@ The email SHALL name the kind of browser, the time with its offset from UTC, and
 #### Scenario: An account with a recovery code
 
 - **WHEN** the email goes to an account with a factor and a recovery code
-- **THEN** it says to recover with the recovery code, which signs out every browser and disconnects every app
+- **THEN** it says to secure the mailbox and to recover with the recovery code, which signs out every browser and disconnects every app
 
 #### Scenario: An account with a factor and no recovery code
 
 - **WHEN** the email goes to an account with a factor and no recovery code
-- **THEN** it says to remove every factor and add a new one, which signs out every other browser, and to disconnect unknown apps
+- **THEN** it says to secure the mailbox, to remove every factor and add a new one, which signs out every other browser, and to disconnect unknown apps
 
 #### Scenario: The sign-in changes the account's time zone
 
