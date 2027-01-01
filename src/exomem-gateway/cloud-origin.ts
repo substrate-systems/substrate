@@ -525,7 +525,7 @@ export function verifyCloudDownloadTicket(
 }
 
 /** The credential of a case-insensitive Bearer scheme (RFC 6750). */
-function bearerValue(header: string | null): string | undefined {
+export function bearerValue(header: string | null): string | undefined {
   return /^Bearer (\S+)$/i.exec(header ?? "")?.[1];
 }
 

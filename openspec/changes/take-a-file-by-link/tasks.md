@@ -1,14 +1,14 @@
 ## 1. Contract
 
 - [ ] 1.1 Copy `upload-page-v1.json` after the Evermatter change has merged, and add it to the drift check
-- [ ] 1.2 Test the answers, sentences, times and headers against the copy, with no second list in code
+- [x] 1.2 Test the answers, sentences, times and headers against the copy, with no second list in code
 - [ ] 1.3 Copy the file in `Dockerfile.exomem-gateway`, list it as product in `.github/quality.yml`, and build the gateway's bundle and image in a pull request's checks
 
 ## 2. Pass
 
-- [ ] 2.1 Make and open the pass; test a changed byte, an ended pass, another key and another origin
+- [x] 2.1 Make and open the pass; test a changed byte, an ended pass, another key and another origin
 - [ ] 2.2 Send it beside the route capsule; remove the header from what clients send, on every route
-- [ ] 2.3 The setting: absent, `off`, cell ids, `all` and a value that cannot be read; a pass from before still opens
+- [x] 2.3 The setting: absent, `off`, cell ids, `all` and a value that cannot be read; a pass from before still opens
 
 ## 3. Send and read
 
@@ -19,7 +19,7 @@
 
 ## 4. Page
 
-- [ ] 4.1 Build the page from the contract copy, with the limit from the cell's answers
+- [x] 4.1 Build the page from the contract copy, with the limit from the cell's answers
 - [ ] 4.2 Test it in a real browser at phone width: send, cut, ended link, second link in one tab, no server, too large
 
 ## 5. Release

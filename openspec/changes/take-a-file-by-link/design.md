@@ -23,7 +23,7 @@ The pass ends 8,700 seconds after it was made: the contract's least of 8,400, an
 
 The gateway opens a pass before it asks the database. A pass that was changed, ended or made with another key costs no query. Then it reads the login by grant and family, and compares the origin: tenant, cell, app, grant, family and resource. So a login that was ended, or a memory that moved to another cell, gives `ended`.
 
-A cell gets a pass with each attempt of an MCP request, when `EXOMEM_CLOUD_UPLOAD_PAGE_PASS` names it, uploads are on for it and the caller is a person's app, by the same rule as the route capsule today. The list is a JSON array, as in `EXOMEM_CLOUD_UPLOAD_CELL_IDS`. A value that cannot be read counts as `off` and is logged by the setting's name; it never throws, because the gateway reads its configuration on every request. The setting only decides who gets a pass: the gateway opens every genuine pass, whatever the setting says. A service credential gets none. The gateway removes `Evermatter-Upload-Page` from everything that a client sends.
+A cell gets a pass with each attempt of an MCP request, when `EVERMATTER_CLOUD_UPLOAD_PAGE_PASS` names it, uploads are on for it and the caller is a person's app, by the same rule as the route capsule today. The list is a JSON array, as in `EXOMEM_CLOUD_UPLOAD_CELL_IDS`. A value that cannot be read counts as `off` and is logged by the setting's name; it never throws, because the gateway reads its configuration on every request. The setting only decides who gets a pass: the gateway opens every genuine pass, whatever the setting says. A service credential gets none. The gateway removes `Evermatter-Upload-Page` from everything that a client sends.
 
 Alternatives:
 
@@ -39,7 +39,7 @@ Alternatives:
 In this order, each with the contract's answer:
 
 1. no usable pass, or its login has ended: `ended`
-2. a declared size above the gateway's limit for one request: `too_large`, with 104,857,600 bytes as the limit, which leaves room for the form around the file (a row that the contract is to gain)
+2. a declared size above the gateway's limit for one request: `too_large`, with 104,857,600 bytes as the limit, which leaves room for the form around the file
 3. the rate limit, a cell that takes no write now, or no free place for a send: `busy`
 4. no connection to the cell: `busy`
 5. any other failure before the first byte, such as a failed lookup, or a server that is full or draining: `busy`

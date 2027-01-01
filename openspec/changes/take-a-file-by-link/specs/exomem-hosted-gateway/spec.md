@@ -2,7 +2,7 @@
 
 ### Requirement: The gateway gives a cell a pass for upload links
 
-For each request of a person's app to a cell with uploads that `EXOMEM_CLOUD_UPLOAD_PAGE_PASS` names, the gateway SHALL send a fresh pass in the header `Evermatter-Upload-Page`.
+For each request of a person's app to a cell with uploads that `EVERMATTER_CLOUD_UPLOAD_PAGE_PASS` names, the gateway SHALL send a fresh pass in the header `Evermatter-Upload-Page`.
 The pass SHALL be encrypted and authenticated, have at most 320 lowercase letters and digits, and end at least 8,400 seconds after it was made.
 The gateway SHALL remove this header from every request that a client sends.
 It SHALL open every genuine pass that has not ended, whatever the setting says.

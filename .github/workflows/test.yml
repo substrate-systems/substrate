@@ -227,6 +227,23 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # The publish workflow builds this image from main; this job finds a broken bundle or image first.
+  gateway-image:
+    name: gateway image
+    if: ${{ github.event_name != 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build the gateway's bundle and image
+        run: docker build --file Dockerfile.exomem-gateway --tag gateway:check .
+      # Without its settings the gateway stops with this message, after it has loaded every module.
+      - name: Load the bundle in the image
+        run: |
+          docker run --rm gateway:check > gateway.log 2>&1 || true
+          cat gateway.log
+          grep -F "Missing required gateway environment" gateway.log
+
   # Engineering practices quality check: fails a pull request that adds dead code
   # and posts a Quality report. Configured by .github/quality.yml; see
   # https://github.com/Artexis10/engineering-practices

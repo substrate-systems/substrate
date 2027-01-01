@@ -447,6 +447,42 @@ export function soundiizOffered(cellId: string, env: EnvironmentSource = process
   return offeredOnCell("EXOMEM_CLOUD_SOUNDIIZ", cellId, env);
 }
 
+// Read on every request, so any client can drive this count.
+let unreadableUploadPagePassReads = 0;
+
+/**
+ * Whether the gateway gives this cell a pass for upload links (take-a-file-by-link D1): `all`, or
+ * the cell in a JSON array of cell IDs. Unset and `off` are off. A value that cannot be read is off
+ * too and logged by name only, because a call may not fail on it. It decides only who gets a pass:
+ * a pass that is out still opens, whatever this says.
+ *
+ * A deployment sets `EVERMATTER_CLOUD_UPLOAD_PAGE_PASS`, which the gateway's start moves to the name
+ * that is read here (env-aliases.ts).
+ */
+export function uploadPagePassOffered(
+  cellId: string,
+  env: EnvironmentSource = process.env
+): boolean {
+  const variable = "EXOMEM_CLOUD_UPLOAD_PAGE_PASS";
+  const value = env[variable]?.trim();
+  if (!value || value === "off") return false;
+  if (value === "all") return true;
+  try {
+    return cellIdList(env, variable).has(cellId);
+  } catch {
+    unreadableUploadPagePassReads += 1;
+    if (loggedOccurrence(unreadableUploadPagePassReads)) {
+      console.warn({
+        event: "exomem_cloud_upload_page_pass_invalid",
+        // The name that the deployment sets.
+        variable: "EVERMATTER_CLOUD_UPLOAD_PAGE_PASS",
+        count: unreadableUploadPagePassReads,
+      });
+    }
+    return false;
+  }
+}
+
 /** A lowercase registry path with an optional `:port` on the host; no tag and no `@digest`. */
 const CELL_IMAGE_REPOSITORY_PATTERN = /^[a-z0-9._-]+(:[0-9]+)?(\/[a-z0-9._-]+)*$/;
 

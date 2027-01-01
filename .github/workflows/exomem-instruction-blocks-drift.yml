@@ -17,6 +17,9 @@ name: Exomem instruction blocks drift
 # contracts/cloud-download-ticket-v1.json; refresh the copy the same way.
 # Also fails when infra/contracts/cloud-list-delivery-grant-v1.json on Exomem main differs from
 # contracts/cloud-list-delivery-grant-v1.json; refresh the copy the same way.
+# Also fails when infra/contracts/upload-page-v1.json on Exomem main differs from
+# contracts/upload-page-v1.json; refresh the copy the same way, then release the gateway,
+# because its upload page is built from that file.
 on:
   schedule:
     - cron: "23 5 * * 1"
@@ -72,3 +75,8 @@ jobs:
         run: |
           curl -fsSL -o "$RUNNER_TEMP/cloud-list-delivery-grant-v1.json" https://raw.githubusercontent.com/substrate-systems/evermatter/main/infra/contracts/cloud-list-delivery-grant-v1.json
           diff -u contracts/cloud-list-delivery-grant-v1.json "$RUNNER_TEMP/cloud-list-delivery-grant-v1.json"
+      - name: Check the upload page contract
+        if: ${{ !cancelled() }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/upload-page-v1.json" https://raw.githubusercontent.com/substrate-systems/evermatter/main/infra/contracts/upload-page-v1.json
+          diff -u contracts/upload-page-v1.json "$RUNNER_TEMP/upload-page-v1.json"

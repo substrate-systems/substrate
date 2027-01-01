@@ -8,6 +8,8 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY src ./src
+# The bundle includes it; no other contract is read by code that ships.
+COPY contracts/upload-page-v1.json ./contracts/upload-page-v1.json
 COPY scripts/verify-exomem-gateway-bundle.mjs ./scripts/verify-exomem-gateway-bundle.mjs
 COPY tsconfig.json ./
 RUN npm run gateway:build
