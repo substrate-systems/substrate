@@ -14,12 +14,6 @@ The browser SHALL name only a collection's id, fields, a row's id and listed ope
 
 A collection SHALL open with the columns that its own fields give. A person SHALL be able to sort it, filter it, choose its days and its columns, and go through its pages.
 The memory server SHALL sort and filter all rows, and not only those on screen.
-Until a person chooses an order, a collection SHALL open with the newest day of its first date first, or by name where it has no date, and a plan by name. Until a person chooses the columns, that day SHALL stand directly after the name. The table SHALL mark the column that orders it when that column is in the table.
-
-#### Scenario: The memory needs too long for an order that nobody chose
-
-- **WHEN** a person opens a collection and the server needs too long for its first order
-- **THEN** the rows show in the order of the server, and no column is marked
 
 #### Scenario: A collection has fields that nobody planned for
 
@@ -35,6 +29,15 @@ Until a person chooses an order, a collection SHALL open with the newest day of 
 
 - **WHEN** the server gives fewer rows than a page asks for, or one row in parts
 - **THEN** the table shows whole rows, and the next page goes on exactly after the last one
+
+### Requirement: A table opens in an order that a person knows
+
+Until a person chooses an order, a collection SHALL open with the newest day of its first date first, or by name where it has no date, and a plan by name. Until a person chooses the columns, that day SHALL stand directly after the name. The table SHALL mark the column that orders it when that column is in the table.
+
+#### Scenario: The memory needs too long for an order that nobody chose
+
+- **WHEN** a person opens a collection and the server needs too long for its first order
+- **THEN** the rows show in the order of the server, and no column is marked
 
 ### Requirement: Numbers come from the memory
 
