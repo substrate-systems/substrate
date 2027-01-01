@@ -4,8 +4,7 @@
 
 The shared Cloud pool SHALL allow eight calls per tenant and four per app within a tenant. It SHALL allow 16 calls per process, unless `EXOMEM_GATEWAY_MAX_INFLIGHT` names another number from 16 to 64. Each gateway process SHALL keep these limits for itself.
 A slot limit SHALL leave the rate limits as they are.
-The gateway SHALL release slots when replies end, fail or are cancelled. The slot of a caller who leaves during a lookup SHALL return when that lookup has ended. A slot SHALL also return when the gateway cannot send the reply.
-The gateway SHALL end each query of its shared database pool after ten seconds at the latest. This limit SHALL leave the web application's queries as they are.
+The gateway SHALL release slots when replies end, fail, are cancelled or cannot be sent. The slot of a caller who leaves during a lookup SHALL return when that lookup has ended.
 
 #### Scenario: Routes share a pool
 
@@ -43,6 +42,10 @@ The gateway SHALL end each query of its shared database pool after ten seconds a
 - **THEN** the request keeps its slot until that lookup ends
 - **AND** the gateway starts no request to the cell after it, unless it cannot see yet that the caller left
 
+### Requirement: The gateway ends a query that takes too long
+
+The gateway SHALL end each query of its shared database pool after ten seconds at the latest. This limit SHALL leave the web application's queries as they are.
+
 #### Scenario: A login lookup never ends
 
 - **WHEN** the database does not answer a login lookup within ten seconds
@@ -52,7 +55,6 @@ The gateway SHALL end each query of its shared database pool after ten seconds a
 ### Requirement: A call waits for a shared slot for a short time
 
 A call that meets a limit of the shared pool SHALL wait for a slot. The wait SHALL end at most ten seconds after the request arrived, and a held call's waits SHALL last ten seconds together at most. A waiting call SHALL hold no shared slot.
-The gateway reads no body while a call waits. So it can see that a caller left only while the unread part of the body fits into the buffers of the connection. Before it sends a call to the cell whose body of at most 1 MiB arrives within five seconds, it SHALL read the body and check again that the caller is there.
 A call that gets no slot SHALL receive HTTP 429 with `RATE_LIMITED` and `Retry-After: 1`.
 
 #### Scenario: An app sends more calls than it has slots
@@ -78,19 +80,6 @@ A call that gets no slot SHALL receive HTTP 429 with `RATE_LIMITED` and `Retry-A
 - **THEN** the call stops waiting at once and makes room for another
 - **AND** the cell never receives it
 
-#### Scenario: A caller with a large body leaves while its call waits
-
-- **WHEN** the caller of a waiting call has sent a body of several hundred kilobytes, and at most 1 MiB, and disconnects
-- **THEN** the call can stay in the line until it has a slot or its wait ends
-- **AND** when it gets a slot, the gateway reads the body, sees that the caller left and gives the slot back
-- **AND** the cell never receives the call
-
-#### Scenario: The body goes to the cell unread
-
-- **WHEN** the caller of a waiting upload, or of a call above 1 MiB, disconnects
-- **THEN** the gateway may see this only while it sends the body to the cell, and ends its request to the cell then
-- **AND** a cell that has the complete body by then may have carried it out
-
 #### Scenario: A held call waits again
 
 - **WHEN** a call waited for a slot, was then held for its cell, and finds no free slot after the hold
@@ -113,6 +102,23 @@ A call that gets no slot SHALL receive HTTP 429 with `RATE_LIMITED` and `Retry-A
 - **WHEN** a change that a person makes in Home waits for nearly ten seconds and the cell then makes it within five seconds
 - **THEN** Home reports the change as made
 - **AND** Home sends a call that the gateway refused no second time
+
+### Requirement: The gateway checks again that the caller of a large call is there
+
+The gateway reads no body while a call waits. So it can see that a caller left only while the unread part of the body fits into the buffers of the connection. Before it sends a call to the cell whose body of at most 1 MiB arrives within five seconds, it SHALL read the body and check again that the caller is there.
+
+#### Scenario: A caller with a large body leaves while its call waits
+
+- **WHEN** the caller of a waiting call has sent a body of several hundred kilobytes, and at most 1 MiB, and disconnects
+- **THEN** the call can stay in the line until it has a slot or its wait ends
+- **AND** when it gets a slot, the gateway reads the body, sees that the caller left and gives the slot back
+- **AND** the cell never receives the call
+
+#### Scenario: The body goes to the cell unread
+
+- **WHEN** the caller of a waiting upload, or of a call above 1 MiB, disconnects
+- **THEN** the gateway may see this only while it sends the body to the cell, and ends its request to the cell then
+- **AND** a cell that has the complete body by then may have carried it out
 
 ### Requirement: Waiting calls start in a fair order
 

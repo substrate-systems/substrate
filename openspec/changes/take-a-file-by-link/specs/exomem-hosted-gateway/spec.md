@@ -82,8 +82,6 @@ It SHALL pass the cell only `evermatter-upload-page:<secret>`, with a proof whos
 
 Before it has passed on a byte, the gateway SHALL answer a send that cannot run now with `busy` and 503, and a read with `unknown` and 503.
 After it has passed on a byte, it SHALL give the cell's answer, and `unknown` with 202 when it has no readable one.
-It SHALL show only sentences that the contract has for the state and `again`, and replace any other text of a cell by the contract's own sentence without a change of the state.
-It SHALL pass on only the fields of the contract, the HTTP status that the contract gives the state, and `Retry-After` with `busy`. It SHALL never answer a send with 408.
 
 #### Scenario: The cell cannot be reached
 
@@ -100,16 +98,6 @@ It SHALL pass on only the fields of the contract, the HTTP status that the contr
 - **WHEN** a send arrives while the gateway has no place for it, drains, or cannot read the login
 - **THEN** it answers `busy` with 503 and `Retry-After`
 
-#### Scenario: A cell's answer breaks the contract
-
-- **WHEN** the cell answers with an unknown state, a missing field or a status that the contract does not give the state
-- **THEN** a send answers `unknown` with 202, a read answers `unknown` with 503, and nothing of the cell's answer is shown
-
-#### Scenario: A cell words its answer in its own way
-
-- **WHEN** the cell answers `saved` with a sentence that is not the contract's, or with another `again` than the contract's row
-- **THEN** the answer is `saved` with the contract's sentence and `again`, and nothing of the cell's sentence is shown
-
 #### Scenario: The cell's answer is lost
 
 - **WHEN** the connection to the cell breaks after a byte of the file went to it
@@ -119,6 +107,21 @@ It SHALL pass on only the fields of the contract, the HTTP status that the contr
 
 - **WHEN** the login is ended while the bytes stream and the cell then says `saved`
 - **THEN** the send answers `saved`
+
+### Requirement: The gateway passes on only what the contract has
+
+The gateway SHALL show only sentences that the contract has for the state and `again`, and replace any other text of a cell by the contract's own sentence without a change of the state.
+It SHALL pass on only the fields of the contract, the HTTP status that the contract gives the state, and `Retry-After` with `busy`. It SHALL never answer a send with 408.
+
+#### Scenario: A cell's answer breaks the contract
+
+- **WHEN** the cell answers with an unknown state, a missing field or a status that the contract does not give the state
+- **THEN** a send answers `unknown` with 202, a read answers `unknown` with 503, and nothing of the cell's answer is shown
+
+#### Scenario: A cell words its answer in its own way
+
+- **WHEN** the cell answers `saved` with a sentence that is not the contract's, or with another `again` than the contract's row
+- **THEN** the answer is `saved` with the contract's sentence and `again`, and nothing of the cell's sentence is shown
 
 ### Requirement: One link does not stop the person's other links
 
