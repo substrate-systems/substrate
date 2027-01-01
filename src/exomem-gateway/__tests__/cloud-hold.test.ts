@@ -478,10 +478,10 @@ describe("Cloud gateway hold and upstream timeouts (D5)", () => {
       EXOMEM_CLOUD_HOLD_INTERVAL_MS: "200",
       EXOMEM_CLOUD_HOLD_JITTER_MS: "50",
     });
-    const events: string[] = [];
+    let counted = true;
     const serverSlot = {
-      release: () => void events.push("release"),
-      take: () => (events.push("take"), true),
+      release: () => void (counted = false),
+      take: () => void (counted = true),
     };
 
     const held = handleCloudMcpRequest(mcpRequest(), {
@@ -489,13 +489,13 @@ describe("Cloud gateway hold and upstream timeouts (D5)", () => {
       serverSlot,
     });
     await pause(500);
-    assert.deepEqual(events, ["release"], "a held request kept the server's in-flight slot");
+    assert.equal(counted, false, "a held request kept the server's in-flight slot");
 
     await cell.start(answerOk);
     const response = await held;
     assert.equal(response.status, 200);
     await response.text();
-    assert.deepEqual(events, ["release", "take"]);
+    assert.equal(counted, true);
   });
 
   it("stops retrying at once when the client leaves", async () => {

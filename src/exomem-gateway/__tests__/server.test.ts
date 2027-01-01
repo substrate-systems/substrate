@@ -192,7 +192,9 @@ describe("standalone Exomem gateway adapter", () => {
         // The cloud handler's hold: give the slot back while the cell restarts.
         dependencies?.serverSlot?.release();
         await cellReturned;
-        return new Response(dependencies?.serverSlot?.take() ? "held" : "no slot");
+        dependencies?.serverSlot?.take();
+        const next = await fetch(`${baseUrl}/mcp`, { method: "POST" });
+        return new Response(next.status === 503 ? "held" : "not counted again");
       },
     });
     const baseUrl = await listen(server);

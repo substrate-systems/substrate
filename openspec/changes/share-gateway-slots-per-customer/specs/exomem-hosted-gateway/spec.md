@@ -2,7 +2,7 @@
 
 ### Requirement: Customers share gateway slots across apps
 
-The shared Cloud pool SHALL allow eight calls per tenant and four per app within a tenant. It SHALL allow 16 calls per process, unless one setting names another number from 16 to 64. The same number SHALL be the server's process limit.
+The shared Cloud pool SHALL allow eight calls per tenant and four per app within a tenant. It SHALL allow 16 calls per process, unless one setting names another number from 16 to 64.
 A slot limit SHALL leave the rate limits as they are.
 The gateway SHALL release slots when replies end, fail or are cancelled.
 
@@ -17,11 +17,6 @@ The gateway SHALL release slots when replies end, fail or are cancelled.
 - **WHEN** four apps of one tenant each have two calls open and the rest of the pool is free
 - **THEN** a ninth call from that tenant waits for a slot
 - **AND** the gateway admits a call from another tenant at once
-
-#### Scenario: The server reaches its process limit first
-
-- **WHEN** a call arrives while the server is at its process limit
-- **THEN** the server returns HTTP 503 with `Retry-After: 1` before the shared pool checks the call
 
 #### Scenario: The setting is out of range
 
@@ -42,7 +37,7 @@ The gateway SHALL release slots when replies end, fail or are cancelled.
 
 ### Requirement: A call waits for a shared slot for a short time
 
-A call that meets a limit of the shared pool SHALL wait for a slot for at most three seconds in total. A waiting call SHALL hold no shared slot and no server slot, and SHALL take both before it starts.
+A call that meets a limit of the shared pool SHALL wait for a slot for at most three seconds in total. A waiting call SHALL hold no shared slot.
 The waiting calls of one app SHALL start in order of arrival. Tenants with waiting calls SHALL take turns.
 At most eight calls per tenant and 32 per process SHALL wait.
 A call that gets no slot SHALL receive HTTP 429 with `RATE_LIMITED` and `Retry-After: 1`.
@@ -71,12 +66,6 @@ A call that gets no slot SHALL receive HTTP 429 with `RATE_LIMITED` and `Retry-A
 - **THEN** the gateway starts one call of each tenant in turn
 - **AND** it passes over a tenant that is still at a limit of its own
 
-#### Scenario: Another request uses the server slot
-
-- **WHEN** a call waits while the server is otherwise full
-- **THEN** another request can take the server slot that the waiting call gave back
-- **AND** the next free server slot goes to a waiting call that can start, before a new request
-
 #### Scenario: A caller leaves while its call waits
 
 - **WHEN** the caller of a waiting call disconnects
@@ -98,6 +87,47 @@ A call that gets no slot SHALL receive HTTP 429 with `RATE_LIMITED` and `Retry-A
 - **WHEN** the gateway starts to drain
 - **THEN** the calls that already wait can still start and end
 - **AND** new requests receive HTTP 503 with `Retry-After: 1`
+
+### Requirement: The server has places for requests that come to wait
+
+The server SHALL have a place for each slot of the shared pool and 32 more. A request SHALL hold a place from its arrival until its reply ends.
+It SHALL hold none while it waits for a shared slot or for its cell, or while a pool of its own counts it. A call that gets a shared slot SHALL start, also if the server is full.
+
+#### Scenario: All shared slots of the process are taken
+
+- **WHEN** calls take all slots of the pool and another customer sends a call
+- **THEN** the server accepts that call, and it waits for a shared slot
+
+#### Scenario: The server has no free place
+
+- **WHEN** a request arrives while every place in the server is taken
+- **THEN** the server returns HTTP 503 with `Retry-After: 1` before it looks up the login
+
+#### Scenario: Another request uses the place of a waiting call
+
+- **WHEN** a call waits while the server is otherwise full
+- **THEN** another request can take the place that the waiting call gave back
+- **AND** the waiting call still starts when it gets a shared slot
+
+### Requirement: Sign-in lookups have a limit of their own
+
+The gateway SHALL look up the login of at most as many requests at once as the shared pool has slots. Requests whose callers left SHALL count separately, as the requirement on callers who leave says.
+Further requests SHALL wait for their turn in order of arrival. This wait SHALL count towards the three seconds that a call waits for a shared slot.
+
+#### Scenario: Many requests arrive at once
+
+- **WHEN** more requests arrive than lookups may run at once
+- **THEN** the later requests wait, and each starts its lookup when an earlier one ends
+
+#### Scenario: A turn does not come in time
+
+- **WHEN** a request has waited for its turn for three seconds
+- **THEN** the gateway returns HTTP 503 with `Retry-After: 1` and starts no lookup for it
+
+#### Scenario: A caller leaves before its turn
+
+- **WHEN** the caller disconnects while its request waits for its turn
+- **THEN** the gateway starts no lookup for it
 
 ### Requirement: An operator can read why the gateway refused calls
 
@@ -129,7 +159,7 @@ If the deadline expires, the gateway SHALL return HTTP 408 with `REQUEST_BODY_UN
 #### Scenario: A lookup is slow while the body is incomplete
 
 - **WHEN** the deadline expires while the gateway still waits for a lookup
-- **THEN** the client receives HTTP 408 and the server slot is free before the lookup settles
+- **THEN** the client receives HTTP 408 and its place in the server is free before the lookup settles
 
 #### Scenario: A tool takes longer than the body deadline
 
@@ -138,7 +168,7 @@ If the deadline expires, the gateway SHALL return HTTP 408 with `REQUEST_BODY_UN
 
 ### Requirement: Callers who leave cannot pile up lookups
 
-A request SHALL give back its server slot when its caller leaves. The gateway SHALL count each such request until the work that it started ends, and SHALL answer new requests with HTTP 503 and `Retry-After: 1` while that count is at four times the number of server slots or above.
+A request SHALL give back its place in the server when its caller leaves. The gateway SHALL count each such request until the work that it started ends. It SHALL answer new requests with HTTP 503 and `Retry-After: 1` while that count is at four times the number of slots in the shared pool or above.
 
 #### Scenario: Many callers leave during slow lookups
 
@@ -155,4 +185,4 @@ A request SHALL give back its server slot when its caller leaves. The gateway SH
 #### Scenario: A reply has no body
 
 - **WHEN** the gateway answers calls without a body and their connections close
-- **THEN** each call gives back one slot, and the process limit still holds
+- **THEN** each call gives back one place in the server, and the server's limit still holds

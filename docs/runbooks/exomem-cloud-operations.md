@@ -1889,8 +1889,12 @@ Those actions remain outside this capability.
 One gateway process serves a limited number of calls at once. A customer has
 eight slots, and each of their apps has four. A call that finds no free slot
 waits for up to three seconds. A call that gets none receives `429 RATE_LIMITED`
-with `Retry-After: 1`. When the server itself is full, it answers `503` with
-`Retry-After: 1` before it reads the login.
+with `Retry-After: 1`.
+
+The server has a place for each slot and 32 more, for requests that come to wait.
+It looks up as many logins at once as there are slots, and other requests wait
+for their turn. It answers `503` with `Retry-After: 1` when it has no free place,
+or when a request gets no turn within three seconds.
 
 To see whether and why calls were refused, read the readiness answer. No public
 route leads to it, so forward a local port to the gateway:
@@ -1905,19 +1909,22 @@ starts them again.
 
 - `refused.app` and `refused.tenant`: the app's four or the customer's eight
   slots stayed taken.
-- `refused.pool` and `refused.server`: the whole process was full. `server` also
-  counts the `503` answers of a full server.
+- `refused.pool`: the slots of the whole process stayed taken.
+- `refused.server`: the `503` answers of the server. It had no free place, a
+  login lookup did not start in time, or too many lookups of callers who left
+  still ran.
 - `refused.queue`: eight calls of the customer, or 32 in the process, already
   waited.
-- `waited` and `longest_wait_ms`: how many calls waited, answered or not, and the
-  longest of these waits.
+- `waited` and `longest_wait_ms`: how many calls waited for a slot, answered or
+  not, and the longest of these waits.
 
-`EXOMEM_GATEWAY_MAX_INFLIGHT` sets the number of calls per process for the server
-and the shared slots together, from 16 to 64. The default is 16. Any other value
-stops the gateway at start. Raise it only when `pool` or `server` grows, and
-watch the gateway's memory and its database connections after the change. The
-platform chart does not render this variable yet, so the change starts there. To
-undo it, remove the variable.
+`EXOMEM_GATEWAY_MAX_INFLIGHT` sets the number of slots per process, from 16 to 64.
+The places in the server and the login lookups at once follow it. The default is
+16. Any other value stops the gateway at start. Raise it when `pool` grows. When
+only `server` grows, look for slow login lookups first. Watch the gateway's
+memory and its database connections after the change. The platform chart does not
+render this variable yet, so the change starts there. To undo it, remove the
+variable.
 
 ## The gateway hold
 

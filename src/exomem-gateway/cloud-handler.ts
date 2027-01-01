@@ -529,7 +529,7 @@ export type CloudGatewayDependencies = {
   /** The cell's base URL; a test points it at a stand-in cell. */
   cellOrigin?: (cellId: string) => string;
   findImportServingTarget?: typeof findImportServingTarget;
-  /** Set by server.ts, so a held request also gives back the server's slot. */
+  /** Set by server.ts, so a request that waits or is held gives back its place in the server. */
   serverSlot?: GatewayServerSlot;
   /** The service-notice header value for a cell, or null; a test injects its own. */
   serviceNoticeHeader?: (cellId: string) => Promise<string | null>;

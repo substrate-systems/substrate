@@ -5,6 +5,9 @@
  * A call that finds no free slot waits for a moment instead of being refused. While it waits it
  * counts neither here nor in the server (server.ts), so a waiting call never blocks one that could
  * run. Calls of one app start in order of arrival, and customers take turns.
+ *
+ * The server has more places than there are slots here. With as many places as slots, running calls
+ * would fill the server, and it would refuse a call before that call could wait here.
  */
 
 const DEFAULT_CALL_LIMIT = 16;
@@ -16,13 +19,14 @@ const MAX_CALLS_PER_APP = 4;
 const MAX_CALLS_PER_TENANT = 8;
 const MAX_WAITING_PER_TENANT = 8;
 const MAX_WAITING = 32;
-const MAX_WAIT_MS = 3_000;
+/** How long a request waits at most, in all its waits together. */
+export const MAX_WAIT_MS = 3_000;
 /** What a refusal by these limits tells the client to wait, in seconds. */
 export const CALL_SLOT_RETRY_AFTER = "1";
 
 /**
- * The most calls this process serves at once, from `EXOMEM_GATEWAY_MAX_INFLIGHT` (default 16). The
- * one value sizes the server's own count and the slots here. An unusable value throws at start.
+ * The most calls this process runs at once, from `EXOMEM_GATEWAY_MAX_INFLIGHT` (default 16). The one
+ * value sizes the slots here and the server's own places. An unusable value throws at start.
  */
 export function cloudCallLimit(env: Record<string, string | undefined> = process.env): number {
   const raw = env.EXOMEM_GATEWAY_MAX_INFLIGHT?.trim();
@@ -36,11 +40,23 @@ export function cloudCallLimit(env: Record<string, string | undefined> = process
   return limit;
 }
 
+/** The server's own places: one for each call that runs, and one for each call that may come to wait here. */
+export function gatewayServerPlaces(): number {
+  return cloudCallLimit() + MAX_WAITING;
+}
+
 /**
- * The gateway server's own per-process cap (server.ts), which counts every request it serves. A
- * request gives it back while it waits for a slot here or for its cell (D5).
+ * One request's place in the gateway server (server.ts), which counts every request it serves. The
+ * request gives it back when it asks for a slot here or waits for its cell (D5), and takes one again
+ * when it has its slot. Taking it always succeeds, because the slots here bound these calls: a server
+ * full of new requests must not keep a call from a slot that is free.
  */
-export type GatewayServerSlot = { release(): void; take(): boolean };
+export type GatewayServerSlot = {
+  release(): void;
+  take(): void;
+  /** How long the request has waited in the server. It counts towards the wait here. */
+  waitedMs?: number;
+};
 
 export type CallSlotOutcome =
   | "taken"
@@ -49,7 +65,7 @@ export type CallSlotOutcome =
   /** The caller disconnected. */
   | "left";
 
-/** The limit that a refused call met. `queue`: too many calls waited. `server`: the server's own cap. */
+/** The limit that a refused call met. `queue`: too many calls waited. `server`: the server's own limits. */
 type Refusal = "app" | "tenant" | "pool" | "queue" | "server";
 
 type WaitingCall = { start(): boolean; started(): void };
@@ -92,9 +108,9 @@ export function releaseCount(byKey: Map<string, number>, key: string): void {
 
 /**
  * Starts every waiting call that can run now. Each customer in turn starts one call and then goes to
- * the end of the line. Called whenever a slot here or in the server becomes free.
+ * the end of the line. Called whenever a slot becomes free, so a call that still waits cannot run.
  */
-export function startWaitingCalls(): void {
+function startWaitingCalls(): void {
   for (const [tenantId, calls] of waiting) {
     const index = calls.findIndex((call) => call.start());
     if (index === -1) continue;
@@ -108,7 +124,7 @@ export function startWaitingCalls(): void {
 
 /**
  * One call's slot. `take` waits for it, `maxWaitMs` at most in all; `release` gives it back and may
- * run more than once. `leave` also gives the server's slot back, for a call that waits for its cell
+ * run more than once. `leave` also gives the server's place back, for a call that waits for its cell
  * and then takes its slot again.
  */
 export function cloudCallSlot(call: {
@@ -120,9 +136,7 @@ export function cloudCallSlot(call: {
 }) {
   const { app, tenantId, signal, server } = call;
   let held = false;
-  // The server counted the request when it arrived.
-  let serverHeld = true;
-  let waitLeftMs = Math.max(0, call.maxWaitMs ?? MAX_WAIT_MS);
+  let waitLeftMs = Math.max(0, (call.maxWaitMs ?? MAX_WAIT_MS) - (server?.waitedMs ?? 0));
 
   const limitMet = (): Refusal | null => {
     if ((inUse.byApp.get(app) ?? 0) >= MAX_CALLS_PER_APP) return "app";
@@ -131,8 +145,7 @@ export function cloudCallSlot(call: {
   };
   const start = (): boolean => {
     if (signal.aborted || limitMet()) return false;
-    if (!serverHeld && server && !server.take()) return false;
-    serverHeld = true;
+    server?.take();
     held = true;
     inUse.all += 1;
     inUse.byApp.set(app, (inUse.byApp.get(app) ?? 0) + 1);
@@ -147,32 +160,21 @@ export function cloudCallSlot(call: {
     releaseCount(inUse.byTenant, tenantId);
     startWaitingCalls();
   };
-  const leaveServer = (): void => {
-    if (!serverHeld) return;
-    serverHeld = false;
-    server?.release();
-  };
   /** Waits in line until the call starts, its time ends or its caller leaves. */
   const wait = async (): Promise<CallSlotOutcome> => {
-    const waitingCall: WaitingCall = { start, started: () => undefined };
     const calls = waiting.get(tenantId) ?? [];
+    const allWaiting = [...waiting.values()].reduce((sum, { length }) => sum + length, 0);
+    if (calls.length >= MAX_WAITING_PER_TENANT || allWaiting >= MAX_WAITING) {
+      countCallRefusal("queue");
+      return "busy";
+    }
+    const waitingCall: WaitingCall = { start, started: () => undefined };
     calls.push(waitingCall);
     waiting.set(tenantId, calls);
     const stopWaiting = () => {
       calls.splice(calls.indexOf(waitingCall), 1);
       if (!calls.length) waiting.delete(tenantId);
     };
-    leaveServer();
-    startWaitingCalls();
-    // Nobody ahead could use the free slot, so the call did not wait after all.
-    if (held) return "taken";
-
-    const allWaiting = [...waiting.values()].reduce((sum, { length }) => sum + length, 0);
-    if (calls.length > MAX_WAITING_PER_TENANT || allWaiting > MAX_WAITING) {
-      stopWaiting();
-      countCallRefusal("queue");
-      return "busy";
-    }
     counts.waited += 1;
     const since = Date.now();
     return new Promise((resolve) => {
@@ -191,7 +193,7 @@ export function cloudCallSlot(call: {
       };
       const timer = setTimeout(() => {
         stopWaiting();
-        countCallRefusal(limitMet() ?? "server");
+        countCallRefusal(limitMet() ?? "pool");
         end("busy");
       }, waitLeftMs);
       signal.addEventListener("abort", onAbort, { once: true });
@@ -202,8 +204,10 @@ export function cloudCallSlot(call: {
   return {
     async take(): Promise<CallSlotOutcome> {
       if (signal.aborted) return "left";
-      // With nobody waiting, a free slot is this call's at once.
-      if (waiting.size === 0 && start()) return "taken";
+      // The customer is known now, so the next request can have this one's turn at the server.
+      server?.release();
+      // No waiting call could use a slot that is free now, so this call passes nobody.
+      if (start()) return "taken";
       const outcome = await wait();
       // The end of a drain aborts every caller in one step. Each slot that this frees goes to the next
       // waiting call, whose own caller is aborted a moment later.
@@ -216,7 +220,7 @@ export function cloudCallSlot(call: {
     release,
     leave(): void {
       release();
-      leaveServer();
+      server?.release();
     },
   };
 }

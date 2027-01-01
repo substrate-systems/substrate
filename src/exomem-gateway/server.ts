@@ -18,7 +18,9 @@ import {
   cloudCallCounts,
   cloudCallLimit,
   countCallRefusal,
-  startWaitingCalls,
+  gatewayServerPlaces,
+  MAX_WAIT_MS,
+  type GatewayServerSlot,
 } from "./cloud-call-slots";
 import {
   CLOUD_DISCOVERY_PATH,
@@ -29,6 +31,7 @@ import {
 } from "./cloud-origin";
 import { CLOUD_IMPORT_RECIPIENT_PATH } from "../lib/exomem/cloud-import-contract";
 import { FAVICON, FAVICON_HEADERS, FAVICON_PATH } from "./favicon";
+import { createLookupTurns } from "./lookup-turns";
 import {
   OPENAI_APPS_CHALLENGE_PATH,
   openAiAppsChallengeResponse,
@@ -174,9 +177,9 @@ const UPLOAD_REQUEST_TIMEOUT_MS = 900_000;
 // Ordinary MCP calls are well below the 1 MiB inspection limit. The gateway streams
 // larger bodies, and files use the upload route. At about 70 kbit/s, 1 MiB takes 120 seconds.
 const MCP_BODY_TIMEOUT_MS = 120_000;
-// A caller who leaves frees the server slot at once, while the lookup it started may still run or wait
-// for a database connection. New requests stop at this many such leftovers per server slot.
-const ABANDONED_PER_SLOT = 4;
+// A caller who leaves frees its place at once, while the lookup it started may still run or wait for a
+// database connection. New requests stop at this many such leftovers for each lookup that may run.
+const ABANDONED_PER_LOOKUP = 4;
 
 /**
  * Answers 408 and closes the connection when the client has not finished sending its
@@ -229,7 +232,9 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
   const cloudMetadataPath = cloudMcpPath
     ? `/.well-known/oauth-protected-resource${cloudMcpPath}`
     : null;
-  const maxInflight = options.maxInflight ?? cloudCallLimit();
+  const maxInflight = options.maxInflight ?? gatewayServerPlaces();
+  // Places for calls that wait must not mean more sign-in lookups at the database at once.
+  const maxLookups = Math.min(cloudCallLimit(), maxInflight);
   // These three settings fail at start too, not on the first request that reads them.
   cloudMediaDownloadLimit();
   cloudUploadSessionLimit();
@@ -246,14 +251,11 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
   const mcpBodyMs = boundedMilliseconds(options.mcpBodyMs ?? MCP_BODY_TIMEOUT_MS, "mcpBodyMs");
   let inflight = 0;
   let abandoned = 0;
-  // A freed slot goes to a call that already waits before a new request can take it.
-  const freeSlot = () => {
-    inflight -= 1;
-    startWaitingCalls();
-  };
+  const lookupTurns = createLookupTurns(maxLookups);
   const state: GatewayServerState = { draining: false, aborts: new Set() };
   const server = createServer(async (request, response) => {
     let counted = false;
+    let endLookup: (() => void) | null = null;
     let settled = false;
     let left = false;
     let abort: AbortController | undefined;
@@ -340,10 +342,14 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
         response.writeHead(503, CACHE_HEADERS).end();
         return;
       }
-      const full = inflight >= maxInflight || abandoned >= maxInflight * ABANDONED_PER_SLOT;
+      const refuseForNow = () =>
+        void response
+          .writeHead(503, { ...CACHE_HEADERS, "retry-after": CALL_SLOT_RETRY_AFTER })
+          .end();
+      const full = inflight >= maxInflight || abandoned >= maxLookups * ABANDONED_PER_LOOKUP;
       if (state.draining || full) {
         if (!state.draining) countCallRefusal("server");
-        response.writeHead(503, { ...CACHE_HEADERS, "retry-after": CALL_SLOT_RETRY_AFTER }).end();
+        refuseForNow();
         return;
       }
       inflight += 1;
@@ -362,23 +368,23 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
       }
       request.once("aborted", cancel);
       response.once("close", cancel);
-      // A request gives this slot back while it waits for a shared slot or for its cell (D5).
-      const serverSlot = {
+      // A request gives its place back while it waits for a shared slot or for its cell (D5). By then
+      // its customer is known, so its turn to look that up ends too.
+      const serverSlot: GatewayServerSlot = {
         release: () => {
+          endLookup?.();
           if (!counted) return;
           counted = false;
-          freeSlot();
+          inflight -= 1;
         },
         // An admitted request finishes during a drain; only new requests are refused.
         take: () => {
-          if (counted) return true;
-          if (settled || controller.signal.aborted || inflight >= maxInflight) return false;
+          if (counted || settled || controller.signal.aborted) return;
           inflight += 1;
           counted = true;
-          return true;
         },
       };
-      // A handler that still waits for a lookup must not keep the slot of a caller who left.
+      // A handler that still waits for a lookup must not keep the place of a caller who left.
       controller.signal.addEventListener(
         "abort",
         () => {
@@ -392,6 +398,15 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
       if (handle === handleCloudMcp && request.method === "POST") {
         bodyTimer = limitRequestBody(request, response, mcpBodyMs, serverSlot.release);
       }
+      const arrivedAt = performance.now();
+      endLookup = await lookupTurns.take(controller.signal, MAX_WAIT_MS);
+      if (!endLookup) {
+        if (controller.signal.aborted || response.headersSent) return;
+        countCallRefusal("server");
+        refuseForNow();
+        return;
+      }
+      serverSlot.waitedMs = performance.now() - arrivedAt;
       // The idle bound starts at the headers, so a slow staging or hydration is
       // bounded by the total cap alone.
       await writeResponse(
@@ -415,10 +430,11 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
       clearTimeout(downloadTotalTimer);
       clearTimeout(bodyTimer);
       if (boundedDownload) response.setTimeout(0);
-      // A stream or an abort that ends after this must not give the same slot back again.
+      endLookup?.();
+      // A stream or an abort that ends after this must not give the same place back again.
       if (counted) {
         counted = false;
-        freeSlot();
+        inflight -= 1;
       }
       if (abort) state.aborts.delete(abort);
     }

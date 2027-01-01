@@ -1256,7 +1256,8 @@ describe("Exomem Cloud gateway handler", () => {
           ...deps,
           upstream: testUpstream({ EXOMEM_CLOUD_HOLD_BUDGET_SECONDS: "10" }),
           cellOrigin: () => `http://127.0.0.1:${cell.port}`,
-          serverSlot: { release: left.resolve, take: () => true },
+          // The call also gives its place back before it has a slot, when the cell has seen nothing.
+          serverSlot: { release: () => void (attempts && left.resolve()), take: () => undefined },
           fetchCell: async () => {
             if (++attempts > 1) return new Response("ok");
             throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
