@@ -31,17 +31,17 @@
   mask-image:
     linear-gradient(
       90deg,
-      #000 calc(50% - 660px),
+      var(--fg-primary) calc(50% - 660px),
       transparent calc(50% - 570px),
       transparent calc(50% + 570px),
-      #000 calc(50% + 660px)
+      var(--fg-primary) calc(50% + 660px)
     ),
-    linear-gradient(180deg, #000 0, transparent 150px);
+    linear-gradient(180deg, var(--fg-primary) 0, transparent 150px);
 }
 
 @media (max-width: 699px) {
   .reading {
-    mask-image: linear-gradient(180deg, #000 0, transparent 150px);
+    mask-image: linear-gradient(180deg, var(--fg-primary) 0, transparent 150px);
   }
 }
 

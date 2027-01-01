@@ -153,8 +153,12 @@ export class HomeMove extends Component<Props> {
     if (before.page === page) {
       if (before.path === path) return;
       // One part of Library to another: the title is read out, and the keyboard goes on there.
-      // A page with a name behind its "#" draws its title a moment later.
-      if (!this.travelled) requestAnimationFrame(() => this.place.current && this.moveFocus(null));
+      if (!this.travelled) {
+        // The router looks for what the "#" names, finds nothing and leaves the page where it was.
+        window.scrollTo({ top: 0, behavior: "instant" });
+        // A page with a name behind its "#" draws its title a moment later.
+        requestAnimationFrame(() => this.place.current && this.moveFocus(null));
+      }
       this.travelled = null;
       return;
     }

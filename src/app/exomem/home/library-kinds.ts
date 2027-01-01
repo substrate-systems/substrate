@@ -168,7 +168,7 @@ export function kindAt(address: readonly string[], name: string): NameList | Kin
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 /** Seven letters and a check of four, as the memory makes them; "plan.md" is a file's name. */
-const SHORT_ID = /^[a-z0-9]{4,16}\.[a-z0-9]{4,8}$/;
+const SHORT_ID = /^[a-z0-9]{7}\.[a-z0-9]{4}$/;
 
 /** A page's own address, or null for a page that the memory names only by its path. */
 export function pageHref(ref: string): string | null {

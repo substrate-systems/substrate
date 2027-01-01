@@ -277,6 +277,14 @@ test("entities and files have a page for each kind", async ({ page }) => {
   await expect(title(page, "Entities")).toBeVisible();
   // The keyboard and a screen reader go on at the new page's title.
   await expect(title(page, "Entities")).toBeFocused();
+  // A list that was read before opens at its top, also from far down the page before it.
+  const people = page.getByRole("link", { name: "People 2" });
+  await page.addStyleTag({ content: "main { padding-bottom: 2000px }" });
+  await page.evaluate(() => window.scrollTo(0, 400));
+  await people.evaluate((link: HTMLElement) => link.click());
+  await expect(title(page, "People")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  await page.goBack();
 
   await page.goto("/exomem/home/library/topics");
   await page.getByRole("link", { name: "Paper craft" }).click();
