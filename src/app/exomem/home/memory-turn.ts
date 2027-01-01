@@ -1,11 +1,11 @@
+import { BROWSER_READ_MS } from "@/lib/exomem/gateway-wait";
+
 /**
  * The memory answers all of a person's Home through four places. Every part of Home that reads it
  * shares two: a large memory answers several reads at once more slowly than one after the other, and
  * a change a person makes meanwhile finds a place free.
  */
 const AT_ONCE = 2;
-/** Reads that never end would hold every place. The server itself stops sooner. */
-const DEADLINE_MS = 15_000;
 
 type Turn = { behind: boolean; go: () => void };
 const running = { all: 0, behind: 0 };
@@ -49,7 +49,8 @@ export async function inMemoryTurn<T>(
   if (free(turn)) take(turn);
   else await new Promise<void>((go) => waiting.push({ ...turn, go }));
   try {
-    return await send(AbortSignal.timeout(DEADLINE_MS));
+    // Reads that never end would hold every place. The server itself stops sooner.
+    return await send(AbortSignal.timeout(BROWSER_READ_MS));
   } finally {
     running.all -= 1;
     if (behind) running.behind -= 1;

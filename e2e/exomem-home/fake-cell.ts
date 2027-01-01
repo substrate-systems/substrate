@@ -307,7 +307,7 @@ export function startFakeCell(options: {
     return json(response, 200, state);
   });
 
-  // Like the real gateway, which serves one app of one account only so many calls at a time.
+  // Like the real gateway, which serves one app of one account only so many calls at a time and lets the next wait.
   const CALLS_AT_ONCE = 4;
   const serving = new Map<string, number>();
   const server = createServer(
@@ -322,9 +322,9 @@ export function startFakeCell(options: {
         const access = await findCloudOAuthAccessToken(digestSecret(bearer), [options.resource]);
         if (!access) return json(response, 401, { error: "ACCESS_TOKEN_INVALID" });
         const { tenantId } = access;
-        const busy = serving.get(tenantId) ?? 0;
-        if (busy >= CALLS_AT_ONCE) return json(response, 429, { error: "RATE_LIMITED" });
-        serving.set(tenantId, busy + 1);
+        while ((serving.get(tenantId) ?? 0) >= CALLS_AT_ONCE)
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        serving.set(tenantId, (serving.get(tenantId) ?? 0) + 1);
         response.once("close", () => serving.set(tenantId, serving.get(tenantId)! - 1));
         // Like the real cell's Streamable HTTP transport, a POST must accept both answer
         // formats. The real transport answers as JSON or as an event stream; this fake
