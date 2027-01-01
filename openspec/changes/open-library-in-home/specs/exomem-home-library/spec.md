@@ -148,12 +148,18 @@ Home SHALL NOT show the reads that it makes for the owner as activity of an app.
 A page SHALL open at an address of its own and show its title and its text. It SHALL show its kind and the day of its last change when the answer gives them, and no kind otherwise.
 A page that the memory names only by its path SHALL stand in a list without a link.
 Its text SHALL be shown without running scripts or loading remote pictures. It SHALL say when it is only a part or an excerpt.
+Where a page uses the memory's own notation, its text SHALL read without it: the label of a line stands beside the line, the name of another page stands without brackets, and the tags and the anchor after a labelled line are left out. Text copied from a file SHALL keep every sign.
 The route SHALL read only a memory address, a short id or a path, and SHALL refuse every other address.
 
 #### Scenario: A page is gone
 
 - **WHEN** a person opens the address of a page that the memory no longer has
 - **THEN** Home says that it could not be found, and does not offer another try
+
+#### Scenario: An assistant wrote the page
+
+- **WHEN** a page holds the line `- [open_question] Which tail does [[Kites/Red kite]] need? #kites ^tail`
+- **THEN** it shows "Open question" and "Which tail does Red kite need?"
 
 #### Scenario: A page links to another page of the memory
 
