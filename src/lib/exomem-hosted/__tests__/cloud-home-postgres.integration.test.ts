@@ -205,7 +205,7 @@ type CellRelease = {
   version: string;
   released_on: string;
   notes: string[];
-  items?: { title: string | null; text: string }[];
+  items?: { title: string | null; text: string; group?: string | null }[];
 };
 
 /** A cell that runs `version` and serves `releases` for the `whats_new` section. */
@@ -1384,8 +1384,8 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
           released_on: "2026-11-26",
           notes: ["Search finds more.", "Faster saves."],
           items: [
-            { title: "Better search", text: "Search finds more." },
-            { title: null, text: "Faster saves." },
+            { title: "Better search", text: "Search finds more.", group: "find" },
+            { title: null, text: "Faster saves.", group: null },
           ],
         },
         { version: "1.9.0", released_on: "2026-11-20", notes: ["Already dismissed."] },
@@ -1398,7 +1398,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
             version: "1.10.0",
             released_on: "2026-11-26",
             notes: [
-              { title: "Better search", text: "Search finds more." },
+              { title: "Better search", text: "Search finds more.", group: "find" },
               { title: null, text: "Faster saves." },
             ],
           },

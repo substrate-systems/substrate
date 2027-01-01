@@ -118,7 +118,7 @@ app's state SHALL come from the one list query.
 
 #### Scenario: Every family ended
 
-- **WHEN** no family under the app's grant holds a usable credential
+- **WHEN** no family under the grant of an app that Home lists holds a usable credential
 - **THEN** the row reads "Signed out", and the app's sign on Overview and in the
   tabs has "signed out" under it
 - **AND** the pane reads "signed out since `<date>`" or "signed out" and tells the
@@ -130,6 +130,21 @@ app's state SHALL come from the one list query.
 - **THEN** the row reads "Sign-in unknown", the pane reads "sign-in unknown", and neither claims that the app is connected
 
 ## ADDED Requirements
+
+### Requirement: Home lists an app that signed out once
+
+An app registers anew when it connects again, and Home cannot tell that from the same app on another computer: entries of one name count as one app. Home SHALL leave out a signed-out entry when a later entry of the same name exists, or one that is not signed out. It SHALL show the entry again at the next read once no such other entry is left.
+An app that names itself SHALL NOT stand for one whose name Home vouches for. Every entry that is not signed out SHALL stay in the list.
+
+#### Scenario: The same app is signed out more than once
+
+- **WHEN** the list holds several signed-out entries of one name, all named by Home or all by themselves, and every entry of that name is signed out
+- **THEN** Overview and Apps show the entry that connected last, and no other of them
+
+#### Scenario: Two entries of one name are in use
+
+- **WHEN** two entries of one name are not signed out
+- **THEN** Overview and Apps show both
 
 ### Requirement: Exomem theme follows an explicit account choice
 

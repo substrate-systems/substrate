@@ -107,15 +107,25 @@ export function TextField({
 /** A labelled field for text with line breaks. */
 export function TextArea({
   label,
+  labelInside = false,
   ...input
-}: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "className" | "id"> & { label: string }) {
+}: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "className" | "id"> & {
+  label: string;
+  /** The label stands in the empty field; above it only a screen reader finds it. */
+  labelInside?: boolean;
+}) {
   const id = useId();
   return (
     <div className={styles.field}>
-      <label className={styles.label} htmlFor={id}>
+      <label className={labelInside ? "sr-only" : styles.label} htmlFor={id}>
         {label}
       </label>
-      <textarea {...input} id={id} className={`${styles.input} ${styles.multiline}`} />
+      <textarea
+        placeholder={labelInside ? label : undefined}
+        {...input}
+        id={id}
+        className={`${styles.input} ${styles.multiline}`}
+      />
     </div>
   );
 }

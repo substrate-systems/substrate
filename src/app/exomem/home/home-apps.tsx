@@ -16,7 +16,15 @@ import { PageNotices } from "./home-notices";
 import { AppsPlaceholder } from "./home-placeholders";
 import { useHome } from "./home-provider";
 import { Row, RowButton } from "./home-rows";
-import { appClaim, appGlyph, appMeta, appsByContext, appSilence, appState } from "./home-view";
+import {
+  appClaim,
+  appGlyph,
+  appMeta,
+  appsByContext,
+  appSilence,
+  appState,
+  withoutLeftovers,
+} from "./home-view";
 import { behindHash } from "./library-name";
 import pages from "./home-pages.module.css";
 import styles from "./home.module.css";
@@ -182,7 +190,7 @@ function JoinsInAs({ app }: { app: HomeApp }) {
 function AppLevel({ app, facts }: { app: HomeApp; facts: HomeFacts }) {
   const { apps, disconnected, levelMessage, levelPending, onLevel } = useHome();
   const others = appsByContext(
-    (apps ?? []).filter((other) => other.id !== app.id),
+    withoutLeftovers(apps ?? []).filter((other) => other.id !== app.id),
     disconnected
   )[app.context];
   return (
@@ -326,7 +334,8 @@ function AppPanel({ app, facts }: { app: HomeApp; facts: HomeFacts }) {
 }
 
 function AppsBody({ facts }: { facts: HomeFacts }) {
-  const { apps, appsFailed, billing, connect, disconnected, shownApp } = useHome();
+  const { apps: all, appsFailed, billing, connect, disconnected, shownApp } = useHome();
+  const apps = all && withoutLeftovers(all);
   const ended = facts.variant === "ended";
   const shown =
     apps?.find((app) => app.id === shownApp) ??
@@ -337,11 +346,11 @@ function AppsBody({ facts }: { facts: HomeFacts }) {
   // A link to "Instructions" from before Home had pages: its row arrives with the apps.
   const jumped = useRef(false);
   useEffect(() => {
-    if (jumped.current || !apps) return;
+    if (jumped.current || !all) return;
     jumped.current = true;
     if (behindHash() === HOME_INSTRUCTIONS_ANCHOR)
       document.getElementById(HOME_INSTRUCTIONS_ANCHOR)?.scrollIntoView();
-  }, [apps]);
+  }, [all]);
 
   // The apps that are connected have their guide in the panel.
   const known = new Set((facts.connected ?? []).map(connectedAssistant));

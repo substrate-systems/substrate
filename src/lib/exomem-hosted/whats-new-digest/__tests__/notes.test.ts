@@ -6,6 +6,9 @@ import { monthNotes, parseNotesFile, resolveSelection } from "../notes";
 // `src/exomem/release_notes_format.py`, printed as JSON, not a shape derived from this validator.
 const WITH_NOTES =
   '{"schema": 2, "releases": [{"version": "1.4.2", "released_on": "2026-11-12", "notes": [{"title": "Faster search", "text": "Search answers in about half the time on large memories."}, {"title": null, "text": "The assistant now says when a memory was last changed."}]}]}';
+const WITH_GROUPS = WITH_NOTES.replace('"schema": 2', '"schema": 3')
+  .replace('"title": "Faster search"', '"group": "speed", "title": "Faster search"')
+  .replace('"title": null', '"group": null, "title": null');
 const NO_NOTES = '{"schema": 2, "releases": []}';
 
 describe("the release notes file", () => {
@@ -18,6 +21,12 @@ describe("the release notes file", () => {
     ]);
   });
 
+  it("reads a file with groups, which the email leaves out", () => {
+    const parsed = parseNotesFile(WITH_GROUPS, "1.4.2");
+    assert.deepEqual(parsed, parseNotesFile(WITH_NOTES, "1.4.2"));
+    assert.ok(parsed.ok && parsed.release);
+  });
+
   it("reads a release with no notes as no notes", () => {
     assert.deepEqual(parseNotesFile(NO_NOTES, "1.4.2"), { ok: true, release: null });
   });
@@ -25,6 +34,10 @@ describe("the release notes file", () => {
   const unreadable: Array<[string, string]> = [
     ["a note keyed `sentence`", WITH_NOTES.replaceAll('"text"', '"sentence"')],
     ["an older schema", WITH_NOTES.replace('"schema": 2', '"schema": 1')],
+    ["a schema that is not known yet", WITH_NOTES.replace('"schema": 2', '"schema": 4')],
+    ["a group in the schema without groups", WITH_GROUPS.replace('"schema": 3', '"schema": 2')],
+    ["a note without its group", WITH_GROUPS.replace('"group": null, ', "")],
+    ["a blank group", WITH_GROUPS.replace('"group": "speed"', '"group": " "')],
     ["an extra key on a note", WITH_NOTES.replace('"title": null,', '"title": null, "id": 3,')],
     [
       "a blank sentence",

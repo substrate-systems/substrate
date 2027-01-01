@@ -10,8 +10,11 @@
 import { executeExomemSql } from "./db";
 import { compareReleaseVersions, releaseVersion, type ReleaseVersion } from "./release-tag";
 
-/** One change: a short title when the release build wrote one (older images have none), and its sentence. */
-export type WhatsNewNote = { title: string | null; text: string };
+/**
+ * One change: a short title when the release build wrote one (older images have none), its sentence,
+ * and the group that its author put it in, when the image serves groups.
+ */
+export type WhatsNewNote = { title: string | null; text: string; group?: string };
 
 export type WhatsNewRelease = { version: string; released_on: string; notes: WhatsNewNote[] };
 

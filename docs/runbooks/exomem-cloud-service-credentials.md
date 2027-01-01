@@ -59,7 +59,7 @@ unaffected and needs no reissue.
 
 `GET /api/exomem/admin/service-credentials?tenantId=...` (or `?email=...`)
 lists id, principal, `createdAt` and `revokedAt` — never a secret or a
-digest.
+digest. Encode the address for the URL: an `&` in it is `%26`.
 
 ## Verify
 

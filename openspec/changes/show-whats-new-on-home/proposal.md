@@ -11,7 +11,7 @@ An Exomem Cloud owner's cell upgrades often, and Home never says what changed. T
 - Substrate keeps, per tenant, the version the owner dismissed at. Before the first dismissal, Home shows only releases after the cell was created, so a new owner sees nothing old.
 - A cell image without the section, an unreachable cell or a release with no notes shows no section and no error.
 
-Out of scope: email about updates, and notes for Substrate's own changes.
+Out of scope: what an email about updates says, and notes for Substrate's own changes.
 
 ## Capabilities
 

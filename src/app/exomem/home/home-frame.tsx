@@ -252,14 +252,11 @@ export function PageHead({
         <span aria-current="page">{title}</span>
         {aside != null && <div className={styles.aside}>{aside}</div>}
       </nav>
-      {children ? (
-        <div className={styles.titleRow}>
-          <h1 className={styles.title}>{title}</h1>
-          {children}
-        </div>
-      ) : (
+      {/* One title, whether or not something stands beside it yet: a new one would lose the focus. */}
+      <div className={children ? styles.titleRow : undefined}>
         <h1 className={styles.title}>{title}</h1>
-      )}
+        {children}
+      </div>
     </>
   );
 }

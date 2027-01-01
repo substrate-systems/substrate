@@ -129,8 +129,18 @@ const ActivityAnswer = z.union([z.object({ activity: ActivityPayload }), Activit
 // One titled note. A cell lists each release's sentences in `notes`; a newer one adds
 // `items`, the same notes with a short title each. Home reads `items` when present.
 const WhatsNewItem = z
-  .object({ title: z.string().nullable(), text: z.string() })
-  .transform(({ title, text }) => ({ title: title?.trim() ? title : null, text }));
+  // `group` says what the change is about. An older image has none, and a newer one may name a group
+  // that Home does not know; neither may cost the owner the notes.
+  .object({
+    title: z.string().nullable(),
+    text: z.string(),
+    group: z.string().nullish().catch(null),
+  })
+  .transform(({ title, text, group }) => ({
+    title: title?.trim() ? title : null,
+    text,
+    ...(group && { group }),
+  }));
 
 // The cell's release notes: the running version and the newest 20 releases that
 // have notes, newest first. The strings are text for a person; Home renders them
@@ -1223,6 +1233,9 @@ const PASTE_NOT_SENT: ReadonlySet<CloudHomeUnavailableReason> = new Set([
   "ACCOUNT_ACCESS_CLOSED",
 ]);
 
+/** What the writer took out of the text. Its other notes about a save are for assistants. */
+const TAKEN_OUT = /^Removed .+ before saving\./;
+
 function pasteOutcome(answer: CellAnswer): HomePasteOutcome {
   if (answer.kind === "unavailable" && PASTE_NOT_SENT.has(answer.view.reason)) {
     return { state: "unavailable" };
@@ -1231,7 +1244,13 @@ function pasteOutcome(answer: CellAnswer): HomePasteOutcome {
   const receipt = PastedSourceReceipt.safeParse(answer.value);
   if (!receipt.success || receipt.data.source_projection !== undefined) return { state: "unknown" };
   const { state, mutated, warnings_count } = receipt.data.diagnostics.operational;
-  const warningSummary = { warnings: receipt.data.warnings ?? [], warningCount: warnings_count };
+  const sent = receipt.data.warnings ?? [];
+  const warnings = sent
+    .filter((warning) => TAKEN_OUT.test(warning))
+    .map((warning) => warning.replace("Tell the person; the", "The"));
+  // A note that did not arrive may be one of those, so it still counts.
+  const missing = Math.max(0, warnings_count - sent.length);
+  const warningSummary = { warnings, warningCount: warnings.length + missing };
   if (state === "committed" && mutated && receipt.data.capture_outcome === undefined) {
     return { state: "saved", ...warningSummary };
   }
