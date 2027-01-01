@@ -902,8 +902,19 @@ p.panelNote {
 }
 
 .whatsNewList li + li,
-.whatsNewOlder {
+.whatsNewFold + .whatsNewFold,
+.whatsNewList + .whatsNewFolds {
   border-top: 1px solid var(--exo-rule);
+}
+
+.whatsNewGroup {
+  color: var(--fg-primary);
+  font: 600 15px/22px var(--font-sans-exo);
+}
+
+/* An opened group's changes stand in from its row. */
+.whatsNewInside {
+  padding-left: 16px;
 }
 
 .whatsNewText,

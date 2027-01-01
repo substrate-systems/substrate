@@ -27,7 +27,8 @@ export type ParsedNotesFile =
   | { ok: true; release: ReleaseNotes | null }
   | { ok: false; reason: string };
 
-const NOTES_FILE_SCHEMA = 2;
+/** Schema 3 adds each note's group, which the email does not use. */
+const NOTES_FILE_SCHEMAS: readonly unknown[] = [2, 3];
 
 function isNonBlankText(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";
@@ -58,10 +59,10 @@ export function parseNotesFile(text: string, expectedVersion: string): ParsedNot
     !document ||
     typeof document !== "object" ||
     Array.isArray(document) ||
-    document.schema !== NOTES_FILE_SCHEMA ||
+    !NOTES_FILE_SCHEMAS.includes(document.schema) ||
     !Array.isArray(document.releases)
   ) {
-    return { ok: false, reason: `not a schema ${NOTES_FILE_SCHEMA} notes file` };
+    return { ok: false, reason: `not a schema ${NOTES_FILE_SCHEMAS.join(" or ")} notes file` };
   }
   if (document.releases.length === 0) return { ok: true, release: null };
   if (document.releases.length > 1)
@@ -78,19 +79,21 @@ export function parseNotesFile(text: string, expectedVersion: string): ParsedNot
   if (!Array.isArray(entry.notes) || entry.notes.length === 0) {
     return { ok: false, reason: "the release has no notes" };
   }
+  const grouped = document.schema === 3;
   const notes: DigestNote[] = [];
   for (const raw of entry.notes) {
     const note = raw as Record<string, unknown> | null;
     const keys = note && typeof note === "object" && !Array.isArray(note) ? Object.keys(note) : [];
     if (
       !note ||
-      keys.length !== 2 ||
+      keys.length !== (grouped ? 3 : 2) ||
       !keys.includes("title") ||
       !keys.includes("text") ||
       !isNonBlankText(note.text) ||
-      !(note.title === null || isNonBlankText(note.title))
+      !(note.title === null || isNonBlankText(note.title)) ||
+      (grouped && !(note.group === null || isNonBlankText(note.group)))
     ) {
-      return { ok: false, reason: "a note is not an object with a title and a text" };
+      return { ok: false, reason: "a note does not have exactly the keys and texts of its schema" };
     }
     notes.push({ title: note.title as string | null, text: note.text });
   }

@@ -7,6 +7,7 @@ import { Hero } from "./home-chrome";
 import { type HomePage, PageHead } from "./home-frame";
 import { KeptDraft } from "./home-import";
 import { BILLING_FAILED, PageMessage } from "./home-notices";
+import { CollectionsLoading } from "./collections-loading";
 import { LibraryLoading } from "./library-loading";
 import { AddPlaceholder, PagePlaceholder } from "./home-placeholders";
 import { useHome } from "./home-provider";
@@ -54,10 +55,10 @@ export function HomeNotReady({ kind, page }: { kind: NotHome; page: HomePage }) 
     signingOut,
   } = useHome();
   if (kind === "loading") {
-    if (page === "library")
+    if (page === "library" || page === "collections" || page === "plans")
       return (
         <>
-          <LibraryLoading />
+          {page === "library" ? <LibraryLoading /> : <CollectionsLoading of={page} />}
           <p className="sr-only">{CHECKING}</p>
           <PageMessage />
         </>

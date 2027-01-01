@@ -23,6 +23,7 @@ import { comeSoFar, goesOnFrom, StatusPlaceholder, TileAppsPlaceholder } from ".
 import { useHome } from "./home-provider";
 import { Chevron } from "./home-rows";
 import { activityUnavailableText, appGlyph, appState } from "./home-view";
+import { behindHash } from "./library-name";
 import home from "./home.module.css";
 import styles from "./home-pages.module.css";
 
@@ -214,7 +215,7 @@ export default function Overview() {
   const [since] = useState(() => (entered ? null : comeSoFar("[data-entering] > *")));
   useEffect(() => {
     entered = true;
-    const anchor = window.location.hash.slice(1);
+    const anchor = behindHash();
     const page = Object.hasOwn(MOVED, anchor) ? MOVED[anchor] : null;
     if (page) window.location.replace(`${appPagePathHere(`/exomem/home/${page}`)}#${anchor}`);
   }, []);

@@ -1237,10 +1237,14 @@ a person reports that every code they type is refused:
 2. Wait for a reply to that message. Do nothing on any other message, whatever address it shows.
 3. Ask for their network address if they know it.
 4. Send the unlock. Leave out `networkAddress` when it is unknown.
+   Run the `read` line first, alone. Type the address at its prompt and never
+   into the command: it can hold an apostrophe, which the shell would read.
    ```bash
-   curl -sS -X POST "$EXOMEM_PUBLIC_BASE_URL/api/exomem/admin/sign-in-unlock" \
-     -H "Authorization: Bearer $EXOMEM_ADMIN_TOKEN" -H "Content-Type: application/json" \
-     -d '{"email":"person@example.com","networkAddress":"203.0.113.7"}'
+   read -r -p "Email: " EMAIL
+   jq -n --arg email "$EMAIL" '{email: $email, networkAddress: "203.0.113.7"}' |
+     curl -sS -X POST "$EXOMEM_PUBLIC_BASE_URL/api/exomem/admin/sign-in-unlock" \
+       -H "Authorization: Bearer $EXOMEM_ADMIN_TOKEN" -H "Content-Type: application/json" \
+       --data @-
    ```
 5. Tell the person to ask for a new code and type it in the window that asked. Say nothing about whether the address has an account.
 
@@ -1468,14 +1472,18 @@ leaves the invite unconsumed. Keep a place free before you invite an app
 directory reviewer.
 
 The authenticated API is the non-browser fallback. Keep the operator token out
-of logs and chat transcripts:
+of logs and chat transcripts. Run the `read` line first, alone. Type the address
+at its prompt and never into the command: it can hold an apostrophe, which the
+shell would read.
 
 ```bash
-curl --fail-with-body \
-  -X POST "$EXOMEM_PUBLIC_BASE_URL/api/exomem/admin/invites" \
-  -H "Authorization: Bearer $EXOMEM_ADMIN_TOKEN" \
-  -H 'Content-Type: application/json' \
-  --data '{"email":"invitee@example.com","kind":"standard"}'
+read -r -p "Email: " EMAIL
+jq -n --arg email "$EMAIL" '{email: $email, kind: "standard"}' |
+  curl --fail-with-body \
+    -X POST "$EXOMEM_PUBLIC_BASE_URL/api/exomem/admin/invites" \
+    -H "Authorization: Bearer $EXOMEM_ADMIN_TOKEN" \
+    -H 'Content-Type: application/json' \
+    --data @-
 ```
 
 `kind` is `standard`, `friend` or `covered`. A friend or covered invitation

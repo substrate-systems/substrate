@@ -68,6 +68,9 @@ const TURN_WAITS_MS = [200, 300, 400, 500, 600, 700];
 // Only the paste save waits this long; a slower answer is still "unknown" and is never retried.
 const CELL_SAVE_TIMEOUT_MS = 15_000;
 const MAX_CELL_ANSWER_BYTES = 256 * 1024;
+type CallLimits = { timeoutMs: number; maxBytes?: number };
+/** A person waits for a list or a search of their own memory, and a large one takes longer. */
+export const LIBRARY_LIMITS: CallLimits = { timeoutMs: 12_000, maxBytes: 1024 * 1024 };
 // MCP 2026-07-28 carries the protocol metadata in each request, so a stateless
 // call needs no `initialize` round trip first.
 const MCP_PROTOCOL_VERSION = "2026-07-28";
@@ -126,8 +129,18 @@ const ActivityAnswer = z.union([z.object({ activity: ActivityPayload }), Activit
 // One titled note. A cell lists each release's sentences in `notes`; a newer one adds
 // `items`, the same notes with a short title each. Home reads `items` when present.
 const WhatsNewItem = z
-  .object({ title: z.string().nullable(), text: z.string() })
-  .transform(({ title, text }) => ({ title: title?.trim() ? title : null, text }));
+  // `group` says what the change is about. An older image has none, and a newer one may name a group
+  // that Home does not know; neither may cost the owner the notes.
+  .object({
+    title: z.string().nullable(),
+    text: z.string(),
+    group: z.string().nullish().catch(null),
+  })
+  .transform(({ title, text, group }) => ({
+    title: title?.trim() ? title : null,
+    text,
+    ...(group && { group }),
+  }));
 
 // The cell's release notes: the running version and the newest 20 releases that
 // have notes, newest first. The strings are text for a person; Home renders them
@@ -268,6 +281,8 @@ export type LibraryFilters = {
   filters?: Record<string, unknown>;
 };
 
+export type CollectionFilter = { column: string; op: string; value?: unknown };
+
 // The tools that a memory server lists, with fixed arguments. It refuses every other name.
 export type CloudViewerToolCall =
   | {
@@ -277,13 +292,26 @@ export type CloudViewerToolCall =
         | {
             operation: "schema.inspect";
             arguments: { subject: "note-types" | "entity-types"; limit: 64 };
-          };
+          }
+        | { operation: "records.describe"; arguments: { collection: string } };
+    }
+  | {
+      name: "query_records" | "query_plan_items";
+      arguments: {
+        collection?: string;
+        limit?: number;
+        filters?: CollectionFilter[];
+        sort_by?: string;
+        descending?: boolean;
+        more?: string;
+        options?: Record<string, unknown>;
+      };
     }
   | {
       name: "search_memory";
       arguments: LibraryFilters & {
         query: string;
-        limit: 20 | 25;
+        limit: 20 | 25 | 100;
         detail: "compact" | "full";
         deep: false;
         more?: string;
@@ -294,7 +322,7 @@ export type CloudViewerToolCall =
       name: "read_page";
       arguments:
         | { page: string; part: "text"; options: { include_raw: false } }
-        | { page: "evermatter://map"; more?: string };
+        | { page: "evermatter://map" | `evermatter://map/topic/${string}`; more?: string };
     };
 
 export type CellAnswer =
@@ -628,7 +656,7 @@ async function callHomeTool(
   principal: CloudHomePrincipal,
   call: HomeToolCall | CloudViewerToolCall,
   dependencies: CloudHomeDependencies,
-  timeoutMs: number = CELL_CALL_TIMEOUT_MS
+  { timeoutMs, maxBytes: room }: CallLimits = { timeoutMs: CELL_CALL_TIMEOUT_MS }
 ): Promise<CellAnswer> {
   const { mcpUrl, acceptedResources } = loadExomemCloudResource(dependencies.env);
   const minted = await mintHomeAccessToken(principal, mcpUrl, acceptedResources);
@@ -680,10 +708,13 @@ async function callHomeTool(
   try {
     // Viewer content needs more room; an oversized answer remains unavailable, never truncated JSON.
     const maxBytes =
-      call.name === "read_page" ||
+      room ??
+      (call.name === "read_page" ||
+      call.name === "query_records" ||
+      call.name === "query_plan_items" ||
       (call.name === "inspect_memory" && call.arguments.operation === "graph.map")
         ? 1024 * 1024
-        : MAX_CELL_ANSWER_BYTES;
+        : MAX_CELL_ANSWER_BYTES);
     body = await readCellAnswer(response, maxBytes, requestId);
   } catch {
     body = undefined;
@@ -716,9 +747,11 @@ async function callHomeTool(
     return { kind: "unavailable", view: unavailable("CELL_OUTDATED") };
   }
   const value = answer.data.result.structuredContent;
-  const refusal = CellRefusal.safeParse(value);
-  if (refusal.success) return { kind: "refused", code: refusal.data.error.code };
-  return { kind: "result", value };
+  // A search puts its refusal where its answer stands, under `result`.
+  const refusal = z.union([CellRefusal, z.object({ result: CellRefusal })]).safeParse(value);
+  if (!refusal.success) return { kind: "result", value };
+  const { error } = "result" in refusal.data ? refusal.data.result : refusal.data;
+  return { kind: "refused", code: error.code };
 }
 
 // The connection and its schedule are stored. Every other outcome, such as `retry_later` from a cell
@@ -756,7 +789,7 @@ export async function startSourceRefresh(
         },
       },
       dependencies,
-      CELL_SAVE_TIMEOUT_MS
+      { timeoutMs: CELL_SAVE_TIMEOUT_MS }
     );
   } catch {
     // The connection is made by now, so a failure here only means that the fetch has not started.
@@ -781,11 +814,12 @@ export async function startSourceRefresh(
 export async function callCloudViewerTool(
   principal: CloudHomePrincipal,
   call: CloudViewerToolCall,
-  dependencies: CloudHomeDependencies = {}
+  dependencies: CloudHomeDependencies = {},
+  limits?: CallLimits
 ): Promise<CellAnswer> {
   const cell = await servingCell(principal);
   if (cell.state !== "serving") return { kind: "unavailable", view: cell };
-  return callHomeTool(principal, call, dependencies);
+  return callHomeTool(principal, call, dependencies, limits);
 }
 
 /** Both levels from a `memory_settings` reply, or null when it holds no readable involvement setting. */
@@ -1199,6 +1233,9 @@ const PASTE_NOT_SENT: ReadonlySet<CloudHomeUnavailableReason> = new Set([
   "ACCOUNT_ACCESS_CLOSED",
 ]);
 
+/** What the writer took out of the text. Its other notes about a save are for assistants. */
+const TAKEN_OUT = /^Removed .+ before saving\./;
+
 function pasteOutcome(answer: CellAnswer): HomePasteOutcome {
   if (answer.kind === "unavailable" && PASTE_NOT_SENT.has(answer.view.reason)) {
     return { state: "unavailable" };
@@ -1207,7 +1244,13 @@ function pasteOutcome(answer: CellAnswer): HomePasteOutcome {
   const receipt = PastedSourceReceipt.safeParse(answer.value);
   if (!receipt.success || receipt.data.source_projection !== undefined) return { state: "unknown" };
   const { state, mutated, warnings_count } = receipt.data.diagnostics.operational;
-  const warningSummary = { warnings: receipt.data.warnings ?? [], warningCount: warnings_count };
+  const sent = receipt.data.warnings ?? [];
+  const warnings = sent
+    .filter((warning) => TAKEN_OUT.test(warning))
+    .map((warning) => warning.replace("Tell the person; the", "The"));
+  // A note that did not arrive may be one of those, so it still counts.
+  const missing = Math.max(0, warnings_count - sent.length);
+  const warningSummary = { warnings, warningCount: warnings.length + missing };
   if (state === "committed" && mutated && receipt.data.capture_outcome === undefined) {
     return { state: "saved", ...warningSummary };
   }
@@ -1283,7 +1326,7 @@ export async function handleCloudHomePasteRequest(
         },
       },
       dependencies,
-      CELL_SAVE_TIMEOUT_MS
+      { timeoutMs: CELL_SAVE_TIMEOUT_MS }
     );
     return respond(pasteOutcome(answer));
   } catch (error) {

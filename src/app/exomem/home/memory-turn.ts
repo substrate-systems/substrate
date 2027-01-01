@@ -1,24 +1,58 @@
 /**
  * The memory answers all of a person's Home through four places. Every part of Home that reads it
- * shares three, so that a change a person makes meanwhile finds the fourth free.
+ * shares two: a large memory answers several reads at once more slowly than one after the other, and
+ * a change a person makes meanwhile finds a place free.
  */
-const AT_ONCE = 3;
+const AT_ONCE = 2;
 /** Reads that never end would hold every place. The server itself stops sooner. */
 const DEADLINE_MS = 15_000;
 
-let running = 0;
-const waiting: (() => void)[] = [];
+type Turn = { behind: boolean; go: () => void };
+const running = { all: 0, behind: 0 };
+const waiting: Turn[] = [];
 
-/** Sends a read of the memory as soon as a place is free, in the order in which they were asked. */
-export async function inMemoryTurn<T>(send: (deadline: AbortSignal) => Promise<T>): Promise<T> {
-  if (running < AT_ONCE) running += 1;
-  // The read that ends hands over its place, so nothing that comes later can take it first.
-  else await new Promise<void>((go) => waiting.push(go));
+/**
+ * What stands behind the page takes one place while the page has reads on their way, and two while
+ * it has none. The next free place goes to the page.
+ */
+const free = ({ behind }: Turn) => {
+  if (running.all >= AT_ONCE) return false;
+  const page = running.behind < running.all || waiting.some((turn) => !turn.behind);
+  return !behind || running.behind < (page ? 1 : 2);
+};
+
+function take({ behind }: Turn) {
+  running.all += 1;
+  if (behind) running.behind += 1;
+}
+
+/** The page's own reads go first, and otherwise each goes in the order in which it was asked. */
+function next() {
+  for (;;) {
+    const turn = waiting.find((each) => !each.behind && free(each)) ?? waiting.find(free);
+    if (!turn) return;
+    waiting.splice(waiting.indexOf(turn), 1);
+    take(turn);
+    turn.go();
+  }
+}
+
+/**
+ * Sends a read of the memory as soon as a place is free. `behind` is for what a page does not wait
+ * for, such as the news.
+ */
+export async function inMemoryTurn<T>(
+  send: (deadline: AbortSignal) => Promise<T>,
+  { behind = false }: { behind?: boolean } = {}
+): Promise<T> {
+  const turn: Turn = { behind, go: () => {} };
+  if (free(turn)) take(turn);
+  else await new Promise<void>((go) => waiting.push({ ...turn, go }));
   try {
     return await send(AbortSignal.timeout(DEADLINE_MS));
   } finally {
-    const next = waiting.shift();
-    if (next) next();
-    else running -= 1;
+    running.all -= 1;
+    if (behind) running.behind -= 1;
+    next();
   }
 }

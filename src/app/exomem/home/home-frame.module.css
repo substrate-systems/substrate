@@ -231,6 +231,12 @@
   white-space: nowrap;
 }
 
+.aside {
+  flex: none;
+  margin-left: auto;
+  padding-left: 16px;
+}
+
 .titleRow {
   display: flex;
   align-items: center;

@@ -51,7 +51,8 @@ import {
   type SecretEnvelope,
 } from "./security";
 
-const EMAIL = /^[^\s<>"'`&]+@[^\s<>"'`&]+\.[^\s<>"'`&]+$/;
+// Real addresses hold an apostrophe or "&" before the @, never after it.
+const EMAIL = /^[^\s<>"`]+@[^\s<>"'`&]+\.[^\s<>"'`&]+$/;
 
 /**
  * Every start request that passed the bot check takes at least this long,

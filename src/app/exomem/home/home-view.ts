@@ -686,26 +686,38 @@ export function appState(app: HomeApp, clock: Clock): string | null {
 /** An app of a platform that we checked is that platform's, also when its name is its own. */
 const namesItself = (app: HomeApp) => !app.platform && appClaim(app) !== null;
 
+/** When an app was last let in. One that signs in again by its old registration keeps its first day. */
+const letIn = (app: HomeApp) => Date.parse(app.lastAuthorizedAt ?? app.connectedAt);
+
+/** Whether `other` came after `app`: one that can still reach the memory always did. */
+function after(other: HomeApp, app: HomeApp): boolean {
+  if (other.session.state !== "signed_out") return true;
+  const [one, two] = [letIn(other), letIn(app)];
+  return one === two ? other.id > app.id : one > two;
+}
+
 /**
- * The app to connect again: one that is signed out, and that has not come back as another entry
- * of the same name, as an app does when it registers anew. An app that names itself never stands
- * for one whose name we vouch for.
+ * The apps without the signed-out entries that the same app left behind: it registers anew when it
+ * connects again. Every entry that can still reach the memory stays. An app that names itself
+ * never stands for one whose name we vouch for.
  */
-export function signedOutApp(connected: readonly HomeApp[]): HomeApp | null {
-  return (
-    connected.find(
-      (app) =>
-        app.session.state === "signed_out" &&
-        !connected.some(
-          (other) =>
-            other !== app &&
-            other.session.state !== "signed_out" &&
-            other.displayName === app.displayName &&
-            (!namesItself(other) || namesItself(app))
-        )
-    ) ?? null
+export function withoutLeftovers(apps: readonly HomeApp[]): HomeApp[] {
+  return apps.filter(
+    (app) =>
+      app.session.state !== "signed_out" ||
+      !apps.some(
+        (other) =>
+          other !== app &&
+          other.displayName === app.displayName &&
+          (!namesItself(other) || namesItself(app)) &&
+          after(other, app)
+      )
   );
 }
+
+/** The app to connect again: one that is signed out and has not come back as another entry. */
+export const signedOutApp = (connected: readonly HomeApp[]): HomeApp | null =>
+  withoutLeftovers(connected).find((app) => app.session.state === "signed_out") ?? null;
 
 // --- Delete ---
 
@@ -807,16 +819,42 @@ export function levelRefusalText(code: string): string {
  */
 export type WhatsNewItem = { key: string; title: string | null; text: string };
 
+/** Changes behind one row that the owner opens. */
+export type WhatsNewFold = {
+  key: string;
+  label: string;
+  /** The row's number, unless its label says it. */
+  count: string | null;
+  items: WhatsNewItem[];
+};
+
 export type WhatsNewSectionView = {
   /** The running version Home rendered: what "Got it" records. */
   version: string;
   /** The days of the releases: "25 – 26 Nov", or the one day: "26 November". */
   days: string;
-  /** The changes of the newest days, newest first. */
+  /** The changes that show at once, newest first. */
   items: WhatsNewItem[];
-  /** The changes of every older day, folded into one row until the owner opens it. */
-  older: { label: string; items: WhatsNewItem[] } | null;
+  /** Every other change: by group, or the older days in one row when no note names a group. */
+  folds: WhatsNewFold[];
 };
+
+/** The groups that a note's author can choose, in the order Home shows them. */
+const WHATS_NEW_GROUPS = [
+  ["find", "Finding things"],
+  ["save", "Saving and editing"],
+  ["lists", "Lists and plans"],
+  ["media", "Pictures, files and recordings"],
+  ["apps", "Apps and your own server"],
+  ["privacy", "Privacy and sharing"],
+  ["speed", "Speed and reliability"],
+] as const;
+/** The small repairs. They fold into one row at the end. */
+const WHATS_NEW_FIXES = "fix";
+/** How many of the newest changes stay open above the groups. */
+const WHATS_NEW_OPEN_ITEMS = 4;
+/** Up to this many, every change is open: rows for groups of one would hide more than they sort. */
+const WHATS_NEW_UNGROUPED_ITEMS = 6;
 
 /** How many of the newest release days the pane lists before it folds the rest. */
 const WHATS_NEW_OPEN_DAYS = 2;
@@ -840,7 +878,8 @@ export function whatsNewView(
   clock: Clock
 ): WhatsNewSectionView | null {
   if (whatsNew === null || whatsNew === "not_released" || whatsNew.state !== "live") return null;
-  const days: { key: string; items: WhatsNewItem[] }[] = [];
+  type Grouped = WhatsNewItem & { group: string | null };
+  const days: { key: string; items: Grouped[] }[] = [];
   // The cell lists releases newest first; a day keeps its releases in that order.
   for (const release of whatsNew.releases) {
     let day = days.find((known) => known.key === release.released_on);
@@ -854,6 +893,7 @@ export function whatsNewView(
         key: `${release.version}:${day.items.length}`,
         title: note.title,
         text: note.text,
+        group: note.group ?? null,
       });
     }
   }
@@ -861,19 +901,65 @@ export function whatsNewView(
   // Newest day first by date, so a release numbered higher but dated earlier cannot turn
   // the range around. ISO dates sort as text.
   days.sort((a, b) => (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
+  const shown = {
+    version: whatsNew.version,
+    days: dayRange(days[days.length - 1].key, days[0].key, clock),
+  };
+  const all = days.flatMap((day) => day.items);
+  const plain = (items: Grouped[]): WhatsNewItem[] =>
+    items.map(({ key, title, text }) => ({ key, title, text }));
+  if (all.some(({ group }) => group !== null)) {
+    const isFix = ({ group }: Grouped) => group === WHATS_NEW_FIXES;
+    // An update of small fixes alone shows them: one closed row would say nothing of what is new.
+    const onlyFixes = all.every(isFix);
+    const changes = onlyFixes ? all : all.filter((item) => !isFix(item));
+    const open =
+      changes.length <= WHATS_NEW_UNGROUPED_ITEMS ? changes.length : WHATS_NEW_OPEN_ITEMS;
+    const rest = onlyFixes ? [] : changes.slice(open);
+    const fixes = onlyFixes ? all.slice(open) : all.filter(isFix);
+    const isKnown = (group: string | null) => WHATS_NEW_GROUPS.some(([key]) => key === group);
+    const fold = (key: string, label: string, items: Grouped[]) => ({
+      key,
+      label,
+      count: count(items.length),
+      items: plain(items),
+    });
+    return {
+      ...shown,
+      items: plain(changes.slice(0, open)),
+      folds: [
+        ...WHATS_NEW_GROUPS.map(([key, label]) =>
+          fold(
+            key,
+            label,
+            rest.filter(({ group }) => group === key)
+          )
+        ),
+        fold(
+          "other",
+          "Other changes",
+          rest.filter(({ group }) => !isKnown(group))
+        ),
+        fold(WHATS_NEW_FIXES, "Smaller fixes", fixes),
+      ].filter(({ items }) => items.length > 0),
+    };
+  }
   const open = days.slice(0, WHATS_NEW_OPEN_DAYS);
   const folded = days.slice(WHATS_NEW_OPEN_DAYS);
   const foldedItems = folded.flatMap((day) => day.items);
   return {
-    version: whatsNew.version,
-    days: dayRange(days[days.length - 1].key, days[0].key, clock),
-    items: open.flatMap((day) => day.items),
-    older: folded.length
-      ? {
-          label: `${count(foldedItems.length)} more · ${dayRange(folded[folded.length - 1].key, folded[0].key, clock)}`,
-          items: foldedItems,
-        }
-      : null,
+    ...shown,
+    items: plain(open.flatMap((day) => day.items)),
+    folds: folded.length
+      ? [
+          {
+            key: "older",
+            label: `${count(foldedItems.length)} more · ${dayRange(folded[folded.length - 1].key, folded[0].key, clock)}`,
+            count: null,
+            items: plain(foldedItems),
+          },
+        ]
+      : [],
   };
 }
 

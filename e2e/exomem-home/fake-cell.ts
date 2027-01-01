@@ -5,6 +5,7 @@
 // the token's own tenant. Behind that, each tenant gets a small in-memory cell with
 // the levels and activity the tests set through /__control.
 
+import { describeCollection, type FakeCollection, queryCollections } from "./fake-collections";
 import {
   createServer as createHttpServer,
   type IncomingMessage,
@@ -38,7 +39,7 @@ export type FakeCellState = {
       version: string;
       released_on: string;
       notes: string[];
-      items?: { title: string | null; text: string }[];
+      items?: { title: string | null; text: string; group?: string | null }[];
     }[];
   };
   pasteCalls?: string[];
@@ -54,8 +55,12 @@ export type FakeCellState = {
     "note-types": unknown;
     "entity-types": unknown;
     map: unknown;
+    /** What the memory joins to a topic, by the topic's key. */
+    byTopic?: Record<string, unknown>;
     pages: LibraryPage[];
   };
+  /** What Collections and Plans read: each with its fields and its rows. */
+  collections?: FakeCollection[];
   /** Calls of Library whose text this names are held back until it is cleared. */
   libraryHeld?: string | null;
   viewerMap?: unknown;
@@ -84,7 +89,6 @@ type LibraryPage = {
 /** The memory server's search, as far as Library asks it: its filters, and pages of a list. */
 function searchLibrary(pages: LibraryPage[], args: Record<string, unknown>) {
   const filters = JSON.stringify(args.filters ?? {});
-  const kind = /entity_type":\{"\$eq":"([^"]+)"/.exec(filters)?.[1];
   const until = /"\$lte":"([^"]+)"/.exec(filters)?.[1];
   const has = (list: unknown, value?: string) =>
     !Array.isArray(list) || (value !== undefined && list.includes(value));
@@ -96,9 +100,6 @@ function searchLibrary(pages: LibraryPage[], args: Record<string, unknown>) {
       (!filters.includes('"$contains":"evidence"') || !page.tags?.includes("evidence")) &&
       (!filters.includes('"page.type":{"$eq":"source"}') || page.type !== "source") &&
       (!until || page.updated <= until) &&
-      // No invented page names a topic of its own.
-      !filters.includes("page.frontmatter:/topics") &&
-      (!kind || page.entity_type === kind) &&
       (!args.projects || page.projects?.some((key) => has(args.projects, key))) &&
       `${page.title} ${page.excerpt ?? ""}`.toLowerCase().includes(String(args.query).toLowerCase())
   );
@@ -208,14 +209,33 @@ export function startFakeCell(options: {
     // A memory server puts the map and a search under `result`, and a page at the top.
     if (name === "inspect_memory" && args.operation === "graph.map")
       return { answer: { result: state.viewerMap ?? { available: false } } };
-    if (state.library && name === "search_memory" && args.limit === 25)
+    // A served memory refuses a field that it keeps no index for.
+    if (name === "search_memory" && JSON.stringify(args).includes("page.frontmatter:"))
+      return { answer: { result: { error: { code: "UNSUPPORTED_FILTER_FIELD" } } } };
+    if (state.library && name === "search_memory" && Number(args.limit) >= 25)
       return { answer: { result: searchLibrary(state.library.pages, args) } };
     if (state.library && name === "inspect_memory" && args.operation === "schema.inspect") {
       const { subject } = args.arguments as { subject: "note-types" | "entity-types" };
       return { answer: state.library[subject] };
     }
+    if (state.collections && /^query_(records|plan_items)$/.test(name))
+      return { answer: queryCollections(state.collections, name === "query_plan_items", args) };
+    if (state.collections && name === "inspect_memory" && args.operation === "records.describe") {
+      const { collection } = args.arguments as { collection: string };
+      return { answer: describeCollection(state.collections, collection) };
+    }
     if (state.library && name === "read_page" && args.page === "evermatter://map")
       return { answer: state.library.map };
+    if (
+      state.library &&
+      name === "read_page" &&
+      /^evermatter:\/\/map\/topic\//.test(String(args.page))
+    )
+      return {
+        answer: state.library.byTopic?.[String(args.page).split("/").at(-1)!] ?? {
+          error: { code: "NOT_FOUND" },
+        },
+      };
     if (name === "search_memory") return { answer: { result: state.viewerSearch ?? { hits: [] } } };
     if (name === "read_page")
       return {

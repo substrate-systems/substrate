@@ -62,7 +62,26 @@ const LIBRARY = {
     items: [
       { kind: "anchor", anchor_kind: "project", title: "River walk", ref: "project:river-walk" },
       { kind: "topic", title: "Paper craft", ref: "evermatter://map/topic/paper-craft" },
+      { kind: "topic", title: "Weather", ref: "evermatter://map/topic/weather" },
     ],
+  },
+  byTopic: {
+    "paper-craft": {
+      state: "ready",
+      stale: true,
+      items: [
+        {
+          kind: "note",
+          title: "Folding a lantern",
+          ref: "evermatter://memory/00000000-0000-4000-8000-000000000400",
+        },
+        {
+          kind: "collection",
+          title: "Paper stock",
+          ref: "evermatter://memory/00000000-0000-4000-8000-000000000401",
+        },
+      ],
+    },
   },
   pages: [
     ...insights,
@@ -320,7 +339,17 @@ test("entities and files have a page for each kind", async ({ page }) => {
   await page.goto("/exomem/home/library/topics");
   await page.getByRole("link", { name: "Paper craft" }).click();
   await expect(title(page, "Paper craft")).toBeVisible();
-  await expect(page.getByText("No page names this topic itself.")).toBeVisible();
+  await expect(page.getByRole("link", { name: /Folding a lantern/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Paper stock/ })).toBeVisible();
+  await expect(page.getByText(/Sources and files are not listed here\./)).toBeVisible();
+  await expect(page.getByText(/still sorting what was saved last/)).toBeVisible();
+  // The memory does not search inside a topic, so the page offers no Find there.
+  await expect(page.getByRole("searchbox")).toHaveCount(0);
+  await page.goBack();
+  await page.getByRole("link", { name: "Weather" }).click();
+  await expect(
+    page.getByText("Nothing that your apps wrote is under this topic yet.")
+  ).toBeVisible();
 
   await page.goto("/exomem/home/library/sources");
   await expect(page.getByRole("link", { name: /Kite plan/ })).toBeVisible();
@@ -366,6 +395,11 @@ test("Find asks on Enter, and the phrase stays out of the address", async ({ pag
   await expect(page.getByText("Nothing found.")).toBeVisible();
   await field.fill("");
   await expect(page.getByRole("heading", { level: 2, name: "Comes in" })).toBeVisible();
+  // What was typed goes with the session, also while the page still stands behind the dialog.
+  await field.fill("old mill");
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Signed out", exact: true })).toBeVisible();
+  await expect(page.locator('input[type="search"]')).toHaveValue("");
 });
 
 test("a slow part keeps its place, and says after a second that it is loading", async ({
@@ -382,6 +416,19 @@ test("a slow part keeps its place, and says after a second that it is loading", 
   await setCell(owner, { libraryHeld: null });
   await expect(page.getByRole("link", { name: "People 2" })).toBeVisible();
   expect(await entities.boundingBox()).toEqual(stood);
+});
+
+test("the focus stays at a title while its number comes in", async ({ page }) => {
+  const owner = await open(page, { libraryHeld: "note-types" });
+  await page.goto("/exomem/home/library");
+  await page.getByRole("link", { name: /^Entities/ }).click();
+  const heading = title(page, "Entities");
+  await expect(heading).toBeFocused();
+  const number = heading.locator("xpath=following-sibling::*");
+  await expect(number).toHaveCount(0);
+  await setCell(owner, { libraryHeld: null });
+  await expect(number).toHaveText("3");
+  await expect(heading).toBeFocused();
 });
 
 test("an empty memory and a failed read are not the same", async ({ page }) => {

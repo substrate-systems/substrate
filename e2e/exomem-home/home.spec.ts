@@ -22,6 +22,7 @@ import {
   createDeletionLink,
   createOwner,
   createReviewer,
+  goTo,
   grantRevoked,
   issueExportLink,
   markExportReady,
@@ -325,10 +326,7 @@ for (const answered of [true, false])
     await expect(memory).toBeVisible();
     // The apps arrive after the page.
     await expect.poll(ownersData).toBeGreaterThan(1);
-    await page
-      .getByRole("navigation", { name: /^(Menu|Pages)$/ })
-      .getByRole("link", { name: "Settings" })
-      .click();
+    await goTo(page, "Settings");
     await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     const confirmation = page.getByRole("dialog", { name: "Signed out", exact: true });
@@ -571,6 +569,49 @@ test("What’s new shows the cell's notes until the owner presses Got it, and st
   await page.reload();
   await expect(page.getByRole("region", { name: "Apps" })).toBeVisible();
   await expect(page.getByRole("button", { name: /^What’s new/ })).toHaveCount(0);
+});
+
+test("What’s new keeps the newest open and folds the rest by group", async ({ page }) => {
+  const owner = await createOwner();
+  await pool.query(
+    "UPDATE exomem_cloud_cells SET created_at = now() - interval '30 days' WHERE cell_id = $1",
+    [owner.cellId]
+  );
+  const items = [
+    ...[1, 2, 3, 4, 5, 6].map((n) => ({
+      title: `Search change ${n}`,
+      text: `S${n}.`,
+      group: "find",
+    })),
+    { title: "A list change", text: "L.", group: "lists" },
+    { title: "A small repair", text: "R.", group: "fix" },
+    { title: "Another repair", text: "Q.", group: "fix" },
+  ];
+  await setCell(owner, {
+    whatsNew: {
+      version: "1.3.0",
+      releases: [
+        {
+          version: "1.3.0",
+          released_on: new Date().toISOString().slice(0, 10),
+          notes: items.map(({ text }) => text),
+          items,
+        },
+      ],
+    },
+  });
+  await openHome(page, owner);
+  await page.getByRole("button", { name: "What’s new, not read yet", exact: true }).click();
+  const pane = page.getByRole("dialog", { name: /^What’s new/ });
+  await expect(pane.getByRole("button", { name: "Search change 4" })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Search change 5" })).toBeHidden();
+  await expect(pane.getByRole("button", { name: "A small repair" })).toBeHidden();
+  const search = pane.getByRole("button", { name: "Finding things 2", exact: true });
+  await expect(search).toHaveAttribute("aria-expanded", "false");
+  await search.click();
+  await expect(pane.getByRole("button", { name: "Search change 5" })).toBeVisible();
+  await pane.getByRole("button", { name: "Smaller fixes 2", exact: true }).click();
+  await expect(pane.getByRole("button", { name: "A small repair" })).toBeVisible();
 });
 
 test("in forced colours the level in use still stands out from its track", async ({ page }) => {

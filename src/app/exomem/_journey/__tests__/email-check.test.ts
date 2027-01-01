@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { normalizeAccessEmail } from "@/lib/exomem-hosted/access";
 import { emailCheckCopy, failureCopy } from "../copy";
 import { checkEmail, submitEmail } from "../email-check";
 
@@ -26,7 +27,8 @@ it("names what is wrong with an address", () => {
     ["somebody@exam ple.com", failureCopy.invalidEmail],
     ["somebody@example..com", failureCopy.invalidEmail],
     // The server refuses these too.
-    ["o'body@example.com", failureCopy.invalidEmail],
+    ["some`body@example.com", failureCopy.invalidEmail],
+    ["somebody@exam'ple.com", failureCopy.invalidEmail],
     [`${"a".repeat(243)}@example.com`, failureCopy.invalidEmail],
   ])
     assert.deepEqual(checkEmail(typed), { ok: false, message }, typed);
@@ -39,6 +41,8 @@ it("accepts an address at any kind of domain, with letters outside a-z too", () 
     "some.body+tag@mail.example.co.uk",
     `${"a".repeat(242)}@example.com`,
     "o-body_1@example.museum",
+    "o'body@example.com",
+    "some&body@example.com",
     "somebody@õun.example",
     "somebody@bücher.example",
     "somebody@xn--bcher-kva.example",
@@ -46,6 +50,15 @@ it("accepts an address at any kind of domain, with letters outside a-z too", () 
     "somebody@example.xn--p1ai",
   ])
     assert.equal(suggestionFor(typed), undefined, typed);
+});
+
+// The page would otherwise send somebody on to a refusal that it cannot explain.
+it("lets no letter before the @ through that the server refuses", () => {
+  const taken = Array.from({ length: 94 }, (_, place) => String.fromCharCode(33 + place))
+    .map((letter) => `some${letter}body@example.com`)
+    .filter((email) => checkEmail(email).ok);
+  assert.ok(taken.length > 62);
+  for (const email of taken) assert.equal(normalizeAccessEmail(email), email.toLowerCase());
 });
 
 it("suggests the address that was probably meant", () => {

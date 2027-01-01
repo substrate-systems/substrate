@@ -264,7 +264,11 @@ export async function setExomemThemeChoice(
       if (currentVersion === version && root.getAttribute("data-theme-scope") === scope)
         saveState = {
           status: "failed",
-          error: error instanceof Error ? error.message : "The theme was not saved.",
+          // Without an answer, fetch throws a TypeError in the browser's own words.
+          error:
+            error instanceof Error && !(error instanceof TypeError)
+              ? error.message
+              : "The theme was not saved.",
         };
     }
     announce();

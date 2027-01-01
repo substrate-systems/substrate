@@ -34,12 +34,13 @@ describe("Exomem invitation emails", () => {
       acceptUrl: "https://substratesystems.io/exomem/invite#token",
       inviterName: "Alex & Co",
       note: '<img src=x onerror="alert(1)"> see you',
-      inviteeEmail: "invitee@example.test",
+      inviteeEmail: "o'brien&co@example.test",
       expiresAt: new Date("2026-11-11T09:00:00Z"),
       timeZone: null,
     });
     assert.equal(rendered.htmlContent.includes("<img src=x"), false);
     assert.ok(rendered.htmlContent.includes("&lt;img src=x"));
     assert.ok(rendered.htmlContent.includes("Alex &amp; Co"));
+    assert.ok(rendered.htmlContent.includes("o&#39;brien&amp;co@example.test"));
   });
 });

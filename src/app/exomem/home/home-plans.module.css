@@ -1,0 +1,584 @@
+/* Plans: the list, and one plan as a line through time, a timeline and a board. */
+
+.sign {
+  position: relative;
+  display: block;
+  flex: none;
+  box-sizing: border-box;
+  width: 13px;
+  height: 13px;
+  border: 1.6px solid var(--fg-muted);
+  border-radius: 50%;
+  background: var(--bg-base);
+}
+
+.sign[data-of="done"] {
+  background: var(--fg-muted);
+}
+
+.sign[data-of="done"]::after {
+  position: absolute;
+  top: 2.4px;
+  left: 2px;
+  width: 6px;
+  height: 3px;
+  border: solid var(--bg-base);
+  border-width: 0 0 1.6px 1.6px;
+  transform: rotate(-45deg);
+  content: "";
+}
+
+.sign[data-of="late"] {
+  border-width: 4px;
+  border-color: var(--fg-primary);
+}
+
+.sign[data-of="now"] {
+  border-color: var(--fg-primary);
+  background: linear-gradient(90deg, var(--fg-primary) 50%, var(--bg-base) 50%);
+}
+
+.sign[data-of="wait"] {
+  border-style: dashed;
+  border-color: var(--fg-primary);
+}
+
+.sign[data-of="next"] {
+  border-color: var(--fg-primary);
+}
+
+.sign[data-of="idea"] {
+  width: 7px;
+  height: 7px;
+  margin: 3px;
+  background: var(--fg-muted);
+}
+
+.sign[data-of="today"] {
+  border-color: var(--exo-amber);
+  background: var(--exo-amber);
+}
+
+.rail {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  min-height: 13px;
+}
+
+.rail::before {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  left: 4px;
+  height: 1px;
+  background: var(--exo-border-strong);
+  content: "";
+}
+
+.rail[data-parts] {
+  gap: 2px;
+}
+
+.rail[data-parts] i {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 4px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--bg-track);
+}
+
+.rail[data-parts] i[data-of="done"] {
+  background: var(--fg-muted);
+}
+
+.rail[data-parts] i:is([data-of="now"], [data-of="late"]) {
+  background: var(--fg-primary);
+}
+
+.rail[data-parts] i[data-of="wait"] {
+  background: var(--fg-secondary);
+}
+
+/* --- The list --- */
+
+.plans {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--exo-rule);
+  list-style: none;
+}
+
+.plan {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.3fr) 130px;
+  gap: 36px;
+  align-items: center;
+  min-height: 75px;
+  box-sizing: border-box;
+  padding: 14px 2px;
+  border-bottom: 1px solid var(--exo-rule);
+  color: var(--fg-primary);
+  text-decoration: none;
+}
+
+.plan b {
+  display: block;
+  font: 400 16px/24px var(--font-sans-exo);
+  overflow-wrap: anywhere;
+}
+
+.plan .rail {
+  max-width: 220px;
+  margin-top: 8px;
+}
+
+.plan > span:nth-child(2) > * {
+  display: block;
+  overflow: hidden;
+  font: 400 15px/22px var(--font-sans-exo);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan > span:nth-child(2) > small,
+.plan em {
+  color: var(--fg-secondary);
+  font: 400 13px/20px var(--font-mono-exo);
+}
+
+.plan em {
+  text-align: right;
+}
+
+/* --- The line --- */
+
+.sum {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 20px;
+  min-height: 44px;
+  margin: 8px 0 24px;
+  color: var(--fg-secondary);
+  font: 400 13px/20px var(--font-mono-exo);
+}
+
+.rail:not([data-parts]) {
+  margin-top: 22px;
+}
+
+.plan .rail:not([data-parts]) {
+  margin-top: 8px;
+}
+
+.line {
+  position: relative;
+}
+
+.line::before {
+  position: absolute;
+  top: 14px;
+  bottom: 20px;
+  left: 6px;
+  width: 1px;
+  background: var(--exo-border-strong);
+  content: "";
+}
+
+.part {
+  padding-bottom: 18px;
+}
+
+.part h2,
+.goals h2 {
+  margin: 0;
+  padding-left: 30px;
+  font: 400 17px/40px var(--font-mono-exo);
+}
+
+.part h2 button {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.part h2 svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  transition: transform 0.2s;
+}
+
+.part h2 [aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.part h2 small,
+.today small,
+.board h2 small {
+  color: var(--fg-secondary);
+  font: 400 13px/20px var(--font-mono-exo);
+}
+
+.part > button {
+  margin: 6px 0 0 30px;
+}
+
+.line ul,
+.goals ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 13px minmax(0, 1fr) auto;
+  gap: 17px;
+  align-items: start;
+  padding: 11px 0;
+  color: var(--fg-primary);
+  font: 400 16px/23px var(--font-sans-exo);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.item .sign {
+  margin-top: 5px;
+}
+
+.item .sign[data-of="idea"] {
+  margin-top: 8px;
+}
+
+.item small {
+  display: block;
+  color: var(--fg-secondary);
+  font: 400 13.5px/20px var(--font-sans-exo);
+}
+
+.item em {
+  color: var(--fg-secondary);
+  font: 400 13px/23px var(--font-mono-exo);
+  white-space: nowrap;
+}
+
+.today {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 17px;
+  margin: 0;
+  padding: 14px 0 18px;
+  font: 400 17px/24px var(--font-mono-exo);
+}
+
+.today .sign {
+  box-shadow: 0 0 0 5px var(--bg-base);
+}
+
+.goals ul ul {
+  margin-left: 6px;
+  padding-left: 24px;
+  border-left: 1px solid var(--exo-border-strong);
+}
+
+.goals h2 {
+  margin-top: 22px;
+  padding-left: 0;
+}
+
+.done {
+  margin: 0 0 4px 30px;
+  color: var(--fg-secondary);
+  font: 400 13px/20px var(--font-mono-exo);
+}
+
+/* --- The timeline --- */
+
+.timeline {
+  margin-top: 26px;
+}
+
+.timeline ul {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--exo-border-strong);
+  list-style: none;
+}
+
+.timeline li > *,
+.months {
+  display: grid;
+  grid-template-columns: minmax(0, 34%) minmax(0, 1fr) 160px;
+  gap: 20px;
+}
+
+.months,
+.now {
+  position: relative;
+  display: block;
+  height: 26px;
+  margin: 0 180px 0 calc(34% + 20px);
+}
+
+.now {
+  height: 22px;
+}
+
+.months span,
+.now span {
+  position: absolute;
+  color: var(--fg-secondary);
+  font: 400 13px/20px var(--font-mono-exo);
+  white-space: nowrap;
+}
+
+.now span {
+  transform: translateX(-50%);
+  color: var(--fg-primary);
+}
+
+.timeline li > * {
+  align-items: center;
+  height: 44px;
+  border-bottom: 1px solid var(--exo-rule);
+  color: var(--fg-primary);
+  text-decoration: none;
+}
+
+.timeline b {
+  overflow: hidden;
+  font: 400 15px/21px var(--font-sans-exo);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.timeline li > * > span {
+  position: relative;
+  height: 100%;
+  background: var(--months);
+}
+
+.timeline li i:not(.sign) {
+  position: absolute;
+  top: 0;
+  bottom: -1px;
+  width: 1px;
+  background: var(--exo-amber);
+}
+
+.timeline li > * > span > span {
+  position: absolute;
+  top: 15px;
+}
+
+.timeline li > * > span > span:not([data-bar]) {
+  margin-left: -6px;
+}
+
+.timeline [data-bar] {
+  box-sizing: border-box;
+  height: 13px;
+  border: 1.6px solid var(--fg-primary);
+  border-radius: 7px;
+  background: var(--bg-base);
+}
+
+.timeline [data-bar="done"] {
+  border-color: var(--fg-muted);
+  background: var(--fg-muted);
+}
+
+.timeline [data-bar]:is([data-bar="now"], [data-bar="late"]) {
+  background: var(--fg-primary);
+}
+
+.timeline [data-bar="wait"] {
+  border-style: dashed;
+}
+
+.timeline [data-bar]:is([data-bar="dropped"], [data-bar="away"]) {
+  border-color: var(--exo-border-strong);
+}
+
+.timeline em {
+  color: var(--fg-secondary);
+  font: 400 13px/20px var(--font-mono-exo);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.timeline .done {
+  margin: 18px 0 0;
+}
+
+/* --- The board --- */
+
+.by {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 24px;
+  color: var(--fg-secondary);
+  font: 400 13px/20px var(--font-mono-exo);
+}
+
+.by select {
+  height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--exo-border-card);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  color: var(--fg-primary);
+  font: 400 14px/20px var(--font-sans-exo);
+}
+
+.board {
+  display: grid;
+  grid-auto-columns: minmax(210px, 1fr);
+  grid-auto-flow: column;
+  gap: 14px;
+  margin-top: 16px;
+  padding: 4px 2px 14px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+}
+
+.board section {
+  scroll-snap-align: start;
+}
+
+.board h2 {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  padding: 0 2px 10px;
+  font: 400 15px/22px var(--font-sans-exo);
+}
+
+.board ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.board li > :is(a, span) {
+  display: block;
+  box-sizing: border-box;
+  min-height: 76px;
+  padding: 13px 15px;
+  border: 1px solid var(--exo-border-card);
+  border-radius: 10px;
+  background: var(--bg-panel);
+  color: var(--fg-primary);
+  font: 400 15px/21px var(--font-sans-exo);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.board li > * > span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 8px;
+}
+
+.board li small {
+  color: var(--fg-secondary);
+  font: 400 13px/20px var(--font-mono-exo);
+}
+
+.board small[data-urgent] {
+  color: var(--fg-primary);
+}
+
+.board small[data-urgent]::before {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--exo-amber);
+  vertical-align: 1px;
+  content: "";
+}
+
+@media (hover: hover) and (pointer: fine) {
+  a.plan:hover,
+  .timeline a:hover {
+    background: var(--bg-hover);
+  }
+
+  a.item:hover {
+    color: var(--exo-amber-text);
+  }
+
+  .board a:hover {
+    border-color: var(--exo-border-strong);
+  }
+}
+
+@media (max-width: 699px) {
+  .plan {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 14px;
+  }
+
+  .plan > span:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .item {
+    grid-template-columns: 13px minmax(0, 1fr);
+  }
+
+  .item em {
+    grid-column: 2;
+    margin-top: -12px;
+  }
+
+  .item em:empty {
+    display: none;
+  }
+
+  .months,
+  .now {
+    margin: 0;
+  }
+
+  .timeline li > * {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 12px;
+    height: auto;
+    padding-top: 9px;
+  }
+
+  .timeline li > * > span {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    height: 36px;
+  }
+
+  .timeline li > * > span > span {
+    top: 11px;
+  }
+
+  .board {
+    grid-auto-columns: 78%;
+  }
+}

@@ -468,3 +468,33 @@ it("the pane waits for the app, says when it is connected and shows it among the
   const chosen = document.querySelector('[aria-label="Your apps"] [aria-pressed="true"]');
   assert.match(chosen?.textContent ?? "", /ChatGPT/);
 });
+
+it("nothing leads to Collections and Plans, or asks for them, while only Library is on", async () => {
+  const { default: Library } = await import("../home-library");
+  for (const collectionsOffered of [false, true]) {
+    const page = await home(NONE, undefined, undefined, undefined, {
+      page: "library",
+      extra: <Library />,
+      libraryOffered: true,
+      collectionsOffered,
+      intercept(path) {
+        if (path.startsWith("/api/evermatter/cloud/")) return new Promise(() => {});
+      },
+    });
+    const fits = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent === "How it fits together"
+    );
+    await act(async () => fits!.click());
+    const bar = [...document.querySelectorAll("[data-home-bar] a")].map((link) => link.textContent);
+    const leads = document.querySelectorAll('a[href*="/collections"], a[href*="/plans"]').length;
+    if (collectionsOffered) {
+      assert.deepEqual(bar, ["Home", "Library", "Collections", "Plans"]);
+      assert.ok(leads > 4);
+    } else {
+      assert.deepEqual(bar, ["Home", "Library", "Apps", "Settings"]);
+      assert.equal(leads, 0);
+      assert.equal(page.requests.filter((path) => path.includes("/collections/")).length, 0);
+    }
+    await unmount();
+  }
+});

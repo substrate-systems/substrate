@@ -1,31 +1,50 @@
 import { z } from "zod";
 import type { EnvironmentSource } from "./cloud-config";
-import type { CloudHomeDependencies, LibraryFilters } from "./cloud-home-mcp";
-import { handleOwnedRead, LibraryPageAnswer, PageRef, SearchAnswer } from "./cloud-viewer";
+import type { CloudHomeDependencies, CloudViewerToolCall, LibraryFilters } from "./cloud-home-mcp";
+import {
+  FULL_ANSWER,
+  handleOwnedRead,
+  LibraryPageAnswer,
+  PageRef,
+  searchAnswer,
+} from "./cloud-viewer";
 
 /**
  * Library stays hidden until its reads have answered from a Cloud memory and the page is approved.
  * The switch is "true" for everyone, or a list of account IDs for a check in those accounts.
  */
-export function cloudLibraryEnabled(
+export const cloudLibraryEnabled = (
   tenantId: string | null,
   env: EnvironmentSource = process.env
-): boolean {
-  const names = switchedOn(env);
-  return names.includes("true") || (tenantId !== null && names.includes(tenantId));
-}
+): boolean => isOnFor(tenantId, env.EXOMEM_CLOUD_LIBRARY_ENABLED);
 
 /** Whether anyone has Library: a visitor without a session may then be asked to sign in. */
 export const cloudLibraryReleased = (env: EnvironmentSource = process.env): boolean =>
-  switchedOn(env).length > 0;
+  switchedOn(env.EXOMEM_CLOUD_LIBRARY_ENABLED).length > 0;
 
-const switchedOn = (env: EnvironmentSource): string[] =>
-  (env.EXOMEM_CLOUD_LIBRARY_ENABLED ?? "")
+/** Collections and Plans have a switch of the same form. Library leads to them, so they need it too. */
+export const cloudCollectionsEnabled = (
+  tenantId: string | null,
+  env: EnvironmentSource = process.env
+): boolean =>
+  cloudLibraryEnabled(tenantId, env) && isOnFor(tenantId, env.EXOMEM_CLOUD_COLLECTIONS_ENABLED);
+
+export const cloudCollectionsReleased = (env: EnvironmentSource = process.env): boolean =>
+  cloudLibraryReleased(env) && switchedOn(env.EXOMEM_CLOUD_COLLECTIONS_ENABLED).length > 0;
+
+const switchedOn = (value: string | undefined): string[] =>
+  (value ?? "")
     .toLowerCase()
     .split(/[\s,]+/)
     .filter((name) => name && name !== "false");
 
-const PAGE_SIZE = 25;
+function isOnFor(tenantId: string | null, value: string | undefined): boolean {
+  const names = switchedOn(value);
+  return names.includes("true") || (tenantId !== null && names.includes(tenantId));
+}
+
+/** The most that the server lists to one question. */
+const WHOLE_QUESTION = 100;
 const FILE_KINDS = [
   "image",
   "pdf",
@@ -72,7 +91,10 @@ const PagesBody = z
     until: z.iso.date().optional(),
   })
   // What a search finds is in the order of its match, so a day cannot carry it on.
-  .refine((body) => !(body.query && body.until));
+  .refine((body) => !(body.query && body.until))
+  // The memory's own view of a topic takes neither a phrase nor a day.
+  .refine((body) => body.view.of !== "topic" || !(body.query || body.until));
+type PagesQuestion = z.infer<typeof PagesBody>;
 
 const CountsAnswer = z
   .object({
@@ -142,10 +164,56 @@ const TopicsAnswer = z
   });
 export type LibraryTopics = z.infer<typeof TopicsAnswer>;
 export type { LibraryPage } from "./cloud-viewer";
-export type LibraryPages = z.infer<typeof SearchAnswer>;
+export type LibraryPages = z.infer<ReturnType<typeof searchAnswer>> & {
+  /** The list trails the memory, so what was saved last can be missing. */
+  behind?: boolean;
+};
 
-/** The server's words for a view. The browser never sends one of these arguments. */
-function filtersOf(view: LibraryView): LibraryFilters {
+/** What a topic holds: the memory joins pages to it by more than a word on the page itself. */
+const TopicAnswer = z
+  .object({
+    state: z.string(),
+    stale: z.boolean().nullish(),
+    items: z
+      .array(
+        z.object({
+          kind: z.string(),
+          title: z.string().nullish(),
+          description: z.string().nullish(),
+          ref: z.string().min(1),
+          activity: z.string().nullish(),
+        })
+      )
+      .max(WHOLE_QUESTION),
+    continuation: z.string().nullish(),
+  })
+  .transform(
+    (answer): LibraryPages => ({
+      hits: answer.items.map((item) => ({
+        ref: item.ref,
+        title: item.title || null,
+        type: item.kind,
+        updated: item.activity || null,
+        media: null,
+        folder: null,
+        excerpt: item.description || null,
+      })),
+      continuation: answer.continuation || null,
+      partial: answer.state !== "ready",
+      behind: answer.stale === true,
+      cutOff: false,
+    })
+  );
+const NO_PAGES: LibraryPages = { hits: [], continuation: null, partial: false, cutOff: false };
+
+type SearchedView = Exclude<LibraryView, { of: "topic" }>;
+
+/**
+ * The server's words for a view. The browser never sends one of these arguments. The server answers
+ * filters that it keeps an index for, such as a page's type, day, tags and project. By a field of
+ * the page's own, such as `entity_type`, it refuses the question or opens every page for it.
+ */
+function filtersOf(view: SearchedView): LibraryFilters {
   switch (view.of) {
     case "everything":
       return {};
@@ -155,14 +223,10 @@ function filtersOf(view: LibraryView): LibraryFilters {
     case "type":
       return { types: [view.type] };
     case "entities":
-      return {
-        types: ["entity"],
-        ...(view.kind ? { filters: { "page.frontmatter:/entity_type": { $eq: view.kind } } } : {}),
-      };
+      // The folder in each answer tells the kinds apart, and the list leaves out the others.
+      return { types: ["entity"] };
     case "project":
       return { projects: [view.key] };
-    case "topic":
-      return { filters: { "page.frontmatter:/topics": { $contains: view.key } } };
     default:
       return {
         // Evidence is a source page with a tag of its own.
@@ -177,11 +241,38 @@ function filtersOf(view: LibraryView): LibraryFilters {
 }
 
 /** One question lists 100 pages at most; a list goes on from the day where the last one ended. */
-function filtersUntil(view: LibraryView, until?: string): LibraryFilters {
+function filtersUntil(view: SearchedView, until?: string): LibraryFilters {
   const given = filtersOf(view);
   if (!until) return given;
   const day = { "page.updated": { $lte: until } };
   return { ...given, filters: given.filters ? { $and: [given.filters, day] } : day };
+}
+
+/** One kind is a part of all entities, so that list asks for as many of them as it can get. */
+const sizeOf = (view: SearchedView) =>
+  view.of === "entities" && view.kind ? WHOLE_QUESTION : FULL_ANSWER;
+
+function pagesCall({ view, query, until, continuation }: PagesQuestion): CloudViewerToolCall {
+  const more = continuation ? { more: continuation } : {};
+  if (view.of === "topic")
+    return {
+      name: "read_page",
+      arguments: { page: `evermatter://map/topic/${view.key}`, ...more },
+    };
+  return {
+    name: "search_memory",
+    arguments: {
+      query: query ?? "",
+      ...filtersUntil(view, until),
+      limit: sizeOf(view),
+      // Only the full answer holds an entity's folder and a file's kind; a list of one type
+      // has neither.
+      detail: view.of === "type" ? "compact" : "full",
+      deep: false,
+      ...more,
+      options: { graph_enrich: false },
+    },
+  };
 }
 
 type LibraryOperation = "counts" | "topics" | "pages" | "page";
@@ -248,21 +339,9 @@ export function handleCloudLibraryRequest(
     {
       ...shared,
       body: PagesBody,
-      call: (body) => ({
-        name: "search_memory",
-        arguments: {
-          query: body.query ?? "",
-          ...filtersUntil(body.view, body.until),
-          limit: PAGE_SIZE,
-          // Only the full answer holds an entity's folder and a file's kind; a list of one type
-          // has neither.
-          detail: body.view.of === "type" ? "compact" : "full",
-          deep: false,
-          ...(body.continuation ? { more: body.continuation } : {}),
-          options: { graph_enrich: false },
-        },
-      }),
-      answer: SearchAnswer,
+      call: pagesCall,
+      answer: ({ view }) => (view.of === "topic" ? TopicAnswer : searchAnswer(sizeOf(view))),
+      absent: ({ view }) => (view.of === "topic" ? NO_PAGES : undefined),
     },
     dependencies
   );

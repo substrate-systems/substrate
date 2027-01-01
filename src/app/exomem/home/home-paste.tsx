@@ -136,13 +136,12 @@ export type HomePaste = ReturnType<typeof useHomePaste>;
 
 export function HomePasteForm({ paste }: { paste: HomePaste }) {
   const { warnings = [], warningCount = 0 } = paste.message ?? {};
-  const missingWarnings = warningCount - warnings.length;
-  const warningLabel = `Save warnings (${warningCount}${missingWarnings > 0 ? `, ${missingWarnings} unavailable` : ""})`;
 
   return (
     <form className={styles.content} onSubmit={(event) => void paste.save(event)}>
       <TextArea
         label="Paste text"
+        labelInside
         rows={5}
         value={paste.text}
         readOnly={paste.pending}
@@ -159,33 +158,27 @@ export function HomePasteForm({ paste }: { paste: HomePaste }) {
           {paste.pending ? "Saving text…" : "Save text"}
         </Button>
       </div>
-      <details className={styles.aside}>
-        <summary>Text format</summary>
-        <p>Text may be reformatted or redacted. Add a file to keep exact bytes.</p>
-      </details>
+      <p className={styles.aside}>
+        Saved text can differ from what you paste. To keep an exact copy, add a file.
+      </p>
       {!paste.available && !paste.pending && (
         <p className={styles.text} role="status">
           Saving is unavailable.
         </p>
       )}
       {paste.message && (
-        <p className={styles.text} role={paste.message.error ? "alert" : "status"}>
-          {paste.message.text}
-        </p>
+        <div className={styles.content} role={paste.message.error ? "alert" : "status"}>
+          <p className={styles.text}>{paste.message.text}</p>
+          {warnings.map((warning, index) => (
+            <p key={index} className={styles.text}>
+              {warning}
+            </p>
+          ))}
+          {warningCount > warnings.length && (
+            <p className={styles.text}>Check the saved text: some of it may have been taken out.</p>
+          )}
+        </div>
       )}
-      {warningCount > 0 &&
-        (warnings.length === 0 ? (
-          <p className={styles.text}>{warningLabel}</p>
-        ) : (
-          <details className={styles.text}>
-            <summary>{warningLabel}</summary>
-            <ul>
-              {warnings.map((warning, index) => (
-                <li key={index}>{warning}</li>
-              ))}
-            </ul>
-          </details>
-        ))}
     </form>
   );
 }

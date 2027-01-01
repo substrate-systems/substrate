@@ -7,6 +7,16 @@ import { type Body, keyOf, LOADING, type Operation, type Read } from "./library-
 /** What is shown is read once more when it is older than this and the reader comes back to it. */
 const STALE_MS = 60_000;
 
+/** The session has ended, or belongs to someone else. */
+export function useLost(): boolean {
+  const { library } = useHome();
+  return useSyncExternalStore(
+    library.subscribe,
+    () => library.lost,
+    () => false
+  );
+}
+
 /** One read of Library, sent while the part that shows it is on the page; null sends nothing. */
 export function useLibraryRead<T>(
   operation: Operation,
@@ -44,11 +54,7 @@ export function useLibraryRead<T>(
     () => (key ? library.get(key) : undefined),
     () => undefined
   );
-  const lost = useSyncExternalStore(
-    library.subscribe,
-    () => library.lost,
-    () => false
-  );
+  const lost = useLost();
   useEffect(() => {
     if (lost) void goToSignIn();
   }, [lost, goToSignIn]);
