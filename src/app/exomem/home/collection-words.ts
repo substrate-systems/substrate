@@ -98,15 +98,21 @@ export function valueWord(
   return linked(text);
 }
 
-/** Values beside each other. Where two would read the same, as "hall" and "Hall", both stay as saved. */
+/**
+ * Values beside each other, where no value is "Empty". Where two would read the same, as "hall" and
+ * "Hall", both stay as saved, and beside a saved "Empty" the group without a value is "No value".
+ */
 export function valueWords(
   values: readonly unknown[],
   field: Pick<Field, "type" | "unit">
 ): string[] {
-  const words = values.map((value) => valueWord(value, field));
-  return words.map((word, place) =>
-    words.some((other, at) => at !== place && other === word) ? String(values[place] ?? "") : word
-  );
+  const words = values.map((value) => valueWord(value, field) || "Empty");
+  return words.map((word, place) => {
+    if (!words.some((other, at) => at !== place && other === word)) return word;
+    const value = values[place];
+    if (value !== null && value !== undefined && value !== "") return String(value);
+    return values.includes("Empty") ? "No value" : "Empty";
+  });
 }
 
 /** A filter as the chip that takes it away says it. */

@@ -38,6 +38,8 @@ it("says a value as a person reads it, and shows as written what does not fit it
     "Hall",
     "In use",
   ]);
+  assert.deepEqual(valueWords(["empty", null], { type: "enum", unit: null }), ["empty", "Empty"]);
+  assert.deepEqual(valueWords(["Empty", ""], { type: "enum", unit: null }), ["Empty", "No value"]);
   assert.equal(at(0.125, "number", "mg"), "0.125 mg");
   assert.equal(at(0.004, "number"), "0.004");
   assert.equal(at(0.1 + 0.2, "number"), "0.3");

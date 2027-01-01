@@ -327,7 +327,7 @@ test("a bar leads to the rows that it counts, and amounts wait for one currency"
   page,
 }) => {
   await open(page, [SAMPLES]);
-  const count = page.getByRole("region", { name: "Items" }).getByRole("status");
+  const count = page.getByRole("region", { name: "Items" }).getByRole("status").first();
   await page.goto(`${at("collections", SAMPLES)}#as=chart&by=amount`);
   await page.getByRole("button", { name: /^5 mg: 5\./ }).click();
   await expect(count).toHaveText("5 items");
@@ -368,7 +368,7 @@ test("the columns stay open while they are chosen, and sorting keeps the keyboar
   await page.getByRole("button", { name: "Columns" }).click();
   await page.getByRole("checkbox", { name: "Price" }).uncheck();
   await page.getByRole("checkbox", { name: "Maker" }).uncheck();
-  await expect(page.getByRole("columnheader")).toHaveText(["Name", "Flown on ↓", "State"]);
+  await expect(page.getByRole("columnheader")).toHaveText(["Name", "State", "Flown on ↓"]);
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Name", exact: true }).press("Enter");
   await expect(page.getByRole("row").nth(1)).toContainText("=Red dragon");

@@ -359,7 +359,7 @@ export function PlanBoard({ id, plan }: { id: string; plan: Plan }) {
         {sorted.map(([value, items], place) => (
           <section key={value}>
             <h2>
-              {words[place] || "Empty"} <small>{count(items.length)}</small>
+              {words[place]} <small>{count(items.length)}</small>
             </h2>
             <Cards id={id} items={items} by={by} />
           </section>

@@ -329,7 +329,7 @@ function categoryMarks(groups: readonly Group[], by: Field, filters: Filter[]): 
     const narrowed = withFilters(filters, [filter]);
     return {
       key: JSON.stringify(value),
-      label: words[place] || "Empty",
+      label: words[place],
       value: measured,
       next: narrowed && { filters: narrowed },
     };

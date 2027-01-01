@@ -57,15 +57,19 @@ export function planItem(row: Row, today: string): PlanItem {
   const status = text(values.status);
   const unsure = status !== "" && !STATUSES.includes(status);
   const from = dayOf(values.window_start);
-  // A plan can have a field of its own for a deadline, and the first of the two that passes counts.
-  const to = [dayOf(values.window_end), dayOf(values.due)].filter((day) => day !== null).sort()[0];
+  // A plan can have a field of its own for a deadline, beside the days in which the work is planned.
+  const end = dayOf(values.window_end);
+  const due = dayOf(values.due);
+  const to = end ?? due;
+  const first = end && due && due < end ? due : to;
+  const by = end && due && due !== end ? `, by ${sayDay(due, today)}` : "";
   const as = (standing: Standing, when = ""): PlanItem => ({
     row,
     title: text(values.title) || "Without a name",
     standing,
     when,
     from,
-    to: to ?? null,
+    to,
     unsure,
   });
   // An area only gathers items. It has no state, and nobody finishes it.
@@ -76,18 +80,18 @@ export function planItem(row: Row, today: string): PlanItem {
   const said = valueWord(status, { type: "enum", unit: null });
   if (values.lifecycle === "archived") return as("away", said);
   if (unsure) return as("now", said);
-  if (to && to < today) {
-    const late = between(to, today);
+  if (first && first < today) {
+    const late = between(first, today);
     return as("late", `${late} ${late === 1 ? "day" : "days"} late`);
   }
   if (status === "waiting" || status === "blocked")
-    return as("wait", to ? `by ${sayDay(to, today)}` : "");
+    return as("wait", first ? `by ${sayDay(first, today)}` : "");
   if (status === "active" || (from && from <= today))
-    return as("now", to ? (to === today ? "today" : `until ${sayDay(to, today)}`) : "");
+    return as("now", to ? (to === today ? "today" : `until ${sayDay(to, today)}`) + by : "");
   if (from && to && from !== to)
-    return as("next", `${sayDay(from, today)} to ${sayDay(to, today)}`);
-  if (from) return as("next", sayDay(from, today));
-  if (to) return as("next", `by ${sayDay(to, today)}`);
+    return as("next", `${sayDay(from, today)} to ${sayDay(to, today)}${by}`);
+  if (from) return as("next", sayDay(from, today) + by);
+  if (first) return as("next", `by ${sayDay(first, today)}`);
   return as(status === "candidate" ? "idea" : "none");
 }
 
