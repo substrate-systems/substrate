@@ -180,12 +180,13 @@ it("knows a currency by its name", () => {
     "currency_code",
     "priceCurrency",
     "currencyCode",
+    "currency_iso_code",
+    "Fare currency (ISO)",
   ])
     assert.equal(isCurrency(field(name, "string")), true, name);
   for (const [name, type] of [
     ["currency_rate", "number"],
     ["concurrency", "string"],
-    ["currency_note", "string"],
   ])
     assert.equal(isCurrency(field(name, type)), false, name);
 });

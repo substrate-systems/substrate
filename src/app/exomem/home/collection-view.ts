@@ -224,15 +224,14 @@ export function firstGroup(about: Pick<CollectionFields, "fields" | "key">): str
   return (few ?? fields.find(({ type }) => type === "enum") ?? fields.find(isDate))?.name ?? null;
 }
 
-/** A text that is named for a currency: "currency", "fare_currency", "currency_code", "priceCurrency". */
+/** A text with the word in its name: "currency", "fare_currency", "currency_iso_code", "priceCurrency". */
 export const isCurrency = (field?: Field): field is Field =>
   (isText(field) || field?.type === "enum") &&
-  /(?:^|[^\p{L}])(?:currency|ccy)(?: (?:code|iso|id|name|symbol|unit))?$/u.test(
+  /(?:^| )(?:currency|ccy)(?: |$)/.test(
     field!.name
       .replace(/(\p{Ll}|\d)(?=\p{Lu})/gu, "$1 ")
       .toLowerCase()
       .replace(/[^\p{L}\d]+/gu, " ")
-      .trim()
   );
 
 /**
