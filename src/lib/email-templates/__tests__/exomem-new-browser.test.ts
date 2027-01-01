@@ -35,20 +35,25 @@ describe("the new-browser email", () => {
       assert.ok(at >= from, `"${part}" is missing or out of order in:\n${textContent}`);
       from = at;
     }
-    assert.doesNotMatch(textContent, /More browsers|passkey|authenticator/);
+    assert.doesNotMatch(textContent, /More browsers|all of these|passkey|authenticator|recovery/);
   });
 
   // A passkey that a stranger added signs them in after "Sign out everywhere", so the order counts.
-  it("tells an account with a factor to remove unknown ones before it signs out everywhere", () => {
+  it("tells an account with a factor to remove unknown ones and replace the recovery code before it signs out everywhere", () => {
     const { textContent } = email({ hasFactor: true });
     assert.match(
       textContent,
-      /remove every passkey and authenticator app that you don’t know, then choose “Sign out everywhere”/
+      /remove every passkey and authenticator app that you don’t know, replace your recovery code, then choose “Sign out everywhere”/
     );
   });
 
-  it("names the sign-in that queued a further email and claims no number of others", () => {
+  it("names the sign-in that queued a further email, and calls none of the others harmless", () => {
     const { textContent } = email({ browser: "Firefox on Android", further: true });
+    assert.match(
+      textContent,
+      /If all of these were you, you don’t need to do anything\.\s+If not:\s+1\./
+    );
+    assert.doesNotMatch(textContent, /If this was you|If it wasn’t you/);
     assert.match(
       textContent,
       /Firefox on Android signed in to your Evermatter on 14 October, 09:20 \(GMT\+3\)\. We don’t recognise this browser\. More browsers may have signed in since then\./

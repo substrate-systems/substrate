@@ -12,7 +12,7 @@ import {
 } from "./exomem-email";
 import { emailDateTimeWithOffset, type EmailTimeZone } from "./exomem-email-time";
 
-/** The daily sign-in proof skips the email by this subject while it waits for a code. */
+/** The daily sign-in proof knows the email by this subject. */
 export const NEW_BROWSER_SUBJECT = "New sign-in to your Evermatter";
 
 export function renderExomemNewBrowserEmail(input: {
@@ -21,7 +21,10 @@ export function renderExomemNewBrowserEmail(input: {
   at: Date;
   /** The one email that waited for the limit: other new browsers may have signed in meanwhile. */
   further: boolean;
-  /** The account holds a passkey or an authenticator app, so a stranger may have added one. */
+  /**
+   * The account holds a passkey or an authenticator app, and so a recovery code. A stranger may have
+   * added or replaced them.
+   */
   hasFactor: boolean;
   homeUrl: string;
   timeZone: EmailTimeZone;
@@ -39,11 +42,13 @@ export function renderExomemNewBrowserEmail(input: {
     headline: NEW_BROWSER_SUBJECT,
     body: [
       `${signedIn} We don’t recognise this browser.${more}`,
-      "If this was you, you don’t need to do anything.",
-      "If it wasn’t you:",
+      // The further email speaks for sign-ins that it does not name, so "this" would be wrong there.
+      ...(input.further
+        ? ["If all of these were you, you don’t need to do anything.", "If not:"]
+        : ["If this was you, you don’t need to do anything.", "If it wasn’t you:"]),
       "1. Change the password of this mailbox, because our sign-in codes come here.",
       input.hasFactor
-        ? "2. Open Home and sign in. In Settings, remove every passkey and authenticator app that you don’t know, then choose “Sign out everywhere”."
+        ? "2. Open Home and sign in. In Settings, remove every passkey and authenticator app that you don’t know, replace your recovery code, then choose “Sign out everywhere”."
         : "2. Open Home and sign in. In Settings, choose “Sign out everywhere”.",
       "3. Sign in again. Under Apps, disconnect every app, then connect yours again. A stranger’s app can look the same as yours.",
       "Or reply to this email.",
