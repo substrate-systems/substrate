@@ -64,7 +64,8 @@ function readable(key: string): string {
 export function kindWord(kind: string, many = false, label?: string | null): string {
   if (Object.hasOwn(WORDS, kind)) return WORDS[kind][many ? 1 : 0];
   const one = label || readable(kind);
-  return many && !/s$/i.test(one) ? `${one}s` : one;
+  if (!many || /s$/i.test(one)) return one;
+  return /[^aeiou]y$/i.test(one) ? `${one.slice(0, -1)}ies` : `${one}s`;
 }
 
 export type Kind = {

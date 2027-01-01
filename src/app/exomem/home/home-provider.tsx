@@ -37,7 +37,7 @@ import { useHomeExport } from "./home-export";
 import { useHomeFactors } from "../_factors/home-factors";
 import { HeldRootProvider } from "../_lock/held-root";
 import { useHomeReads } from "./home-reads";
-import { LibraryStore } from "./library-reads";
+import { LibraryStore } from "./library-store";
 
 function subscribeToBrowserSession(notify: () => void) {
   const onSignIn = (event: StorageEvent) => {

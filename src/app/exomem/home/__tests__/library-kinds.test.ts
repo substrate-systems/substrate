@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import {
+  changedOn,
+  kindAt,
+  kindWord,
+  pageHref,
+  pageRef,
+  plainExcerpt,
+  shownTitle,
+} from "../library-kinds";
+
+it("an address under Library names a list, or nothing", () => {
+  assert.equal(kindAt(["topics"]), "topics");
+  const view = (...address: string[]) => {
+    const kind = kindAt(address);
+    return kind && typeof kind === "object" ? kind.view : null;
+  };
+  assert.deepEqual(view("insight"), { of: "type", type: "insight" });
+  assert.deepEqual(view("profiles"), { of: "type", type: "profile" });
+  assert.deepEqual(view("entities", "person"), { of: "entities", kind: "person" });
+  assert.deepEqual(view("files", "pdf"), { of: "files", file: "pdf" });
+  assert.deepEqual(view("projects", "river-walk"), { of: "project", key: "river-walk" });
+  for (const unknown of [
+    [],
+    ["files", "exe"],
+    ["insight", "more"],
+    ["projects", "a", "b"],
+    ["../secret"],
+    ["a b"],
+  ])
+    assert.equal(kindAt(unknown), null, unknown.join("/"));
+});
+
+it("a page's address holds an id and never a path", () => {
+  const uuid = "00000000-0000-4000-8000-000000000001";
+  assert.match(pageHref(`evermatter://memory/${uuid}`)!, new RegExp(`/home/page/${uuid}$`));
+  assert.match(pageHref(`evermatter://memory/${uuid}#part`)!, new RegExp(`/home/page/${uuid}$`));
+  assert.match(pageHref("lantern.1000")!, /\/home\/page\/lantern\.1000$/);
+  for (const other of ["Notes/Private plan.md", "evermatter://brief/x", "skill://x"])
+    assert.equal(pageHref(other), null);
+  assert.equal(pageRef(uuid), `evermatter://memory/${uuid}`);
+  assert.equal(pageRef("lantern.1000"), "lantern.1000");
+  assert.equal(pageRef("evermatter:"), null);
+});
+
+it("a kind that this page does not know keeps the memory's own name", () => {
+  assert.equal(kindWord("organization", true), "Organisations");
+  assert.equal(kindWord("kite-log", true, "Kite diary"), "Kite diaries");
+  assert.equal(kindWord("vault.garden-log"), "Garden log");
+  assert.equal(shownTitle("Evidence: receipt.pdf"), "receipt.pdf");
+  assert.equal(shownTitle(null), "Untitled");
+});
+
+it("an excerpt becomes one plain line without the title above it", () => {
+  assert.equal(
+    plainExcerpt("# Slow fuse ## Claim A **dry** wick and [[Notes/Wax|wax]] last.", "Slow fuse"),
+    "A dry wick and wax last."
+  );
+  assert.equal(plainExcerpt("# Slow fuse", "Slow fuse"), null);
+  assert.equal(plainExcerpt(null, null), null);
+});
+
+it("a bare date is that day, and another year is named", () => {
+  const clock = { now: Date.parse("2026-10-28T12:00:00"), timeZone: undefined };
+  assert.equal(changedOn("2026-10-28", clock), "today");
+  assert.equal(changedOn("2026-10-27", clock), "yesterday");
+  assert.equal(changedOn("2026-06-14", clock), "14 June");
+  assert.equal(changedOn("2025-06-14", clock), "14 June 2025");
+  assert.equal(changedOn("no date", clock), null);
+  assert.equal(changedOn(null, clock), null);
+});

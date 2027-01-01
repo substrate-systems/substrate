@@ -46,7 +46,7 @@ function GroupsPlaceholder() {
 
 /** What stands on a page of Library until Home knows whose it is: its title, and its shape. */
 export function LibraryLoading() {
-  const segments = useSelectedLayoutSegments().flatMap((part) => part.split("/"));
+  const segments = (useSelectedLayoutSegments() ?? []).flatMap((part) => part.split("/"));
   const library = { href: libraryHref(), title: "Library" };
   if (segments[0] === "page")
     return (

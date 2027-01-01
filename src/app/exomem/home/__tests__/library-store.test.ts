@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, it, mock } from "node:test";
+import { LibraryStore } from "../library-store";
+
+type Sent = { operation: string; body: Record<string, unknown>; answer: (r: Response) => void };
+let sent: Sent[] = [];
+beforeEach(() => {
+  sent = [];
+  Object.assign(globalThis, { document: { cookie: "" } });
+  mock.method(globalThis, "fetch", (path: string, options: { body: string }) => {
+    const { promise, resolve } = Promise.withResolvers<Response>();
+    sent.push({
+      operation: path.split("/").at(-1)!,
+      body: JSON.parse(options.body),
+      answer: resolve,
+    });
+    return promise;
+  });
+});
+afterEach(() => {
+  mock.restoreAll();
+  Reflect.deleteProperty(globalThis, "document");
+});
+
+const live = (value: unknown, tenantId = "tenant-a") =>
+  Response.json({ state: "live", tenantId, value });
+const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
+const keyOf = (ref: string) => `page ${JSON.stringify({ ref })}`;
+
+it("sends three reads at once, and none that nobody waits for any more", async () => {
+  const store = new LibraryStore();
+  const leave = ["a", "b", "c", "d", "e"].map((ref) => {
+    const left = store.watch(keyOf(ref));
+    store.load("page", { ref });
+    return left;
+  });
+  assert.equal(sent.length, 3);
+  leave[3]();
+  sent[0].answer(live("first"));
+  await settled();
+  assert.deepEqual(
+    sent.map(({ body }) => body.ref),
+    ["a", "b", "c", "e"]
+  );
+  // The later read names the account of the first answer, so that a change of account shows.
+  assert.equal(sent[3].body.tenantId, "tenant-a");
+  // The read that was dropped can be asked for again.
+  store.watch(keyOf("d"));
+  store.load("page", { ref: "d" });
+  sent[1].answer(live("second"));
+  await settled();
+  assert.equal(sent.at(-1)!.body.ref, "d");
+});
+
+it("keeps what it read, reads it once, and keeps it when a later read fails", async () => {
+  const store = new LibraryStore();
+  store.watch(keyOf("a"));
+  store.load("page", { ref: "a" });
+  store.load("page", { ref: "a" });
+  sent[0].answer(live("text"));
+  await settled();
+  store.load("page", { ref: "a" });
+  assert.equal(sent.length, 1);
+  store.load("page", { ref: "a" }, true);
+  const held = () => store.get(keyOf("a")) as { state: string; value?: string };
+  assert.equal(held().value, "text");
+  sent[1].answer(Response.json({ state: "unavailable" }, { status: 503 }));
+  await settled();
+  assert.equal(held().value, "text");
+});
+
+it("says that a read failed, and drops everything when the session ends", async () => {
+  const store = new LibraryStore();
+  for (const ref of ["a", "b", "c", "d"]) {
+    store.watch(keyOf(ref));
+    store.load("page", { ref });
+  }
+  sent[0].answer(live("text"));
+  sent[1].answer(Response.json({ state: "unavailable" }, { status: 503 }));
+  await settled();
+  assert.equal(store.get(keyOf("b"))!.state, "failed");
+  sent[2].answer(Response.json({ error: "VIEWER_ACCOUNT_CHANGED" }, { status: 403 }));
+  await settled();
+  assert.equal(store.lost, true);
+  assert.equal(store.get(keyOf("a")), undefined);
+  sent[3].answer(live("late"));
+  await settled();
+  assert.equal(store.get(keyOf("d")), undefined);
+  store.load("page", { ref: "e" });
+  assert.equal(sent.length, 4);
+});

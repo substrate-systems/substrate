@@ -16,7 +16,8 @@ import {
   shownTitle,
 } from "./library-kinds";
 import { type Folders, Find, PageList, StillLoading } from "./library-parts";
-import { type Read, useLibraryRead } from "./library-reads";
+import { useLibraryRead } from "./library-reads";
+import type { Read } from "./library-store";
 import styles from "./home-library.module.css";
 
 type Counted = Read<LibraryCounts>;
