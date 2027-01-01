@@ -30,6 +30,13 @@ it("an address under Library names a list, or nothing", () => {
   for (const name of ["", "../secret", "a b"]) assert.equal(kindAt(["topic"], name), null, name);
 });
 
+it("words of a link never stand alone as a title before the memory has confirmed them", () => {
+  const title = (group: string, name: string) => (kindAt([group], name) as { title: string }).title;
+  assert.equal(title("topic", "call-this-number"), "Topic “Call this number”");
+  assert.equal(title("other", "call-this-number"), "Kind “Call this number”");
+  assert.equal(title("entity", "person"), "People");
+});
+
 it("a name that a memory made stands behind the part of an address that is sent", () => {
   assert.match(libraryHref("topic", "paper-craft"), /\/library\/topic#paper-craft$/);
   assert.match(noteKindHref("insight"), /\/library\/insight$/);

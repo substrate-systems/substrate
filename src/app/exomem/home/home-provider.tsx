@@ -155,6 +155,8 @@ function useHomeWork({
     setSigningOut(false);
     if (ok) {
       setSignedOut(true);
+      // The pages stay behind the closing words, so what they showed of the memory goes now.
+      library.close();
     } else {
       signOutResult.current = null;
       setPageMessage("We could not sign you out. Your session is still active. Try again.");

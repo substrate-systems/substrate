@@ -101,6 +101,15 @@ const ONE_OF = {
 } as const;
 const isOneOf = (group: string): group is keyof typeof ONE_OF => Object.hasOwn(ONE_OF, group);
 
+/**
+ * The title until the memory has confirmed the name: a prepared link can carry any words, so they
+ * never stand alone as a heading.
+ */
+function unconfirmed(of: "topic" | "project" | "entities" | "type", name: string): string {
+  if (of === "topic" || of === "project") return `${readable(of)} “${readable(name)}”`;
+  return Object.hasOwn(WORDS, name) ? kindWord(name, true) : `Kind “${readable(name)}”`;
+}
+
 /** Whether Library has this address. The server asks; it never sees the name behind it. */
 export const isLibraryAddress = (address: readonly string[]): boolean =>
   kindAt(address, "name") !== null;
@@ -137,7 +146,7 @@ export function kindAt(address: readonly string[], name: string): NameList | Kin
           : of === "type"
             ? { of, type: name }
             : { of, key: name },
-      title: of === "topic" || of === "project" ? readable(name) : kindWord(name, true),
+      title: unconfirmed(of, name),
       icon: of === "topic" || of === "project" ? of : name,
       look: of === "entities" ? "cards" : "rows",
       within,

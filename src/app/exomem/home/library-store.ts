@@ -76,7 +76,8 @@ export class LibraryStore {
     }
   }
 
-  private lose() {
+  /** The session has ended, or belongs to someone else: what was read goes at once. */
+  close() {
     this.lost = true;
     this.reads.clear();
     this.waiting.length = 0;
@@ -92,13 +93,13 @@ export class LibraryStore {
       if (this.lost) return;
       if (answer.state !== "live" || typeof answer.tenantId !== "string") throw new Error();
       // The first reads leave together and name no account yet, so their answers are compared.
-      if (this.tenantId && answer.tenantId !== this.tenantId) return this.lose();
+      if (this.tenantId && answer.tenantId !== this.tenantId) return this.close();
       this.tenantId = answer.tenantId;
       this.set(key, { state: "live", value: answer.value, at: Date.now() });
     } catch (error) {
       if (this.lost) return;
       if (error instanceof HostedBrowserError && (error.status === 401 || error.status === 403))
-        this.lose();
+        this.close();
       else if (this.reads.get(key)?.state !== "live") this.set(key, { state: "failed" });
     }
   }

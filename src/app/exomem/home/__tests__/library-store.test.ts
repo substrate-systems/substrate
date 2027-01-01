@@ -90,6 +90,18 @@ it("says that a read failed, and drops everything when the session ends", async 
   assert.equal(sent.length, 4);
 });
 
+it("closing it, as a sign-out does, forgets what was read and sends nothing more", async () => {
+  const store = new LibraryStore();
+  store.watch(keyOf("a"));
+  store.load("page", { ref: "a" });
+  sent[0].answer(live("a saved text"));
+  await settled();
+  store.close();
+  assert.equal(store.get(keyOf("a")), undefined);
+  store.load("page", { ref: "a" });
+  assert.equal(sent.length, 1);
+});
+
 it("answers of two accounts never stand together", async () => {
   const store = new LibraryStore();
   for (const ref of ["a", "b"]) {

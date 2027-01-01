@@ -327,13 +327,14 @@ export function PageList({
   what: string;
   empty?: string;
 }) {
+  const { library } = useHome();
   const [steps, setSteps] = useState<Step[]>([]);
   const step = steps.at(-1) ?? FIRST_STEP;
+  const first = { view, ...(query && { query }) };
   const read = useLibraryRead<LibraryPages>(
     "pages",
     {
-      view,
-      ...(query && { query }),
+      ...first,
       ...(step.continuation && { continuation: step.continuation }),
       ...(step.until && { until: step.until }),
     },
@@ -345,6 +346,16 @@ export function PageList({
     setSteps(to);
     box.current?.focus({ preventScroll: true });
     box.current?.scrollIntoView({ block: "start" });
+  };
+  const [tried, setTried] = useState<Step | null>(null);
+  /** The memory's mark goes out of date, so after a second failure the list begins again. */
+  const again = () => {
+    if (steps.length > 0 && tried === step) {
+      library.load("pages", first, true);
+      return turn([]);
+    }
+    setTried(step);
+    read.again();
   };
   const page = read.state === "live" ? turned(step, read.value, { query, total }) : null;
   const next = page?.next ?? null;
@@ -367,7 +378,7 @@ export function PageList({
           <ListPlaceholder look={look} />
         </>
       ) : read.state === "failed" ? (
-        <OutOfReach what={what} again={read.again} />
+        <OutOfReach what={what} again={again} />
       ) : (
         <LivePart
           page={page!}

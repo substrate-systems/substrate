@@ -17,6 +17,7 @@ import {
   nameListTitle,
 } from "./library-kinds";
 import { Find, ListPlaceholder, OutOfReach, PageList, StillLoading } from "./library-parts";
+import { useHome } from "./home-provider";
 import { useLibraryName } from "./library-name";
 import { useLibraryRead } from "./library-reads";
 import styles from "./home-library.module.css";
@@ -88,22 +89,20 @@ function OneKind({ address, kind }: { address: readonly string[]; kind: Kind }) 
           ? countOf(entities, view.kind)
           : countOf(notes, "entity")
         : null;
-  // A name that the memory gives, over the one that the address spells.
-  const named =
-    view.of === "topic" || view.of === "project"
-      ? map.state === "live" &&
-        map.value[view.of === "topic" ? "topics" : "projects"].find((entry) => entry.key === key)
-          ?.title
-      : [notes, entities].flatMap((read) =>
-          read.state === "live" ? read.value.entries.filter((entry) => entry.key === key) : []
-        )[0]?.label;
-  const title = !named
-    ? kind.title
-    : view.of === "topic" || view.of === "project"
-      ? named
-      : key && !["profile", "skill"].includes(key)
-        ? kindWord(key, true, named)
-        : kind.title;
+  // The name that the memory gives, over the one that the address spells.
+  const names =
+    map.state === "live" && (view.of === "topic" || view.of === "project")
+      ? map.value[view.of === "topic" ? "topics" : "projects"]
+      : [];
+  const topic = names.find((entry) => entry.key === key)?.title;
+  const counted = (view.of === "type" || view.of === "entities" ? [notes, entities] : [])
+    .flatMap((read) => (read.state === "live" ? read.value.entries : []))
+    .find((entry) => entry.key === key);
+  const title =
+    topic ??
+    (key && counted && !["profile", "skill"].includes(key)
+      ? kindWord(key, true, counted.label)
+      : kind.title);
   return (
     <>
       <PageHead
@@ -164,6 +163,7 @@ function OneKind({ address, kind }: { address: readonly string[]; kind: Kind }) 
 function NameListPage({ list }: { list: NameList }) {
   const [typed, setTyped] = useState("");
   const [marks, setMarks] = useState<string[]>([]);
+  const { library } = useHome();
   const title = nameListTitle(list);
   return (
     <>
@@ -176,6 +176,10 @@ function NameListPage({ list }: { list: NameList }) {
             list={list}
             mark={mark}
             typed={typed.toLowerCase()}
+            onRestart={() => {
+              setMarks([]);
+              library.load("topics", {}, true);
+            }}
             onMore={
               index === marks.length ? (next) => setMarks((held) => [...held, next]) : undefined
             }
@@ -191,16 +195,25 @@ function NamePart({
   mark,
   typed,
   onMore,
+  onRestart,
 }: {
   list: NameList;
   mark?: string;
   typed: string;
   /** Only the last part has the way to the next one. */
   onMore?: (mark: string) => void;
+  /** A mark goes out of date, so after a second failure the list begins again. */
+  onRestart: () => void;
 }) {
   const read = useLibraryRead<LibraryTopics>("topics", mark ? { continuation: mark } : {}, {
     refresh: false,
   });
+  const [tried, setTried] = useState(false);
+  const again = () => {
+    if (mark && tried) return onRestart();
+    setTried(true);
+    read.again();
+  };
   if (read.state === "loading")
     return (
       <li>
@@ -211,7 +224,7 @@ function NamePart({
   if (read.state === "failed")
     return (
       <li>
-        <OutOfReach what={nameListTitle(list)} again={read.again} />
+        <OutOfReach what={nameListTitle(list)} again={again} />
       </li>
     );
   const names = read.value[list].filter(({ title }) => title.toLowerCase().includes(typed));

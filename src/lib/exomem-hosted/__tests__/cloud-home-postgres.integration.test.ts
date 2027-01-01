@@ -20,7 +20,7 @@ import {
   handleCloudHomeLiveRequest,
   handleCloudHomeWhatsNewRequest,
 } from "../cloud-home-mcp";
-import { handleCloudLibraryRequest } from "../cloud-library";
+import { cloudLibraryReleased, handleCloudLibraryRequest } from "../cloud-library";
 import { handleCloudViewerRequest } from "../cloud-viewer";
 import { findCloudOAuthAccessToken, resolveApprovedCloudOAuthClient } from "../cloud-oauth";
 import { getOwnerCloudHomeStatus } from "../cloud-status";
@@ -2427,6 +2427,9 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.equal((await read(alice, "pages", body, noPages, env)).status, 200);
       const hidden = await read(bob, "pages", body, noPages, env);
       assert.deepEqual([hidden.status, hidden.calls.length], [404, 0]);
+      const off = { ...ENV, EXOMEM_CLOUD_LIBRARY_ENABLED: "false" };
+      assert.equal(cloudLibraryReleased(off), false);
+      assert.equal((await read(alice, "pages", body, noPages, off)).status, 404);
     });
 
     it("refuses an undeclared field, another account, a foreign origin and a missing CSRF proof without a call", async () => {

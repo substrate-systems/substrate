@@ -11,9 +11,19 @@ export function cloudLibraryEnabled(
   tenantId: string | null,
   env: EnvironmentSource = process.env
 ): boolean {
-  const names = (env.EXOMEM_CLOUD_LIBRARY_ENABLED ?? "").toLowerCase().split(/[\s,]+/);
+  const names = switchedOn(env);
   return names.includes("true") || (tenantId !== null && names.includes(tenantId));
 }
+
+/** Whether anyone has Library: a visitor without a session may then be asked to sign in. */
+export const cloudLibraryReleased = (env: EnvironmentSource = process.env): boolean =>
+  switchedOn(env).length > 0;
+
+const switchedOn = (env: EnvironmentSource): string[] =>
+  (env.EXOMEM_CLOUD_LIBRARY_ENABLED ?? "")
+    .toLowerCase()
+    .split(/[\s,]+/)
+    .filter((name) => name && name !== "false");
 
 const PAGE_SIZE = 25;
 const FILE_KINDS = [
@@ -185,7 +195,7 @@ export function handleCloudLibraryRequest(
   const shared = {
     surface: "library",
     operation,
-    enabled: Boolean((dependencies.env ?? process.env).EXOMEM_CLOUD_LIBRARY_ENABLED?.trim()),
+    enabled: cloudLibraryReleased(dependencies.env),
     enabledFor: (tenantId: string) => cloudLibraryEnabled(tenantId, dependencies.env),
   } as const;
   if (operation === "counts")

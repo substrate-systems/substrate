@@ -217,6 +217,24 @@ test("a page of a list that fails leaves the way back", async ({ page }) => {
   await expect(page.getByText("Insights can’t be read right now.")).toBeVisible();
   await page.getByRole("button", { name: "Previous page" }).click();
   await expect(page.getByRole("link", { name: /^Lanterns last longer/ })).toBeVisible();
+
+  // The mark of a page goes out of date: a second failure begins the list again.
+  await page.getByRole("button", { name: "Next page" }).click();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("Insights can’t be read right now.")).toBeVisible();
+  await setCell(owner, { library: LIBRARY });
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("1 to 25 of 31")).toBeVisible();
+});
+
+test("signing out takes a saved text off the screen", async ({ page }) => {
+  await open(page);
+  await page.goto("/exomem/home/library/insight");
+  await page.getByRole("link", { name: /^Lanterns last longer/ }).click();
+  await expect(page.getByText("A slow fuse keeps the paper cool.")).toBeVisible();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByText("A slow fuse keeps the paper cool.")).toHaveCount(0);
 });
 
 test("entities and files have a page for each kind", async ({ page }) => {
