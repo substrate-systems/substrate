@@ -8,11 +8,11 @@
     "deploy": "wrangler deploy"
   },
   "dependencies": {
-    "postal-mime": "4.2.1"
+    "postal-mime": "4.2.2"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261128.1",
+    "@cloudflare/workers-types": "5.20261217.1",
     "typescript": "5.9.3",
-    "wrangler": "4.169.0"
+    "wrangler": "4.176.2"
   }
 }
