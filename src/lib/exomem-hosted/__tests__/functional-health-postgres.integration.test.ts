@@ -97,63 +97,80 @@ describe("functional health PostgreSQL boundary", { skip: !databaseUrl }, () => 
     assert.match(response.headers.get("cache-control") ?? "", /no-store/);
   }
 
-  async function alarm(alert: string, active: boolean, minutesAgo: number, mail = "delivered") {
-    await scoped.query(
+  async function alarm(
+    alert: string,
+    active: boolean,
+    minutesAgo: number,
+    { mail = "delivered", job = "cells" } = {}
+  ) {
+    const { rows } = await scoped.query<{ received_at: Date }>(
       `INSERT INTO exomem_hosted_alert_transitions
          (transition_id, job, alert, active, received_at, notification_state, notified_at, suppressed)
-       VALUES ($1, 'cells', $2, $3, now() - make_interval(mins => $4), $5,
-               CASE WHEN $5 = 'delivered' THEN now() END, $5 = 'delivered')`,
-      [randomUUID().replaceAll("-", "").repeat(2), alert, active, minutesAgo, mail]
+       VALUES ($1, $6, $2, $3, now() - make_interval(mins => $4), $5,
+               CASE WHEN $5 = 'delivered' THEN now() END, $5 = 'delivered')
+       RETURNING received_at`,
+      [randomUUID().replaceAll("-", "").repeat(2), alert, active, minutesAgo, mail, job]
     );
+    return rows[0].received_at;
   }
-  async function alarmState(): Promise<string> {
+  async function expectAlarmSince(since: Date) {
     const response = await alarms.GET();
     assert.equal(response.status, 503);
     assert.match(response.headers.get("cache-control") ?? "", /no-store/);
-    const body = await response.json();
-    assert.deepEqual(Object.keys(body), ["ok", "state"]);
-    assert.equal(body.ok, false);
-    assert.match(body.state, /^[0-9a-f]{24}$/);
-    return body.state;
+    assert.deepEqual(await response.json(), { ok: false, since: since.toISOString() });
   }
 
-  it("says whether an alarm is active, with a fingerprint that follows the set of alarms", async () => {
+  it("says since when the newest active alarm lasts", async () => {
+    await alarm("server-down", false, 60);
     await expectPublic(alarms.GET, true);
-    await alarm("server-down", true, 30);
-    const one = await alarmState();
+    const server = await alarm("server-down", true, 30);
+    await expectAlarmSince(server);
     await alarm("server-down", true, 5); // the same alarm reported again is no news
-    assert.equal(await alarmState(), one);
-    await alarm("backup-old", true, 4);
-    const two = await alarmState();
-    assert.notEqual(two, one);
+    await expectAlarmSince(server);
+    const backup = await alarm("backup-old", true, 4);
+    await expectAlarmSince(backup);
     await alarm("backup-old", false, 3);
-    assert.equal(await alarmState(), one);
+    await expectAlarmSince(server);
     await alarm("server-down", false, 2);
     await expectPublic(alarms.GET, true);
+    await expectAlarmSince(await alarm("server-down", true, 1)); // it came back
   });
 
-  it("counts an alarm mail that did not go out", async () => {
-    await alarm("server-down", false, 30, "pending");
-    await expectPublic(alarms.GET, true); // a mail that still has its hour
-    await alarm("backup-old", false, 90, "pending");
-    await alarmState();
+  it("leaves out the alarms that every deletion raises", async () => {
+    await alarm("CELL_DELETION_PENDING:aaaa", true, 30, { job: "b2-key-watcher" });
+    await alarm("CELL_DELETION_HIDDEN:aaaa", true, 20, { job: "b2-key-watcher" });
+    await expectPublic(alarms.GET, true);
+    await expectAlarmSince(await alarm("UNKNOWN_KEY", true, 40, { job: "b2-key-watcher" }));
+  });
+
+  it("counts an alarm email that did not go out", async () => {
+    await alarm("server-down", false, 30, { mail: "pending" });
+    await expectPublic(alarms.GET, true); // an email that still has its hour
+    await expectAlarmSince(await alarm("backup-old", false, 90, { mail: "pending" }));
     await scoped.query("TRUNCATE exomem_hosted_alert_transitions");
-    await alarm("server-down", false, 90, "failed");
-    await alarmState();
+    await expectAlarmSince(await alarm("server-down", false, 90, { mail: "failed" }));
     await scoped.query("TRUNCATE exomem_hosted_alert_transitions");
-    await alarm("server-down", false, 2 * 24 * 60, "failed");
+    await alarm("server-down", false, 2 * 24 * 60, { mail: "failed" });
+    await alarm("backup-old", false, 5);
     await expectPublic(alarms.GET, true);
   });
 
-  it("gives no state when the alarms cannot be read or named", async () => {
-    await alarm("server-down", true, 5);
-    const key = process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256;
-    const withKey = await alarmState();
-    process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256 = "b".repeat(64);
-    assert.notEqual(await alarmState(), withKey); // the fingerprint cannot be computed without the key
-    delete process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256;
-    await expectPublic(alarms.GET, false);
-    process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256 = key;
+  it("gives no time when alarms cannot be read or cannot arrive", async () => {
+    await expectPublic(alarms.GET, false); // no sender has ever reported
+    await alarm("server-down", true, 37 * 60);
+    await expectPublic(alarms.GET, false); // the last report is too old
+    const since = await alarm("backup-old", true, 5);
+    await expectAlarmSince(since);
+    const digest = process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256;
+    try {
+      for (const unusable of [undefined, "", "a".repeat(63)]) {
+        if (unusable === undefined) delete process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256;
+        else process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256 = unusable;
+        await expectPublic(alarms.GET, false);
+      }
+    } finally {
+      process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256 = digest;
+    }
     await scoped.query("ALTER TABLE exomem_hosted_alert_transitions RENAME TO alarms_away");
     try {
       await expectPublic(alarms.GET, false);

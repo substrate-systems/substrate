@@ -1,6 +1,6 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
-  activeAlarms,
+  newestActiveAlarm,
   proveControlRoundTrip,
   readHealthProof,
   saveHealthProof,
@@ -42,9 +42,9 @@ export async function functionalHealthResponse(component: HealthComponent): Prom
   return healthResponse(ok);
 }
 
-function healthResponse(ok: boolean, state?: string): Response {
+function healthResponse(ok: boolean, since?: Date): Response {
   return Response.json(
-    { ok, ...(state === undefined ? {} : { state }) },
+    { ok, ...(since ? { since: since.toISOString() } : {}) },
     {
       status: ok ? 200 : 503,
       headers: { "cache-control": "no-store, max-age=0" },
@@ -52,22 +52,18 @@ function healthResponse(ok: boolean, state?: string): Response {
   );
 }
 
-/** Whether an alarm is active, for a watcher outside the cluster.
+/** Whether an alarm is active, for a watcher outside the cluster, and since when the newest one is.
  *
- * `state` is a keyed fingerprint of the active alarms. It lets the watcher tell a new alarm from one it knows,
- * and it tells a reader without the key neither which alarms are active nor how many. An answer without `state`
- * means that the alarms could not be read.
+ * A later `since` than before is a new alarm. An answer without `since` means that alarms could not be read or could
+ * not arrive: the receiver refuses every cluster alarm while its token digest is missing or malformed.
  */
 export async function alarmHealthResponse(): Promise<Response> {
   try {
-    const key = process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256;
-    if (!key) throw new Error("ALARM_FINGERPRINT_KEY_MISSING");
-    const alarms = await activeAlarms();
-    if (alarms.length === 0) return healthResponse(true);
-    const state = createHmac("sha256", key)
-      .update(JSON.stringify(["healthz-alarms", ...alarms]))
-      .digest("hex");
-    return healthResponse(false, state.slice(0, 24));
+    if (!/^[0-9a-f]{64}$/.test(process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256 ?? "")) {
+      throw new Error("ALARM_RECEIVER_OFF");
+    }
+    const since = await newestActiveAlarm();
+    return since ? healthResponse(false, since) : healthResponse(true);
   } catch {
     return healthResponse(false);
   }

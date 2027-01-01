@@ -46,28 +46,43 @@ Existing direct gateway and cell liveness and readiness probes SHALL retain thei
 - **WHEN** the synthetic memory check fails
 - **THEN** public memory health returns 503 while direct gateway liveness continues to return its existing response
 
-### Requirement: A public reader tells whether an alarm is active
-The control plane SHALL serve a public GET reader for its alarms. It SHALL return 200 with `{"ok":true}` only when the newest report of every alarm is inactive and no alarm email is overdue, and 503 with `{"ok":false}` otherwise. An alarm email SHALL count as overdue when it has waited for an hour, or when it was given up within the last day.
+### Requirement: A public reader tells whether an alarm is active and since when
+
+The control plane SHALL serve a public GET reader for its alarms. It holds no proof of a component, so the rules for component proofs do not apply to it.
+It SHALL return 200 with `{"ok":true}` only when no alarm is active, no alarm email is overdue and alarms can arrive. Otherwise it SHALL return 503 with `{"ok":false}`.
+While an alarm is active or an alarm email is overdue, it SHALL add `since`, the time at which the newest of them began. It SHALL name no alarm.
+
+#### Scenario: A second alarm joins one that lasts
+
+- **WHEN** one alarm is active and another becomes active
+- **THEN** the reader keeps returning 503 and its `since` is later than before
+
+#### Scenario: An active alarm is reported again
+
+- **WHEN** a sender repeats the report of an alarm that is already active
+- **THEN** `since` does not change
 
 #### Scenario: An alarm ends
+
 - **WHEN** the newest report of the only active alarm says inactive and its emails went out
 - **THEN** the reader returns 200
 
+#### Scenario: A cell is deleted
+
+- **WHEN** the key watcher reports a pending or hidden deletion, which asks nobody to act
+- **THEN** the reader does not count it as an alarm
+
+### Requirement: The alarm reader never calls unreadable alarms healthy
+
+The alarm reader SHALL return 503 without `since` when the database does not answer within its deadline, when no sender has reported for 36 hours, or when the alarm receiver's own token digest is missing or malformed.
+An alarm email SHALL count as overdue when it has waited for an hour, or when its last attempt failed within the last day.
+
+#### Scenario: Alarms cannot arrive
+
+- **WHEN** the receiver's token digest is malformed, so that it refuses every cluster alarm
+- **THEN** the reader returns 503 without `since`, which a watcher can tell from an active alarm
+
 #### Scenario: An alarm email cannot be delivered
-- **WHEN** no alarm is active but an alarm email was given up an hour ago
+
+- **WHEN** no alarm is active but the last attempt to send an alarm email failed an hour ago
 - **THEN** the reader returns 503
-
-### Requirement: The alarm reader tells a new alarm from a lasting one without naming it
-While it knows of an active alarm or an overdue alarm email, the alarm reader SHALL add a `state` that stays the same while the same alarms are active and changes when the set changes. The `state` SHALL be computed with a secret key, so that it reveals neither which alarms are active nor how many. When the alarms cannot be read, the answer SHALL hold no `state`.
-
-#### Scenario: A second alarm joins one that lasts
-- **WHEN** one alarm is active and another becomes active
-- **THEN** the reader keeps returning 503 and its `state` changes
-
-#### Scenario: An active alarm is reported again
-- **WHEN** a sender repeats the report of an alarm that is already active
-- **THEN** the `state` does not change
-
-#### Scenario: The alarms cannot be read
-- **WHEN** the database does not answer within the deadline
-- **THEN** the reader returns 503 without a `state`, which a watcher can tell from an active alarm

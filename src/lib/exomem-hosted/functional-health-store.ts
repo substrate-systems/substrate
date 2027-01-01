@@ -17,104 +17,39 @@ const HealthProof = z
   .refine((proof) => proof.startedAt <= proof.checkedAt);
 export type HealthProof = z.infer<typeof HealthProof>;
 
-/** Not a job or alert name: those hold no space. */
-export const UNSENT_ALARM_MAIL = "unsent alarm mail";
-
-let pool: Pool | null = null;
-
-function healthPool(): Pool {
-  if (pool) return pool;
-  const connectionString = process.env.DATABASE_URL;
-  if (!connectionString) throw new Error("DATABASE_URL is not set");
-  pool = new Pool({
-    connectionString,
-    application_name: "exomem-functional-health",
-    max: 2,
-    connectionTimeoutMillis: 200,
-    idleTimeoutMillis: 5_000,
-    allowExitOnIdle: true,
-  });
-  pool.on("error", () => {
-    /* Unreadable proofs become unavailable; pg discards the failed connection. */
-  });
-  return pool;
-}
-
-async function withHealthClient<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
-  const started = performance.now();
-  const client = await healthPool().connect();
-  let discarded = false;
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timeout = setTimeout(
-      () => {
-        discarded = true;
-        // Destroy the socket before returning, so a timed-out query cannot keep doing work.
-        client.release(true);
-        reject(new Error("HEALTH_DATABASE_DEADLINE"));
-      },
-      Math.max(1, 850 - (performance.now() - started))
-    );
-  });
-  try {
-    return await Promise.race([
-      (async () => {
-        await client.query("BEGIN");
-        await client.query("SET LOCAL statement_timeout = 500");
-        const result = await work(client);
-        await client.query("COMMIT");
-        return result;
-      })(),
-      deadline,
-    ]);
-  } catch (error) {
-    if (!discarded) {
-      discarded = true;
-      client.release(true);
-    }
-    throw error;
-  } finally {
-    clearTimeout(timeout);
-    if (!discarded) client.release();
-  }
-}
-
-export async function readHealthProof(component: HealthComponent): Promise<HealthProof | null> {
-  return withHealthClient(async (client) => {
-    const { rows } = await client.query(
-      `SELECT component, run_id AS "runId", started_at AS "startedAt",
-              checked_at AS "checkedAt", success
-       FROM exomem_health_proofs WHERE component = $1`,
-      [HealthComponent.parse(component)]
-    );
-    if (!rows[0]) return null;
-    const proof = HealthProof.safeParse(rows[0]);
-    return proof.success ? proof.data : null;
-  });
-}
-
-/** The alarms whose last report says active, and `UNSENT_ALARM_MAIL` while an alarm mail did not go out.
+/** When the newest active alarm began, or null when none is active.
  *
- * The newest row of each job and alert is its state, whether or not that row sent a mail. A mail counts as unsent
- * after an hour of waiting, or for a day after its last attempt failed.
+ * A repeated report does not move the start of an alarm, so the time changes only when another alarm begins or ends.
+ * Two alarms of a cell's deletion are left out: they are active for weeks in every deletion and ask for nothing. An
+ * alarm email counts from its report once it has waited for an hour, or for a day after its last attempt failed.
+ * Throws when no sender has reported for 36 hours, because then no alarm could arrive either.
  */
-export async function activeAlarms(): Promise<string[]> {
+export async function newestActiveAlarm(): Promise<Date | null> {
   return withHealthClient(async (client) => {
-    const { rows } = await client.query<{ name: string }>(
-      `SELECT name FROM (
-         SELECT DISTINCT ON (job, alert) job || '/' || alert AS name, active
-         FROM exomem_hosted_alert_transitions
-         ORDER BY job, alert, received_at DESC, transition_id DESC
-       ) AS latest WHERE active
-       UNION ALL
-       SELECT $1::text WHERE EXISTS (
-         SELECT 1 FROM exomem_hosted_alert_transitions
+    const { rows } = await client.query<{ began: Date | null; heard: boolean | null }>(
+      `SELECT (SELECT max(received_at) > now() - interval '36 hours'
+               FROM exomem_hosted_alert_transitions) AS heard,
+              max(began) AS began
+       FROM (
+         SELECT min(report.received_at) AS began
+         FROM exomem_hosted_alert_transitions AS report
+         LEFT JOIN (
+           SELECT job, alert, max(received_at) AS at
+           FROM exomem_hosted_alert_transitions WHERE NOT active GROUP BY job, alert
+         ) AS ended USING (job, alert)
+         WHERE report.active
+           AND (ended.at IS NULL OR report.received_at > ended.at)
+           AND NOT (job = 'b2-key-watcher'
+                    AND split_part(alert, ':', 1) IN ('CELL_DELETION_PENDING', 'CELL_DELETION_HIDDEN'))
+         GROUP BY job, alert
+         UNION ALL
+         SELECT received_at FROM exomem_hosted_alert_transitions
          WHERE (notification_state = 'pending' AND received_at < now() - interval '1 hour')
-            OR (notification_state = 'failed' AND received_at > now() - interval '1 day'))
-       ORDER BY name`,
-      [UNSENT_ALARM_MAIL]
+            OR (notification_state = 'failed' AND received_at > now() - interval '1 day')
+       ) AS alarms`
     );
-    return rows.map((row) => row.name);
+    if (!rows[0].heard) throw new Error("NO_ALARM_REPORTS");
+    return rows[0].began;
   });
 }
 
