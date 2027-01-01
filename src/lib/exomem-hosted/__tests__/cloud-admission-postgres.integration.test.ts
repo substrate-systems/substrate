@@ -836,29 +836,32 @@ describe("Exomem Cloud admission PostgreSQL integration", { skip: !databaseUrl }
   for (const [account, status, told] of [
     ["an account that was never paid for", "provisioning", [{ recipient_time_zone: "Asia/Tokyo" }]],
     ["a deleted account, which opens again", "deleted", []],
+    ["a new account", "new", []],
   ] as const) {
     for (const [invitation, oauth] of [["an invitation", false], ["an app's invitation", true]] as const) {
       it(`${told.length > 0 ? "emails" : "does not email"} the owner when ${invitation} to ${account} signs in a new browser`, async () => {
         await resetFleet();
         await configureCapacity(2);
         const email = `cloud-readmit-browser-${randomUUID()}@example.test`;
-        const { tenantId } = await admitThenDeleteCell(email);
-        await pool!.query(
-          "UPDATE exomem_entitlements SET source = 'paddle', source_state = 'awaiting_checkout' WHERE tenant_id = $1",
-          [tenantId]
-        );
-        await pool!.query("UPDATE exomem_tenants SET time_zone = 'Asia/Tokyo' WHERE id = $1", [tenantId]);
-        if (status === "deleted") {
+        const before = status === "new" ? null : await admitThenDeleteCell(email);
+        if (before) {
+          await pool!.query(
+            "UPDATE exomem_entitlements SET source = 'paddle', source_state = 'awaiting_checkout' WHERE tenant_id = $1",
+            [before.tenantId]
+          );
+          await pool!.query("UPDATE exomem_tenants SET time_zone = 'Asia/Tokyo' WHERE id = $1", [before.tenantId]);
+        }
+        if (before && status === "deleted") {
           await pool!.query(
             "UPDATE exomem_tenants SET status = 'deleted', desired_state = 'deleted', deleted_at = now() WHERE id = $1",
-            [tenantId]
+            [before.tenantId]
           );
         }
 
         const fixture = oauth ? await createCloudOAuthFixture(email) : null;
         const digest = fixture?.inviteDigest ?? (await createInvite("complimentary", email)).tokenDigest;
         const input = { ...redemptionInput(digest), timeZone: "Europe/Tallinn", browser: testBrowser() };
-        const readmitted = fixture
+        const admitted = fixture
           ? await admitFirstCloudOAuthInviteAtomic({
               ...input,
               inviteDigest: digest,
@@ -868,7 +871,9 @@ describe("Exomem Cloud admission PostgreSQL integration", { skip: !databaseUrl }
             })
           : await redeemCloudInviteAtomic(input);
 
-        assert.equal(readmitted?.tenantId, tenantId);
+        assert.ok(admitted);
+        const { tenantId } = admitted;
+        if (before) assert.equal(tenantId, before.tenantId);
         const browsers = await pool!.query("SELECT 1 FROM exomem_recorded_browsers WHERE tenant_id = $1", [tenantId]);
         assert.equal(browsers.rowCount, 1, "either way the browser is on record");
         const emails = await pool!.query(

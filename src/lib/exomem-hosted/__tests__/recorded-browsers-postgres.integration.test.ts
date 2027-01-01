@@ -367,7 +367,7 @@ describe("recorded browsers on PostgreSQL", { skip: !databaseUrl }, () => {
       const [sent] = await deliver(owner);
       assert.match(
         sent!.textContent,
-        /remove every passkey and authenticator app that you don’t know, then/
+        /remove every passkey and authenticator app that you don’t know, replace your recovery code, then/
       );
     });
 

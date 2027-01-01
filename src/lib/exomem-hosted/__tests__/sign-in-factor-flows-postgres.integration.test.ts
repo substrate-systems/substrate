@@ -2119,7 +2119,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       assert.deepEqual(await told(), { emails: 1, browsers: 1 });
     });
 
-    it("admits an invited owner in silence, and knows the browser from then on", async () => {
+    it("tells an owner whose account exists already when an invitation signs a new browser in, and knows that browser from then on", async () => {
       const inviteDigest = await ownerInvitation();
       const browser = testBrowser();
       await admitInviteForBrowser({
@@ -2127,9 +2127,9 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         oauth: null,
         options: { monthlyUpdateEmail: false, browser },
       });
-      assert.deepEqual(await told(), { emails: 0, browsers: 1 });
+      assert.deepEqual(await told(), { emails: 1, browsers: 1 });
       assert.equal((await redeemEmailedCode(browser)).outcome.ok, true);
-      assert.deepEqual(await told(), { emails: 0, browsers: 1 });
+      assert.deepEqual(await told(), { emails: 1, browsers: 1 });
     });
 
     for (const [who, emails] of [
