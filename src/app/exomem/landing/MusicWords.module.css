@@ -1,0 +1,30 @@
+.both {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(40px, 7vw, 120px);
+  align-items: center;
+}
+
+.both h2 + p {
+  margin-top: 24px;
+}
+
+.chats {
+  display: grid;
+  gap: 44px;
+}
+
+.chat {
+  display: grid;
+  gap: 18px;
+}
+
+.chat > p {
+  text-align: center;
+}
+
+@media (max-width: 1080px) {
+  .both {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
