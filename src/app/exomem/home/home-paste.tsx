@@ -136,7 +136,6 @@ export type HomePaste = ReturnType<typeof useHomePaste>;
 
 export function HomePasteForm({ paste }: { paste: HomePaste }) {
   const { warnings = [], warningCount = 0 } = paste.message ?? {};
-  const untold = warningCount - warnings.length;
 
   return (
     <form className={styles.content} onSubmit={(event) => void paste.save(event)}>
@@ -160,8 +159,7 @@ export function HomePasteForm({ paste }: { paste: HomePaste }) {
         </Button>
       </div>
       <p className={styles.aside}>
-        Saving can change the layout, and takes out card numbers and access keys. To keep an exact
-        copy, add a file.
+        Saved text can differ from what you paste. To keep an exact copy, add a file.
       </p>
       {!paste.available && !paste.pending && (
         <p className={styles.text} role="status">
@@ -169,20 +167,17 @@ export function HomePasteForm({ paste }: { paste: HomePaste }) {
         </p>
       )}
       {paste.message && (
-        <p className={styles.text} role={paste.message.error ? "alert" : "status"}>
-          {paste.message.text}
-        </p>
-      )}
-      {warnings.map((warning, index) => (
-        <p key={index} className={styles.text}>
-          {/* The same sentence also goes to assistants, with a word for them in it. */}
-          {warning.replace("Tell the person; the", "The")}
-        </p>
-      ))}
-      {untold > 0 && (
-        <p className={styles.text}>
-          {untold === 1 ? "One more note" : `${untold} more notes`} about this save can’t be shown.
-        </p>
+        <div className={styles.content} role={paste.message.error ? "alert" : "status"}>
+          <p className={styles.text}>{paste.message.text}</p>
+          {warnings.map((warning, index) => (
+            <p key={index} className={styles.text}>
+              {warning}
+            </p>
+          ))}
+          {warningCount > warnings.length && (
+            <p className={styles.text}>Check the saved text: some of it may have been taken out.</p>
+          )}
+        </div>
       )}
     </form>
   );

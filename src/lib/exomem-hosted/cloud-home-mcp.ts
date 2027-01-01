@@ -1233,6 +1233,9 @@ const PASTE_NOT_SENT: ReadonlySet<CloudHomeUnavailableReason> = new Set([
   "ACCOUNT_ACCESS_CLOSED",
 ]);
 
+/** What the writer took out of the text. Its other notes about a save are for assistants. */
+const TAKEN_OUT = /^Removed .+ before saving\./;
+
 function pasteOutcome(answer: CellAnswer): HomePasteOutcome {
   if (answer.kind === "unavailable" && PASTE_NOT_SENT.has(answer.view.reason)) {
     return { state: "unavailable" };
@@ -1241,7 +1244,13 @@ function pasteOutcome(answer: CellAnswer): HomePasteOutcome {
   const receipt = PastedSourceReceipt.safeParse(answer.value);
   if (!receipt.success || receipt.data.source_projection !== undefined) return { state: "unknown" };
   const { state, mutated, warnings_count } = receipt.data.diagnostics.operational;
-  const warningSummary = { warnings: receipt.data.warnings ?? [], warningCount: warnings_count };
+  const sent = receipt.data.warnings ?? [];
+  const warnings = sent
+    .filter((warning) => TAKEN_OUT.test(warning))
+    .map((warning) => warning.replace("Tell the person; the", "The"));
+  // A note that did not arrive may be one of those, so it still counts.
+  const missing = Math.max(0, warnings_count - sent.length);
+  const warningSummary = { warnings, warningCount: warnings.length + missing };
   if (state === "committed" && mutated && receipt.data.capture_outcome === undefined) {
     return { state: "saved", ...warningSummary };
   }
