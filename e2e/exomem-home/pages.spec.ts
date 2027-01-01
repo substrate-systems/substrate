@@ -139,12 +139,14 @@ test("the web leans to the mouse, with Live view off and on", async ({ page }) =
   test.skip(test.info().project.name.includes("phone"), "a phone has no mouse");
   const owner = await createOwner();
   await signIn(page.context(), owner);
-  const lines = page.locator("[data-alive-surface] svg > line");
+  const lines = page.locator('svg[class*="lean"] line');
   for (const live of [false, true]) {
     await page.goto("/exomem/home/settings");
     if (live) await page.getByRole("switch", { name: /^Live view/ }).click();
     await page.goto("/exomem/home");
     await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+    await expect(page.locator('svg[class*="lean"]')).toBeAttached();
+    await expect(lines).toHaveCount(0);
     await expect(async () => {
       await page.mouse.move(60, 200);
       await page.mouse.move(70, 230);
