@@ -89,6 +89,47 @@ for (const state of STATES) {
         ]);
       });
 
+      it("records a browser session that the web app's role inserts, with its person, its memory and its expiry, and keeps the record when the session is revoked and deleted", async () => {
+        const sessions = fx.q("exomem_sessions");
+        const { rows } = await fx.app.query<{ id: string }>(
+          `INSERT INTO ${sessions} (user_id, tenant_id, session_digest, csrf_digest, expires_at)
+           VALUES ($1, $2, $3, $4, now() + interval '7 days') RETURNING id`,
+          [world.userId, world.tenantId, randomBytes(32), randomBytes(32)]
+        );
+        const sessionId = rows[0]!.id;
+        const record = async () =>
+          (
+            await fx.owner.query(
+              `SELECT record.credential_kind, record.tenant_id, record.user_id, record.grant_id,
+                      record.database_role, record.backfilled,
+                      record.expires_at BETWEEN now() + interval '6 days' AND now() + interval '8 days' AS week
+               FROM ${log()} AS record WHERE record.credential_id = $1`,
+              [sessionId]
+            )
+          ).rows;
+        const expected = [
+          {
+            credential_kind: "browser_session",
+            tenant_id: world.tenantId,
+            user_id: world.userId,
+            grant_id: null,
+            database_role: "substrate_app",
+            backfilled: false,
+            week: true,
+          },
+        ];
+        assert.deepEqual(await record(), expected);
+        // The flows' own statements: a check, a miss and a revocation still pass the guard.
+        await fx.app.query(
+          `UPDATE ${sessions} SET factor_checked_at = now(), auth_methods = ARRAY['email_code'],
+             factor_check_misses = factor_check_misses + 1, sign_in_check_used_at = now() WHERE id = $1`,
+          [sessionId]
+        );
+        await fx.app.query(`UPDATE ${sessions} SET revoked_at = now() WHERE id = $1`, [sessionId]);
+        await fx.app.query(`DELETE FROM ${sessions} WHERE id = $1`, [sessionId]);
+        assert.deepEqual(await record(), expected);
+      });
+
       it("writes no record for a transaction that rolls back, and two for a row that is deleted and inserted again", async () => {
         const countRecords = async () =>
           Number((await fx.owner.query(`SELECT count(*) FROM ${log()}`)).rows[0].count);
@@ -978,6 +1019,7 @@ describe("The migration that adds the log", { skip: !databaseUrl }, () => {
     );
     assert.deepEqual(counts.rows, [
       { credential_kind: "access_token", count: 2, backfilled: true },
+      { credential_kind: "browser_session", count: 2, backfilled: true },
       { credential_kind: "refresh_token", count: 2, backfilled: true },
       { credential_kind: "service_credential", count: 2, backfilled: true },
       { credential_kind: "token_family", count: 2, backfilled: true },

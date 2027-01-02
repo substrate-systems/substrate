@@ -1,4 +1,4 @@
-Groups 1 to 6 and 9 are one implementation PR. Group 7 is the live rollout, and every
+Groups 1 to 6, 9 and 10 are one implementation PR. Group 7 is the live rollout, and every
 step in it is the operator's. The change ships three migrations, which take the
 next free numbers: 0131 to 0133 at the time of writing. The first holds
 `schema_releases` and the guards. The second holds the log, the ticket table,
@@ -350,7 +350,7 @@ and its date.
   Read the count of rows that each of the second migration's backfill reads
   scans, which are the full source tables: this migration runs once, against
   today's data. That count sets how long the migration blocks writes to the
-  cell, token and service credential tables, and the go/no-go uses it. The
+  cell, session, token and service credential tables, and the go/no-go uses it. The
   query also counts the rows that each backfill writes, by the backfill's own
   predicate: a row counts when the end that its record would take is empty or
   at most 90 days old.
@@ -367,6 +367,9 @@ and its date.
   UNION ALL SELECT 'refresh_tokens', count(*),
          count(*) FILTER (WHERE expires_at >= now() - interval '2160 hours')
   FROM exomem_oauth_refresh_tokens
+  UNION ALL SELECT 'browser_sessions', count(*),
+         count(*) FILTER (WHERE expires_at >= now() - interval '2160 hours')
+  FROM exomem_sessions
   UNION ALL SELECT 'service_credentials', count(*), count(*)
   FROM exomem_cloud_service_credentials;
   ```
@@ -451,3 +454,16 @@ and its date.
   controller's and the gateway's roles is refused. A temporary table with the
   record's name takes no line. When the record cannot be written, the image
   change fails with an error that names it, and a plain status update passes.
+
+## 10. Browser sessions in the lock and the log (D1, D2, D5)
+
+- [x] 10.1 Add `exomem_sessions` to the locks of the first and the second
+  migration, its identity guard to the first, and the kind `browser_session`,
+  its recording trigger and the records for existing sessions to the second.
+  Narrow the web app's role to the columns that its flows change, and give the
+  audit role the identifier and the creation time. Verify, in both rights
+  states: a changed person, digest or expiry and a cleared revocation time are
+  refused. An insert by the web app's role writes one record with the person,
+  the tenant and the expiry. A factor check, a missed try, a revocation and a
+  delete pass and leave the record. Every sign-in, recovery, reset, reviewer
+  and deletion suite stays green.

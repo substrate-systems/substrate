@@ -7,7 +7,7 @@
 -- The timeout bounds each wait, not the migration: when a lock stays busy,
 -- the migration fails, the job fails, and the operator starts the job again.
 -- One statement takes every lock in the order that admission and revocation
--- already write these tables (users, tenants, then grants, token families,
+-- already write these tables (users, tenants, sessions, then grants, token families,
 -- tokens); cell deletion writes them in another order, so a deadlock can fail
 -- the migration the same way. SHARE ROW EXCLUSIVE is the mode that CREATE
 -- TRIGGER takes.
@@ -18,6 +18,7 @@ LOCK TABLE
   exomem_tenants,
   exomem_cloud_cells,
   exomem_marketplace_reviewer_credentials,
+  exomem_sessions,
   exomem_oauth_clients,
   exomem_oauth_grants,
   exomem_oauth_token_families,
@@ -269,6 +270,27 @@ CREATE TRIGGER exomem_cloud_service_credentials_identity_lock
     OR (OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
     OR (OLD.revoked_by_principal_digest IS NOT NULL
         AND NEW.revoked_by_principal_digest IS DISTINCT FROM OLD.revoked_by_principal_digest)
+  ) EXECUTE FUNCTION exomem_refuse_unless_schema_owner();
+
+-- A browser session is the login from which the web app issues every token of Home and
+-- of a connected app. The row stays updatable for its use, its checks and its revocation.
+CREATE TRIGGER exomem_sessions_identity_lock
+  AFTER UPDATE ON exomem_sessions
+  FOR EACH ROW WHEN (
+    OLD.id IS DISTINCT FROM NEW.id OR OLD.user_id IS DISTINCT FROM NEW.user_id
+    OR OLD.tenant_id IS DISTINCT FROM NEW.tenant_id
+    OR OLD.session_digest IS DISTINCT FROM NEW.session_digest
+    OR OLD.csrf_digest IS DISTINCT FROM NEW.csrf_digest
+    OR OLD.created_at IS DISTINCT FROM NEW.created_at OR OLD.expires_at IS DISTINCT FROM NEW.expires_at
+    OR OLD.rotated_from_session_id IS DISTINCT FROM NEW.rotated_from_session_id
+    OR OLD.reviewer_credential_id IS DISTINCT FROM NEW.reviewer_credential_id
+    OR OLD.candidate_id IS DISTINCT FROM NEW.candidate_id
+    OR OLD.assignment_id IS DISTINCT FROM NEW.assignment_id
+    OR OLD.assignment_generation IS DISTINCT FROM NEW.assignment_generation
+    OR OLD.staged_client_release_id IS DISTINCT FROM NEW.staged_client_release_id
+    OR OLD.oauth_client_id IS DISTINCT FROM NEW.oauth_client_id
+    OR OLD.authenticated_at IS DISTINCT FROM NEW.authenticated_at
+    OR (OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
   ) EXECUTE FUNCTION exomem_refuse_unless_schema_owner();
 
 -- Clients, tenants and cells stay updatable except for the one identity column or two.

@@ -1009,6 +1009,7 @@ that reads `permission denied` comes from the grants script, not from a guard.
 | `exomem_oauth_access_tokens`              | A change to any column except `revoked_at`                                                                                                                    | `exomem_oauth_access_tokens_identity_lock`       | none: deletes stay                                                         |
 | `exomem_oauth_refresh_tokens`             | A change to any column except `consumed_at`                                                                                                                   | `exomem_oauth_refresh_tokens_identity_lock`      | none: deletes stay                                                         |
 | `exomem_cloud_service_credentials`        | A change to any column except `revoked_at` and `revoked_by_principal_digest`; a delete                                                                        | `exomem_cloud_service_credentials_identity_lock` | `exomem_cloud_service_credentials_delete_lock`, `..._truncate_lock`        |
+| `exomem_sessions` | A change to any column except `last_seen_at`, `revoked_at`, `auth_methods`, `factor_checked_at`, `factor_check_misses` and `sign_in_check_used_at` | `exomem_sessions_identity_lock` | none: deletes stay |
 | `exomem_oauth_clients`                    | A change to `id` or `client_id`; a delete                                                                                                                     | `exomem_oauth_clients_identity_lock`             | `exomem_oauth_clients_delete_lock`, `exomem_oauth_clients_truncate_lock`   |
 | `exomem_tenants`                          | A change to `owner_user_id`; a delete                                                                                                                         | `exomem_tenants_identity_lock`                   | `exomem_tenants_delete_lock`, `exomem_tenants_truncate_lock`               |
 | `exomem_cloud_cells`                      | A change to `cell_id` or `tenant_id`; a delete                                                                                                                | `exomem_cloud_cells_identity_lock`               | `exomem_cloud_cells_delete_lock`, `exomem_cloud_cells_truncate_lock`       |
@@ -1055,8 +1056,8 @@ For statement 4, `<table>` and `<image trigger>` are one line of this list:
 - `exomem_cloud_rollout`: `exomem_cloud_rollout_last_good_image_record`
 
 The recording triggers of statement 3 are `exomem_oauth_token_families_issuance_record`, `exomem_oauth_access_tokens_issuance_record`,
-`exomem_oauth_refresh_tokens_issuance_record`, `exomem_cloud_service_credentials_issuance_record` and
-`exomem_cloud_download_tickets_issuance_record`. Each one sits on the table that its name gives.
+`exomem_oauth_refresh_tokens_issuance_record`, `exomem_cloud_service_credentials_issuance_record`,
+`exomem_cloud_download_tickets_issuance_record` and `exomem_sessions_issuance_record`. Each one sits on the table that its name gives.
 
 Four more triggers end a record when its credential is revoked or its row is deleted: `exomem_cloud_service_credentials_issuance_end_revoke`
 and `exomem_cloud_service_credentials_issuance_end_delete` on `exomem_cloud_service_credentials`, and
@@ -1086,7 +1087,7 @@ A hand-typed grant or a disabled trigger is an emergency state, not a fix. After
 ### The issuance log
 
 `exomem_cloud_issuance_log` holds one record for each credential that the web app inserts.
-The credential is a token family, an access token, a refresh token, a service credential or a download ticket. A record holds identifiers only.
+The credential is a token family, an access token, a refresh token, a service credential, a download ticket or a browser session. A record holds identifiers only.
 These are the credential's `id` and kind, its grant, token family, client, tenant and user, and its expiry.
 A record also holds its own time and the database role that wrote it. It holds no token, digest, secret, path or address. A record that the migration wrote for an older
 row has `backfilled` set. Its `recorded_at` is the migration's time. The migration writes no record for a row whose end is more than 90 days old, because the prune
@@ -1112,8 +1113,8 @@ whatever the other lanes do.
 #### Read it as the audit role
 
 Connect as `substrate_audit` for these checks. It can read the issuance log,
-the identifier and creation time of each credential, and each tenant's
-identifier and owner. Run the credential check on demand. It reads pages from the five
+the record of image changes, the identifier and creation time of each credential, and each tenant's
+identifier and owner. Run the credential check on demand. It reads pages from the six
 credential tables. Save the two checkpoints separately and only after their
 queries succeed.
 
@@ -1133,6 +1134,7 @@ queries succeed.
    | `refresh_token` | `exomem_oauth_refresh_tokens` |
    | `service_credential` | `exomem_cloud_service_credentials` |
    | `download_ticket` | `exomem_cloud_download_tickets` |
+   | `browser_session` | `exomem_sessions` |
 
 5. Run this query. It reads a page by credential identifier before filtering by time, so each pass checks only that page.
 
@@ -1172,7 +1174,7 @@ queries succeed.
 6. Investigate rows with a credential identifier. Without a finding, the query returns one row with empty credential fields.
 7. If `retention_gap` is true, record the skipped period as unverified. Older credentials can have pruned records.
 8. Set `after_id` to `next_id` after a successful query. Repeat until `next_id` is empty, then move to the next credential kind.
-9. After all five kinds finish, save `credential_target` as `checked_through`.
+9. After all six kinds finish, save `credential_target` as `checked_through`.
 
 The time window includes the lower edge and leaves the upper edge to the
 next sweep. The one-hour delay lets a transaction with the database's
@@ -1282,6 +1284,7 @@ FROM (VALUES
   ('exomem_oauth_access_tokens', 'exomem_oauth_access_tokens_identity_lock'),
   ('exomem_oauth_refresh_tokens', 'exomem_oauth_refresh_tokens_identity_lock'),
   ('exomem_cloud_service_credentials', 'exomem_cloud_service_credentials_identity_lock'),
+  ('exomem_sessions', 'exomem_sessions_identity_lock'),
   ('exomem_oauth_clients', 'exomem_oauth_clients_identity_lock'),
   ('exomem_tenants', 'exomem_tenants_identity_lock'),
   ('exomem_cloud_cells', 'exomem_cloud_cells_identity_lock'),
@@ -1316,6 +1319,7 @@ FROM (VALUES
   ('exomem_cloud_service_credentials', 'exomem_cloud_service_credentials_issuance_end_revoke'),
   ('exomem_cloud_service_credentials', 'exomem_cloud_service_credentials_issuance_end_delete'),
   ('exomem_cloud_download_tickets', 'exomem_cloud_download_tickets_issuance_record'),
+  ('exomem_sessions', 'exomem_sessions_issuance_record'),
   ('exomem_cloud_image_changes', 'exomem_cloud_image_changes_owner_only'),
   ('exomem_cloud_image_changes', 'exomem_cloud_image_changes_owner_only_truncate'),
   ('exomem_cloud_cells', 'exomem_cloud_cells_desired_image_insert_record'),
@@ -1362,7 +1366,7 @@ or a membership:
 - update of a ticket row, where the role keeps select, insert and delete;
 - delete on a table whose rows the role never deletes;
 - a table-wide update on a table that carries column rights only: grants, token families, access tokens, refresh
-  tokens, service credentials, clients and tenants (design D2).
+  tokens, service credentials, browser sessions, clients and tenants (design D2).
 
 The expected result is no rows. A single column grant on a locked column is not listed, because the guard refuses the
 change anyway. That includes the emergency statement 1.
@@ -1393,7 +1397,7 @@ SELECT forbidden.table_name, forbidden.privilege
 FROM (VALUES
   ('exomem_oauth_grants', 'UPDATE'), ('exomem_oauth_token_families', 'UPDATE'),
   ('exomem_oauth_access_tokens', 'UPDATE'), ('exomem_oauth_refresh_tokens', 'UPDATE'),
-  ('exomem_cloud_service_credentials', 'UPDATE'), ('exomem_oauth_clients', 'UPDATE'),
+  ('exomem_cloud_service_credentials', 'UPDATE'), ('exomem_sessions', 'UPDATE'), ('exomem_oauth_clients', 'UPDATE'),
   ('exomem_tenants', 'UPDATE'),
   ('exomem_oauth_grants', 'DELETE'), ('exomem_oauth_clients', 'DELETE'), ('exomem_tenants', 'DELETE'),
   ('exomem_users', 'DELETE'), ('exomem_cloud_service_credentials', 'DELETE'),

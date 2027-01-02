@@ -275,10 +275,10 @@ async function admitCloudTenant(input: {
     [admission!.tenantId]
   );
   // Model a retained shared-product identity alongside the canonical account.
-  await pool!.query("INSERT INTO users (id, email) VALUES ($1, $2) ON CONFLICT (email) DO NOTHING", [
-    owner.rows[0]!.owner_user_id,
-    email,
-  ]);
+  await pool!.query(
+    "INSERT INTO users (id, email) VALUES ($1, $2) ON CONFLICT (email) DO NOTHING",
+    [owner.rows[0]!.owner_user_id, email]
+  );
   const invite = await pool!.query<{ id: string }>(
     "SELECT id FROM exomem_invites WHERE token_digest = $1",
     [inviteDigest]
@@ -589,12 +589,14 @@ async function tenantFootprint(tenantId: string): Promise<Record<string, number>
  * D4's receipt, exactly: nothing else may remain for the tenant, except email
  * 07's row, which keeps its address only until 30 days after it settles. The
  * issuance log keeps one identifier-only record for each credential row the
- * tenant held: a token family, an access token and each refresh token.
+ * tenant held: a token family, an access token, each refresh token and each browser session.
  */
-function d4Receipt(input: { cells?: number; refreshTokens?: number } = {}): Record<string, number> {
+function d4Receipt(
+  input: { cells?: number; refreshTokens?: number; sessions?: number } = {}
+): Record<string, number> {
   return {
     exomem_cloud_cells: input.cells ?? 1,
-    exomem_cloud_issuance_log: 2 + (input.refreshTokens ?? 0),
+    exomem_cloud_issuance_log: 2 + (input.sessions ?? 1) + (input.refreshTokens ?? 0),
     // The content-free deletion entry that the access log lists, one per cell the lifecycle
     // moved to deleted; a fixture row inserted already deleted has none.
     exomem_cloud_issued_entries: 1,
@@ -610,7 +612,7 @@ function d4Receipt(input: { cells?: number; refreshTokens?: number } = {}): Reco
 
 async function assertFinishedReceipt(
   tenant: AdmittedTenant,
-  expected: { sourceState: string; cells?: number; refreshTokens?: number }
+  expected: { sourceState: string; cells?: number; refreshTokens?: number; sessions?: number }
 ): Promise<void> {
   assert.deepEqual(await tenantFootprint(tenant.tenantId), d4Receipt(expected));
 
@@ -797,7 +799,11 @@ describe("Exomem Cloud deletion finish PostgreSQL integration", { skip: !databas
     assert.deepEqual(outcomes, ["finished"]);
     assert.deepEqual(fake.calls, [`POST /subscriptions/${subscription.subscriptionRef}/cancel`]);
     assert.equal(await lifecycleOperations(tenant.tenantId), 0);
-    await assertFinishedReceipt(tenant, { sourceState: "deletion_cancelled", refreshTokens: 1 });
+    await assertFinishedReceipt(tenant, {
+      sourceState: "deletion_cancelled",
+      refreshTokens: 1,
+      sessions: 2,
+    });
     assert.deepEqual(
       (
         await pool!.query(
@@ -941,7 +947,10 @@ describe("Exomem Cloud deletion finish PostgreSQL integration", { skip: !databas
     const { enqueueReadyEmails } = await import("../lifecycle-emails");
     assert.deepEqual(await enqueueReadyEmails(), { enqueued: 1 }, "sanity: email 03 is queued");
     const newAddress = `moved-${randomUUID()}@example.test`;
-    await pool!.query("UPDATE exomem_users SET email = $1 WHERE id = $2", [newAddress, tenant.userId]);
+    await pool!.query("UPDATE exomem_users SET email = $1 WHERE id = $2", [
+      newAddress,
+      tenant.userId,
+    ]);
 
     await confirmCloudDeletion(tenant, (tenantId) =>
       finishCloudAccountDeletion(tenantId, withPaddle(fakePaddle()))
@@ -1250,7 +1259,10 @@ describe("Exomem Cloud deletion finish PostgreSQL integration", { skip: !databas
     // The second owner paid it before confirming deletion; no event arrived.
     const paidSubscription = paddleId("sub");
     const paidTransaction = [...transactions].find(([, value]) => value.owner === paid)![0];
-    Object.assign(transactions.get(paidTransaction)!, { status: "completed", sub: paidSubscription });
+    Object.assign(transactions.get(paidTransaction)!, {
+      status: "completed",
+      sub: paidSubscription,
+    });
 
     const calls: string[] = [];
     const fake: FakePaddle = {

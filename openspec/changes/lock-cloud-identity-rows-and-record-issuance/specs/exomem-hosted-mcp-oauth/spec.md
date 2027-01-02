@@ -170,7 +170,7 @@ The grants script SHALL revoke the trigger right on every table in the schema fr
 
 ### Requirement: Every issued credential is recorded
 
-The database SHALL write one issuance record for every access token, refresh token, token family, service credential and download ticket row. It SHALL write the record in the transaction that inserts the row. A credential row SHALL NOT be inserted without its record. Whatever select, insert, update, delete and truncate rights a role holds, no role except the schema owner SHALL be able to stop the recording. Design limit 7 lists what else can.
+The database SHALL write one issuance record for every access token, refresh token, token family, service credential, download ticket and browser session row. It SHALL write the record in the transaction that inserts the row. A credential row SHALL NOT be inserted without its record. Whatever select, insert, update, delete and truncate rights a role holds, no role except the schema owner SHALL be able to stop the recording. Design limit 7 lists what else can.
 
 #### Scenario: Home mints an access token
 

@@ -32,8 +32,8 @@
 -- 4. The identity lock (section 1b below): the exceptions to the schema-wide
 --    grant in 1. substrate_app loses delete on grants, clients, tenants, users,
 --    service credentials and reviewer credentials, and update on every column
---    of token families, access tokens, refresh tokens, grants and service
---    credentials except the ones its flows change. It reads schema_releases
+--    of browser sessions, token families, access tokens, refresh tokens, grants
+--    and service credentials except the ones its flows change. It reads schema_releases
 --    and writes nothing there. The script also revokes the trigger right on
 --    every table in the schema from every role but the table's owner. The
 --    guards in migration 0131 hold whatever this script grants.
@@ -184,7 +184,7 @@ BEGIN
   END IF;
 
   -- Identity lock (design D2). The web app's role loses delete on the tables
-  -- whose rows it never deletes, and update on every column of the five
+  -- whose rows it never deletes, and update on every column of the six
   -- column-locked tables that its flows do not change. Insert stays whole-table:
   -- an insert is the recorded operation. Each right is granted only when its
   -- table and column exist, because a partial upgrade runs this script too. The
@@ -209,7 +209,9 @@ BEGIN
         ('exomem_oauth_token_families', ARRAY['revoked_at', 'revoked_reason']),
         ('exomem_oauth_access_tokens', ARRAY['revoked_at']),
         ('exomem_oauth_refresh_tokens', ARRAY['consumed_at']),
-        ('exomem_cloud_service_credentials', ARRAY['revoked_at', 'revoked_by_principal_digest'])
+        ('exomem_cloud_service_credentials', ARRAY['revoked_at', 'revoked_by_principal_digest']),
+        ('exomem_sessions', ARRAY['last_seen_at', 'revoked_at', 'auth_methods', 'factor_checked_at',
+          'factor_check_misses', 'sign_in_check_used_at'])
       ) AS locked(table_name, column_names)
     LOOP
       IF to_regclass(lock_table) IS NOT NULL THEN
@@ -266,7 +268,7 @@ BEGIN
       -- table's identifier and creation time, and the tenant's owner.
       FOREACH lock_table IN ARRAY ARRAY[
         'exomem_oauth_token_families', 'exomem_oauth_access_tokens', 'exomem_oauth_refresh_tokens',
-        'exomem_cloud_service_credentials', 'exomem_cloud_download_tickets'
+        'exomem_cloud_service_credentials', 'exomem_cloud_download_tickets', 'exomem_sessions'
       ] LOOP
         IF to_regclass(lock_table) IS NOT NULL THEN
           EXECUTE format('REVOKE ALL ON %I FROM substrate_audit', lock_table);
@@ -553,7 +555,7 @@ BEGIN
 
   -- The record of image changes (migration 0133). Its trigger function writes it as
   -- the schema owner, so no service role holds anything on it or on its id sequence.
-  -- Only the audit role reads it here; the observer's rights are in section 1c.
+  -- Only the audit role reads it here; the observer's rights are in the last block.
   IF to_regclass('exomem_cloud_image_changes') IS NOT NULL THEN
     REVOKE ALL ON exomem_cloud_image_changes FROM PUBLIC;
     REVOKE ALL ON FUNCTION exomem_record_image_change() FROM PUBLIC;

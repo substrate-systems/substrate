@@ -841,11 +841,13 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.equal((await getLevels(alice, cell.fetchCell)).status, 200);
       assert.deepEqual(await recorded(), [
         { credential_kind: "access_token", count: 1 },
+        { credential_kind: "browser_session", count: 1 },
         { credential_kind: "token_family", count: 1 },
       ]);
       assert.equal((await getLevels(alice, cell.fetchCell)).status, 200);
       assert.deepEqual(await recorded(), [
         { credential_kind: "access_token", count: 2 },
+        { credential_kind: "browser_session", count: 1 },
         { credential_kind: "token_family", count: 1 },
       ]);
     });

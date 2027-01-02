@@ -118,6 +118,7 @@ export type World = {
   refreshTokenId: string;
   refreshDigest: Buffer;
   serviceCredentialId: string;
+  sessionId: string;
   /** The same rows, spent: revoked, consumed. A guard keeps each of those times. */
   spent: {
     grantId: string;
@@ -125,6 +126,7 @@ export type World = {
     accessTokenId: string;
     refreshTokenId: string;
     serviceCredentialId: string;
+    sessionId: string;
   };
 };
 
@@ -188,7 +190,12 @@ export async function seedWorld(owner: Pool): Promise<World> {
        VALUES ($1, $2, $3, $4, ${revokedAt}, ${spent ? "$4" : "NULL"}) RETURNING id`,
       [tenantId, `service:t${randomBytes(6).toString("hex")}`, randomBytes(32), randomBytes(32)]
     );
-    return { grant, family, access, accessDigest, refresh, refreshDigest, credential };
+    const session = await id(
+      `INSERT INTO exomem_sessions (user_id, tenant_id, session_digest, csrf_digest, expires_at, revoked_at)
+       VALUES ($1, $2, $3, $4, now() + interval '7 days', ${revokedAt}) RETURNING id`,
+      [userId, tenantId, randomBytes(32), randomBytes(32)]
+    );
+    return { grant, family, access, accessDigest, refresh, refreshDigest, credential, session };
   };
   const live = await chain(false);
   const spent = await chain(true);
@@ -204,12 +211,14 @@ export async function seedWorld(owner: Pool): Promise<World> {
     refreshTokenId: live.refresh,
     refreshDigest: live.refreshDigest,
     serviceCredentialId: live.credential,
+    sessionId: live.session,
     spent: {
       grantId: spent.grant,
       familyId: spent.family,
       accessTokenId: spent.access,
       refreshTokenId: spent.refresh,
       serviceCredentialId: spent.credential,
+      sessionId: spent.session,
     },
   };
 }

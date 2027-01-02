@@ -73,6 +73,7 @@ const LOCKED_TABLE_RIGHTS = {
   exomem_oauth_access_tokens: { select: true, insert: true, update: false, delete: true },
   exomem_oauth_refresh_tokens: { select: true, insert: true, update: false, delete: true },
   exomem_cloud_service_credentials: { select: true, insert: true, update: false, delete: false },
+  exomem_sessions: { select: true, insert: true, update: false, delete: true },
   exomem_oauth_clients: { select: true, insert: true, update: false, delete: false },
   exomem_tenants: { select: true, insert: true, update: false, delete: false },
   exomem_users: { select: true, insert: true, update: true, delete: false },
@@ -4065,6 +4066,10 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     exomem_oauth_access_tokens: ["revoked_at"],
     exomem_oauth_refresh_tokens: ["consumed_at"],
     exomem_cloud_service_credentials: ["revoked_at", "revoked_by_principal_digest"],
+    exomem_sessions: [
+      "last_seen_at", "revoked_at", "auth_methods", "factor_checked_at", "factor_check_misses",
+      "sign_in_check_used_at",
+    ],
   };
   // A one-way column is changeable and also in its guard's list: the guard refuses a change once it holds a value.
   const ONE_WAY_COLUMNS: Record<string, readonly string[]> = {
@@ -4073,6 +4078,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     exomem_oauth_access_tokens: ["revoked_at"],
     exomem_oauth_refresh_tokens: ["consumed_at"],
     exomem_cloud_service_credentials: ["revoked_at", "revoked_by_principal_digest"],
+    exomem_sessions: ["revoked_at"],
   };
   // Clients and tenants stay updatable except for these identity columns.
   const IDENTITY_COLUMNS: Record<string, readonly string[]> = {
@@ -4191,7 +4197,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     );
     const compared = [
       "exomem_cloud_download_tickets", "exomem_cloud_service_credentials", "exomem_oauth_access_tokens",
-      "exomem_oauth_refresh_tokens", "exomem_oauth_token_families",
+      "exomem_oauth_refresh_tokens", "exomem_oauth_token_families", "exomem_sessions",
     ].flatMap((relname) => ["created_at", "id"].map((scope) => ({ relname, scope, privilege_type: "SELECT" })));
     const expected = [
       { relname: "exomem_cloud_image_changes", scope: "table", privilege_type: "SELECT" },

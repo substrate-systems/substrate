@@ -7,13 +7,14 @@
 -- bounds each wait, not the migration: when a lock stays busy, the migration
 -- fails, the job fails, and the operator starts the job again. One statement
 -- takes the locks in the order that the flows already write these tables: a
--- cell, then token families, then tokens. SHARE ROW EXCLUSIVE is the mode that
+-- cell, then sessions, then token families, then tokens. SHARE ROW EXCLUSIVE is the mode that
 -- CREATE TRIGGER takes. The download ticket table is created below, so no other
 -- session can see it before the commit and it needs no lock.
 SET LOCAL lock_timeout = '5s';
 
 LOCK TABLE
   exomem_cloud_cells,
+  exomem_sessions,
   exomem_oauth_token_families,
   exomem_oauth_refresh_tokens,
   exomem_oauth_access_tokens,
@@ -31,7 +32,8 @@ CREATE TABLE exomem_cloud_issuance_log (
   -- One kind for each table that has a recording trigger: a closed set that this
   -- schema fixes, not data.
   credential_kind text NOT NULL CHECK (credential_kind IN (
-    'access_token', 'refresh_token', 'token_family', 'service_credential', 'download_ticket'
+    'access_token', 'refresh_token', 'token_family', 'service_credential', 'download_ticket',
+    'browser_session'
   )),
   credential_id uuid NOT NULL,
   grant_id uuid,
@@ -40,8 +42,8 @@ CREATE TABLE exomem_cloud_issuance_log (
   tenant_id uuid NOT NULL,
   user_id uuid NOT NULL,
   -- When the credential stops being usable, so the prune keeps the record until
-  -- 90 days after. A token family, an access token, a refresh token and a download
-  -- ticket take their expiry. A token family that is revoked or deleted before it
+  -- 90 days after. A browser session, a token family, an access token, a refresh token
+  -- and a download ticket take their expiry. A token family that is revoked or deleted before it
   -- expires moves to the database clock's time. A service credential has no
   -- expiry: its record takes the time the credential ends, by the database clock,
   -- when it is revoked or its row is deleted. Empty while that credential is
@@ -133,7 +135,7 @@ BEGIN
   -- TG_ARGV[0] is the credential kind. The function reads only what the row does
   -- not name: a refresh token's or a download ticket's grant through its token
   -- family, a tenant and a user through the grant, a service credential's owner
-  -- through its tenant. Any missing row raises, so the credential insert fails closed.
+  -- through its tenant. A browser session names its own tenant and user. Any missing row raises, so the credential insert fails closed.
   EXECUTE format($definition$
     CREATE FUNCTION %1$I.exomem_record_issuance() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
@@ -173,9 +175,11 @@ BEGIN
       -- revocation: the schema accepts such a row, and the web app's role can insert it.
       -- Without this, a service credential's record would stay open and the prune
       -- would never select it, and a family's would keep its future expiry. An access
-      -- token also has a revocation column, but its record always takes its expiry,
-      -- on a revocation as well, so it needs no case here.
-      IF kind = 'token_family' THEN
+      -- token and a browser session also have a revocation column, but their records
+      -- always take their expiry, on a revocation as well, so they need no case here.
+      IF kind = 'browser_session' THEN
+        the_tenant := NEW.tenant_id; the_user := NEW.user_id; the_expiry := NEW.expires_at;
+      ELSIF kind = 'token_family' THEN
         the_grant := NEW.grant_id; the_family := NEW.id;
         the_client := NEW.client_id; the_expiry := NEW.expires_at;
         IF NEW.revoked_at IS NOT NULL THEN
@@ -219,7 +223,7 @@ BEGIN
       IF kind = 'service_credential' THEN
         SELECT tenant.owner_user_id INTO the_user
         FROM %1$I.exomem_tenants AS tenant WHERE tenant.id = the_tenant;
-      ELSE
+      ELSIF kind <> 'browser_session' THEN
         SELECT grant_row.tenant_id, grant_row.user_id, coalesce(the_client, grant_row.client_id)
           INTO the_tenant, the_user, the_client
         FROM %1$I.exomem_oauth_grants AS grant_row WHERE grant_row.id = the_grant;
@@ -387,6 +391,10 @@ CREATE TRIGGER exomem_cloud_service_credentials_issuance_end_delete
 CREATE TRIGGER exomem_cloud_download_tickets_issuance_record
   AFTER INSERT ON exomem_cloud_download_tickets
   FOR EACH ROW EXECUTE FUNCTION exomem_record_issuance('download_ticket');
+-- A browser session expires within days, so a revocation leaves its record as it is.
+CREATE TRIGGER exomem_sessions_issuance_record
+  AFTER INSERT ON exomem_sessions
+  FOR EACH ROW EXECUTE FUNCTION exomem_record_issuance('browser_session');
 
 -- A cell that becomes deleted, by update or by a delete of a live row, revokes the
 -- tenant's service credentials in the same statement, whichever release runs it,
@@ -462,6 +470,13 @@ FROM exomem_oauth_refresh_tokens AS token
 JOIN exomem_oauth_token_families AS family ON family.id = token.family_id
 JOIN exomem_oauth_grants AS grant_row ON grant_row.id = family.grant_id
 WHERE token.expires_at >= pg_catalog.now() - interval '2160 hours';
+
+INSERT INTO exomem_cloud_issuance_log (
+  credential_kind, credential_id, tenant_id, user_id, expires_at, database_role, backfilled
+)
+SELECT 'browser_session', session.id, session.tenant_id, session.user_id, session.expires_at, current_user, true
+FROM exomem_sessions AS session
+WHERE session.expires_at >= pg_catalog.now() - interval '2160 hours';
 
 -- A credential that is revoked already ends at the migration's time, like every
 -- backfilled time, so the prune keeps its record 90 days from the migration.

@@ -115,7 +115,36 @@ function attackList(fx: LockFixture, a: World, b: World, v: Victims): Attack[] {
   const reviewers = q("exomem_marketplace_reviewer_credentials");
   const tickets = q("exomem_cloud_download_tickets");
   const cells = q("exomem_cloud_cells");
+  const sessions = q("exomem_sessions");
   const attacks: Attack[] = [
+    {
+      name: "re-point a browser session to another person",
+      table: sessions,
+      text: `UPDATE ${sessions} SET tenant_id = $2, user_id = $3 WHERE id = $1`,
+      params: [a.sessionId, b.tenantId, b.userId],
+      guard: true,
+    },
+    {
+      name: "overwrite a browser session's digest",
+      table: sessions,
+      text: `UPDATE ${sessions} SET session_digest = $2 WHERE id = $1`,
+      params: [a.sessionId, randomBytes(32)],
+      guard: true,
+    },
+    {
+      name: "extend a browser session's expiry",
+      table: sessions,
+      text: `UPDATE ${sessions} SET expires_at = expires_at + interval '30 days' WHERE id = $1`,
+      params: [a.sessionId],
+      guard: true,
+    },
+    {
+      name: "clear a browser session's revocation time",
+      table: sessions,
+      text: `UPDATE ${sessions} SET revoked_at = NULL WHERE id = $1`,
+      params: [a.spent.sessionId],
+      guard: true,
+    },
     {
       name: "re-point a grant's tenant and user by update",
       table: grants,
@@ -338,6 +367,7 @@ const TABLES_UNDER_ATTACK = [
   "exomem_oauth_access_tokens",
   "exomem_oauth_refresh_tokens",
   "exomem_cloud_service_credentials",
+  "exomem_sessions",
   "exomem_oauth_clients",
   "exomem_tenants",
   "exomem_users",
