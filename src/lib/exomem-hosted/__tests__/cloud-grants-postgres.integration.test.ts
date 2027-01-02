@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
-import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -24,7 +24,9 @@ import { __setExomemSqlForTests, __setExomemTransactionForTests, type ExomemSql 
 import { digestSecret, generateExternalToken } from "../security";
 import { loadOpenServiceNotices } from "../service-notice-header";
 import { assertCellAcceptsGrant } from "./cell-grant-rules";
+import { seedWorld } from "./identity-lock-fixture";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
+import { TEST_ROLE_PASSWORD } from "./test-role-password";
 
 // D7 (reopened task 3.2): scripts/exomem-cloud-grants.sql is the single
 // implementation of both (1) schema-wide substrate_app DML plus default
@@ -40,7 +42,7 @@ import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 process.env.EXOMEM_CONTROL_PLANE_KEY ??= randomBytes(32).toString("base64url");
 
 const databaseUrl = process.env.EXOMEM_TEST_DATABASE_URL;
-const TEST_PASSWORD = "exomem-cloud-grants-test";
+const TEST_PASSWORD = TEST_ROLE_PASSWORD;
 const CLOUD_ROLES = ["substrate_app", "exomem_cellctl", "exomem_gateway"] as const;
 const WRITER_EXECUTOR_ROLE = "exomem_executor";
 const C1_TABLES = [
@@ -62,6 +64,24 @@ const ACCESS_AUTH_TABLES = [
   "exomem_cloud_access_challenges",
 ] as const;
 const CLOUD_RESOURCE = "https://cloud.example.test/mcp/v1";
+// The identity lock takes rights from these tables; each entry is what substrate_app holds on
+// the table itself. A column grant is not a table right, so a column-locked table shows no update.
+const NO_RIGHTS = { select: false, insert: false, update: false, delete: false };
+const LOCKED_TABLE_RIGHTS = {
+  exomem_oauth_grants: { select: true, insert: true, update: false, delete: false },
+  exomem_oauth_token_families: { select: true, insert: true, update: false, delete: true },
+  exomem_oauth_access_tokens: { select: true, insert: true, update: false, delete: true },
+  exomem_oauth_refresh_tokens: { select: true, insert: true, update: false, delete: true },
+  exomem_cloud_service_credentials: { select: true, insert: true, update: false, delete: false },
+  exomem_sessions: { select: true, insert: true, update: false, delete: true },
+  exomem_oauth_clients: { select: true, insert: true, update: false, delete: false },
+  exomem_tenants: { select: true, insert: true, update: false, delete: false },
+  exomem_users: { select: true, insert: true, update: true, delete: false },
+  exomem_marketplace_reviewer_credentials: { select: true, insert: true, update: true, delete: false },
+  schema_releases: { ...NO_RIGHTS, select: true },
+  exomem_cloud_issuance_log: NO_RIGHTS,
+  exomem_cloud_download_tickets: { select: true, insert: true, update: false, delete: true },
+} as const;
 
 let adminPool: Pool | undefined;
 let ownerPool: Pool | undefined;
@@ -69,6 +89,7 @@ let appPool: Pool | undefined;
 let cellctlPool: Pool | undefined;
 let gatewayPool: Pool | undefined;
 let executorPool: Pool | undefined;
+let observerPool: Pool | undefined;
 let schema: string | undefined;
 
 function cellId(fill: string): string {
@@ -304,7 +325,10 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       await applyMigrations({ databaseUrl: ownerUrl, migrationsDir: migrationRoot });
       const roles = [...CLOUD_ROLES, WRITER_EXECUTOR_ROLE];
       for (const role of roles) await ensureRole(role);
-      await adminPool.query(`GRANT USAGE ON SCHEMA "${schema}" TO ${roles.join(", ")}`);
+      // The audit role reads the issuance log; the grants script gives it its reads only when it exists.
+      await ensureRole("substrate_audit");
+      await ensureRole("substrate_observer");
+      await adminPool.query(`GRANT USAGE ON SCHEMA "${schema}" TO ${roles.join(", ")}, substrate_observer`);
       // Grants must also work before any of migration 0079's columns exist.
       await applyMigrations({ databaseUrl: ownerUrl, migrationsDir: migrationRoot });
     } finally {
@@ -317,6 +341,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     cellctlPool = new Pool({ connectionString: roleUrl(databaseUrl!, "exomem_cellctl") });
     gatewayPool = new Pool({ connectionString: roleUrl(databaseUrl!, "exomem_gateway") });
     executorPool = new Pool({ connectionString: roleUrl(databaseUrl!, "exomem_executor") });
+    observerPool = new Pool({ connectionString: roleUrl(databaseUrl!, "substrate_observer") });
   });
 
   after(async () => {
@@ -324,6 +349,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     await cellctlPool?.end();
     await gatewayPool?.end();
     await executorPool?.end();
+    await observerPool?.end();
     await ownerPool?.end();
     if (schema) await adminPool!.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
     await adminPool?.end();
@@ -337,6 +363,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         !(ACCESS_RECORD_TABLES as readonly string[]).includes(name) &&
         name !== "schema_migrations" &&
         name !== "exomem_cloud_image_history" &&
+        name !== "exomem_cloud_image_changes" &&
         name !== "exomem_cloud_restore_requests" &&
         name !== "exomem_cloud_writer_fences" &&
         name !== "exomem_cloud_storage_bindings" &&
@@ -349,7 +376,8 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         name !== "exomem_tenant_lock_wraps" &&
         name !== "exomem_tenant_lock_password_failures" &&
         name !== "exomem_tenant_lock_home_notices" &&
-        name !== "exomem_tenant_lock_waits"
+        name !== "exomem_tenant_lock_waits" &&
+        !(name in LOCKED_TABLE_RIGHTS)
     );
     assert.ok(
       nonCloudTables.length > 10,
@@ -362,6 +390,11 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       assert.ok(grant.insert, `substrate_app should INSERT on ${name}`);
       assert.ok(grant.update, `substrate_app should UPDATE on ${name}`);
       assert.ok(grant.delete, `substrate_app should DELETE on ${name}`);
+    }
+
+    const lockedPrivileges = await tablePrivileges("substrate_app", Object.keys(LOCKED_TABLE_RIGHTS));
+    for (const [name, expected] of Object.entries(LOCKED_TABLE_RIGHTS)) {
+      assert.deepEqual(lockedPrivileges[name], expected, `substrate_app's rights on ${name}`);
     }
 
     // One real INSERT/DELETE round trip, not just has_table_privilege: a
@@ -1441,8 +1474,13 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
 
   // automate-cloud-releases D1: cellctl maps an image to its release through
   // the history; nothing but the release route's append may change it.
-  it("lets exomem_cellctl read the image history and never write it, and substrate_app only append", async () => {
+  it("lets exomem_cellctl read the image history and never write it, and substrate_app only append, and gives no service role the image change record", async () => {
     const none = { select: false, insert: false, update: false, delete: false };
+    for (const role of ["substrate_app", "exomem_cellctl", "exomem_gateway"]) {
+      assert.deepEqual(await tablePrivileges(role, ["exomem_cloud_image_changes"]), {
+        exomem_cloud_image_changes: none,
+      });
+    }
     const history = ["exomem_cloud_image_history"];
     assert.deepEqual(await tablePrivileges("exomem_cellctl", history), {
       exomem_cloud_image_history: { ...none, select: true },
@@ -4017,6 +4055,504 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     } finally {
       __setExomemSqlForTests(null);
       __setExomemTransactionForTests(null);
+    }
+  });
+
+  // Task 5.6: rights are exact. Each assertion names the attacker that a wrong right or a missing pin lets in.
+
+  /** What substrate_app may update on each column-locked table (design D2), typed here so that a wider grant fails. */
+  const APP_UPDATABLE_COLUMNS: Record<string, readonly string[]> = {
+    exomem_oauth_grants: [
+      "scopes", "refresh_allowed", "authorization_transaction_id", "updated_at", "revoked_at",
+      "client_context_override",
+    ],
+    exomem_oauth_token_families: ["revoked_at", "revoked_reason"],
+    exomem_oauth_access_tokens: ["revoked_at"],
+    exomem_oauth_refresh_tokens: ["consumed_at"],
+    exomem_cloud_service_credentials: ["revoked_at", "revoked_by_principal_digest"],
+    exomem_sessions: [
+      "last_seen_at", "revoked_at", "auth_methods", "factor_checked_at", "factor_check_misses",
+      "sign_in_check_used_at",
+    ],
+  };
+  // A one-way column is changeable and also in its guard's list: the guard refuses a change once it holds a value.
+  const ONE_WAY_COLUMNS: Record<string, readonly string[]> = {
+    exomem_oauth_grants: ["revoked_at"],
+    exomem_oauth_token_families: ["revoked_at"],
+    exomem_oauth_access_tokens: ["revoked_at"],
+    exomem_oauth_refresh_tokens: ["consumed_at"],
+    exomem_cloud_service_credentials: ["revoked_at", "revoked_by_principal_digest"],
+    exomem_sessions: ["revoked_at"],
+  };
+  // Clients and tenants stay updatable except for these identity columns.
+  const IDENTITY_COLUMNS: Record<string, readonly string[]> = {
+    exomem_oauth_clients: ["id", "client_id"],
+    exomem_tenants: ["owner_user_id"],
+  };
+
+  async function columnsOf(table: string): Promise<string[]> {
+    const { rows } = await ownerPool!.query<{ attname: string }>(
+      `SELECT attname FROM pg_attribute
+       WHERE attrelid = to_regclass($1) AND attnum > 0 AND NOT attisdropped ORDER BY attname`,
+      [table]
+    );
+    return rows.map((row) => row.attname);
+  }
+
+  /** The columns that a table's update guards read, from the dependencies PostgreSQL records for a WHEN clause. */
+  async function guardedColumns(table: string): Promise<string[]> {
+    const { rows } = await ownerPool!.query<{ attname: string }>(
+      `SELECT DISTINCT attribute.attname
+       FROM pg_trigger AS trigger
+       JOIN pg_depend AS dependency
+         ON dependency.classid = 'pg_trigger'::regclass AND dependency.objid = trigger.oid
+        AND dependency.refclassid = 'pg_class'::regclass AND dependency.refobjid = trigger.tgrelid
+        AND dependency.refobjsubid > 0
+       JOIN pg_attribute AS attribute
+         ON attribute.attrelid = dependency.refobjid AND attribute.attnum = dependency.refobjsubid
+       WHERE trigger.tgrelid = to_regclass($1) AND NOT trigger.tgisinternal
+         AND trigger.tgfoid = to_regproc('exomem_refuse_unless_schema_owner')
+         AND trigger.tgtype & 16 = 16
+       ORDER BY attribute.attname`,
+      [table]
+    );
+    return rows.map((row) => row.attname);
+  }
+
+  async function updatableByApp(table: string, columns: readonly string[]): Promise<string[]> {
+    const { rows } = await ownerPool!.query<{ attname: string }>(
+      `SELECT column_name AS attname FROM unnest($2::text[]) AS column_name
+       WHERE has_column_privilege('substrate_app', $1, column_name, 'UPDATE') ORDER BY column_name`,
+      [table, columns]
+    );
+    return rows.map((row) => row.attname);
+  }
+
+  it("lets the web app's role update only the changeable columns of each locked table, and puts every column in a guard's list or the role's, never neither", async () => {
+    const tables = [...Object.keys(APP_UPDATABLE_COLUMNS), ...Object.keys(IDENTITY_COLUMNS)];
+    for (const table of tables) {
+      const columns = await columnsOf(table);
+      const changeable = await updatableByApp(table, columns);
+      const guarded = await guardedColumns(table);
+      const expectedChangeable =
+        table in APP_UPDATABLE_COLUMNS
+          ? [...APP_UPDATABLE_COLUMNS[table]!].sort()
+          : columns.filter((column) => !IDENTITY_COLUMNS[table]!.includes(column));
+      assert.deepEqual(changeable, expectedChangeable, `${table}: columns that substrate_app may update`);
+      assert.deepEqual(
+        columns.filter((column) => !changeable.includes(column) && !guarded.includes(column)),
+        [],
+        `${table}: a column in neither list`
+      );
+      assert.deepEqual(
+        changeable.filter((column) => guarded.includes(column)),
+        [...(ONE_WAY_COLUMNS[table] ?? [])].sort(),
+        `${table}: a column in both lists is a one-way column`
+      );
+    }
+  });
+
+  it("gives the gateway only column reads and the controller nothing on the locked tables, the log and the ticket rows", async () => {
+    const tables = Object.keys(LOCKED_TABLE_RIGHTS);
+    const holds = async (role: string) =>
+      (
+        await ownerPool!.query<{ relname: string; scope: string; privilege_type: string }>(
+          `SELECT c.relname, 'table' AS scope, acl.privilege_type
+           FROM pg_class AS c, aclexplode(c.relacl) AS acl
+           WHERE c.relnamespace = current_schema()::regnamespace AND c.relname = ANY($1) AND acl.grantee = $2::regrole
+           UNION ALL
+           SELECT c.relname, a.attname, acl.privilege_type
+           FROM pg_attribute AS a JOIN pg_class AS c ON c.oid = a.attrelid, aclexplode(a.attacl) AS acl
+           WHERE c.relnamespace = current_schema()::regnamespace AND c.relname = ANY($1)
+             AND a.attnum > 0 AND acl.grantee = $2::regrole
+           ORDER BY 1, 2, 3`,
+          [tables, role]
+        )
+      ).rows;
+    assert.deepEqual(await holds("exomem_cellctl"), [], "the controller holds nothing on these tables");
+    const gateway = await holds("exomem_gateway");
+    assert.deepEqual(
+      gateway.filter((held) => held.scope === "table" || held.privilege_type !== "SELECT"),
+      [],
+      "the gateway holds column reads only"
+    );
+    assert.deepEqual(
+      gateway.filter((held) => held.relname === "exomem_cloud_download_tickets").map((held) => held.scope),
+      ["expires_at", "family_id", "path_sha256"],
+      "the gateway matches a ticket by these three columns"
+    );
+    assert.deepEqual(
+      gateway.filter((held) => ["exomem_cloud_issuance_log", "schema_releases"].includes(held.relname)),
+      [],
+      "the gateway reads neither the log nor the schema releases"
+    );
+  });
+
+  it("gives the audit role select on the log and the compared columns, and nothing else", async () => {
+    const audit = await ownerPool!.query<{ relname: string; scope: string; privilege_type: string }>(
+      `SELECT c.relname, 'table' AS scope, acl.privilege_type
+       FROM pg_class AS c, aclexplode(c.relacl) AS acl
+       WHERE c.relnamespace = current_schema()::regnamespace AND acl.grantee = 'substrate_audit'::regrole
+       UNION ALL
+       SELECT c.relname, a.attname, acl.privilege_type
+       FROM pg_attribute AS a JOIN pg_class AS c ON c.oid = a.attrelid, aclexplode(a.attacl) AS acl
+       WHERE c.relnamespace = current_schema()::regnamespace AND a.attnum > 0 AND acl.grantee = 'substrate_audit'::regrole
+       ORDER BY 1, 2, 3`
+    );
+    const compared = [
+      "exomem_cloud_download_tickets", "exomem_cloud_service_credentials", "exomem_oauth_access_tokens",
+      "exomem_oauth_refresh_tokens", "exomem_oauth_token_families", "exomem_sessions",
+    ].flatMap((relname) => ["created_at", "id"].map((scope) => ({ relname, scope, privilege_type: "SELECT" })));
+    const expected = [
+      { relname: "exomem_cloud_image_changes", scope: "table", privilege_type: "SELECT" },
+      { relname: "exomem_cloud_issuance_log", scope: "table", privilege_type: "SELECT" },
+      ...compared,
+      { relname: "exomem_tenants", scope: "id", privilege_type: "SELECT" },
+      { relname: "exomem_tenants", scope: "owner_user_id", privilege_type: "SELECT" },
+    ].sort((a, b) => (a.relname + a.scope).localeCompare(b.relname + b.scope));
+    assert.deepEqual(
+      audit.rows.sort((a, b) => (a.relname + a.scope).localeCompare(b.relname + b.scope)),
+      expected
+    );
+  });
+
+  /** Everything the observer reads. A column joins this list in the change that grants it. */
+  const OBSERVED_COLUMNS: Record<string, readonly string[]> = {
+    exomem_access_delivery_outbox: [
+      "attempts", "created_at", "expires_at", "last_error_code", "next_attempt_at", "sent_at", "state", "updated_at",
+    ],
+    exomem_cloud_capacity: ["attachments_used", "cell_slots", "node", "observed_at"],
+    exomem_cloud_cells: [
+      "cell_id", "created_at", "custody_observation", "deletion_stopped_at", "desired_image", "desired_state",
+      "filesystem_bytes", "generation", "grown_storage_gib", "hold_kind", "hold_started_at", "last_backup_at",
+      "last_error_code", "observed_at", "observed_generation", "observed_image", "observed_state", "ready",
+      "rollout_priority", "storage_gib", "updated_at", "usage_observed_at", "used_bytes",
+    ],
+    exomem_cloud_exports: [
+      "cell_id", "created_at", "error_code", "expires_at", "observed_state", "ready_at", "requested_state", "updated_at",
+    ],
+    exomem_cloud_image_changes: ["cell_id", "changed_at", "database_role", "id", "new_image", "old_image", "subject"],
+    exomem_cloud_image_history: ["image", "recorded_at", "release_tag"],
+    exomem_cloud_imports: [
+      "cell_id", "created_at", "error_code", "kind", "observed_state", "requested_state", "updated_at",
+    ],
+    exomem_cloud_rollout: ["error_code", "held_cell_id", "id", "last_good_image", "paused", "updated_at"],
+    exomem_cloud_settings: ["key", "value"],
+    exomem_email_outbox: [
+      "attempts", "created_at", "due_at", "expires_at", "kind", "last_error_code", "lease_expires_at", "not_before",
+      "send_tier", "sent_at", "state", "updated_at",
+    ],
+    exomem_health_proofs: ["checked_at", "component", "started_at", "success"],
+    exomem_hosted_alert_transitions: [
+      "active", "alert", "claimed_until", "job", "last_error_code", "notification_attempts", "notification_state",
+      "notified_at", "received_at", "suppressed",
+    ],
+    schema_migrations: ["applied_at", "version"],
+    schema_releases: ["commit_sha", "recorded_at", "status"],
+  };
+
+  /** What the observer can read, from any source: its own rights, PUBLIC's and a membership's. */
+  async function observedColumns(): Promise<Record<string, string[]>> {
+    const { rows } = await ownerPool!.query<{ relname: string; columns: string[] }>(
+      `SELECT c.relname, array_agg(a.attname::text ORDER BY a.attname) AS columns
+       FROM pg_attribute AS a JOIN pg_class AS c ON c.oid = a.attrelid
+       WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+         AND a.attnum > 0 AND NOT a.attisdropped
+         AND has_column_privilege('substrate_observer', c.oid, a.attnum, 'SELECT')
+       GROUP BY c.relname ORDER BY c.relname`
+    );
+    return Object.fromEntries(rows.map((row) => [row.relname, row.columns]));
+  }
+
+  /** Each way for the observer to write: a table or column right, a sequence, a create right, an owner-rights function. */
+  async function observerWriteRights(): Promise<string[]> {
+    const { rows } = await ownerPool!.query<{ found: string }>(
+      `SELECT c.relname || ' ' || privilege AS found
+       FROM pg_class AS c, unnest(ARRAY['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) AS privilege
+       WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+         AND has_table_privilege('substrate_observer', c.oid, privilege)
+       UNION ALL
+       SELECT c.relname || ' column ' || privilege
+       FROM pg_class AS c, unnest(ARRAY['INSERT', 'UPDATE', 'REFERENCES']) AS privilege
+       WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+         AND has_any_column_privilege('substrate_observer', c.oid, privilege)
+       UNION ALL
+       SELECT c.relname || ' ' || privilege
+       FROM pg_class AS c, unnest(ARRAY['USAGE', 'SELECT', 'UPDATE']) AS privilege
+       WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind = 'S'
+         AND has_sequence_privilege('substrate_observer', c.oid, privilege)
+       UNION ALL
+       SELECT 'schema CREATE' WHERE has_schema_privilege('substrate_observer', current_schema(), 'CREATE')
+       UNION ALL
+       SELECT proc.proname || ' EXECUTE'
+       FROM pg_proc AS proc
+       WHERE proc.pronamespace = current_schema()::regnamespace AND proc.prosecdef
+         AND has_function_privilege('substrate_observer', proc.oid, 'EXECUTE')
+       ORDER BY 1`
+    );
+    return rows.map((row) => row.found);
+  }
+
+  it("lets the observer read exactly its columns and gives it no way to write, also after hand-typed grants and a second run", async () => {
+    assert.deepEqual(await observedColumns(), OBSERVED_COLUMNS);
+    assert.deepEqual(await observerWriteRights(), []);
+
+    await ownerPool!.query(
+      `GRANT UPDATE ON exomem_tenants TO substrate_observer;
+       GRANT SELECT (recipient) ON exomem_email_outbox TO substrate_observer;
+       GRANT EXECUTE ON FUNCTION exomem_prune_issuance_log() TO substrate_observer;
+       GRANT USAGE ON SEQUENCE exomem_cloud_issuance_log_id_seq TO substrate_observer;`
+    );
+    assert.equal((await observerWriteRights()).length >= 3, true, "the hand-typed grants took effect");
+    await applyMigrations({ databaseUrl: roleUrl(databaseUrl!, "substrate_owner") });
+    assert.deepEqual(await observedColumns(), OBSERVED_COLUMNS);
+    assert.deepEqual(await observerWriteRights(), []);
+  });
+
+  it("runs the daily checks AS the observer, and refuses it secrets, addresses and every write", async () => {
+    for (const check of [
+      `SELECT cell_id, ready, observed_state, right(observed_image, 12), hold_kind, last_error_code, last_backup_at,
+              custody_observation ->> 'compliance' FROM exomem_cloud_cells ORDER BY cell_id`,
+      "SELECT key, value FROM exomem_cloud_settings",
+      "SELECT paused, error_code, held_cell_id, last_good_image FROM exomem_cloud_rollout",
+      "SELECT subject, old_image, new_image, database_role FROM exomem_cloud_image_changes ORDER BY id DESC LIMIT 50",
+      "SELECT commit_sha, status FROM schema_releases ORDER BY recorded_at DESC LIMIT 1",
+      "SELECT job, alert, active, notification_state FROM exomem_hosted_alert_transitions ORDER BY received_at DESC LIMIT 50",
+      "SELECT kind, state, last_error_code, count(*) FROM exomem_email_outbox GROUP BY kind, state, last_error_code",
+      "SELECT state, count(*), min(next_attempt_at) FROM exomem_access_delivery_outbox GROUP BY state",
+      "SELECT requested_state, observed_state, count(*) FROM exomem_cloud_exports GROUP BY 1, 2",
+      "SELECT kind, requested_state, observed_state, count(*) FROM exomem_cloud_imports GROUP BY 1, 2, 3",
+      "SELECT component, checked_at, success FROM exomem_health_proofs",
+    ]) {
+      await observerPool!.query(check);
+    }
+    const attacks = [
+      "SELECT * FROM exomem_cloud_cells",
+      "SELECT tenant_id FROM exomem_cloud_cells",
+      "SELECT backup_key_wrapped FROM exomem_cloud_cells",
+      "SELECT deletion_grant FROM exomem_cloud_cells",
+      "SELECT recipient FROM exomem_email_outbox",
+      "SELECT payload_ciphertext FROM exomem_email_outbox",
+      "SELECT dedupe_key FROM exomem_email_outbox",
+      "SELECT email FROM exomem_users",
+      "SELECT session_digest FROM exomem_sessions",
+      "SELECT access_digest FROM exomem_oauth_access_tokens",
+      "SELECT id FROM exomem_cloud_issuance_log",
+      "SELECT * FROM exomem_whats_new_digest_recipients()",
+      "SELECT exomem_prune_issuance_log()",
+      "SELECT exomem_oauth_client_partition_add(ARRAY['probe'], ARRAY[1])",
+      "CREATE TABLE observer_probe (id integer)",
+      ...Object.keys(OBSERVED_COLUMNS).map((table) => `DELETE FROM ${table}`),
+      "UPDATE exomem_cloud_cells SET desired_image = NULL",
+      "INSERT INTO exomem_cloud_settings (key, value) VALUES ('probe', '1')",
+    ];
+    for (const attack of attacks) {
+      await assert.rejects(
+        observerPool!.query(attack),
+        (error: Error & { code?: string }) => error.code === "42501",
+        attack
+      );
+    }
+  });
+
+  it("passes the grants step on a database without the observer", async () => {
+    // The suite's databases share their roles, so the script runs here for a name that no role has.
+    const script = (await readFile("scripts/exomem-cloud-grants.sql", "utf8")).replaceAll(
+      "substrate_observer",
+      `observer_${randomUUID().replaceAll("-", "")}`
+    );
+    await ownerPool!.query(script);
+  });
+
+  it("leaves a column added after the grants script unwritable for the web app's role, also after a second run", async () => {
+    const tables = Object.keys(APP_UPDATABLE_COLUMNS);
+    for (const table of tables) await ownerPool!.query(`ALTER TABLE ${table} ADD COLUMN grants_probe integer`);
+    try {
+      await applyMigrations({ databaseUrl: roleUrl(databaseUrl!, "substrate_owner") });
+      for (const table of tables) {
+        await assert.rejects(
+          appPool!.query(`UPDATE ${table} SET grants_probe = 1 WHERE false`),
+          (error: Error & { code?: string }) => error.code === "42501",
+          table
+        );
+      }
+    } finally {
+      for (const table of tables) await ownerPool!.query(`ALTER TABLE ${table} DROP COLUMN grants_probe`);
+    }
+  });
+
+  it("leaves the trigger right with each table's owner, also after a hand-typed grant and a second run", async () => {
+    const holders = async () =>
+      (
+        await ownerPool!.query<{ relname: string; grantee: string }>(
+          `SELECT c.relname, CASE acl.grantee WHEN 0 THEN 'PUBLIC' ELSE pg_get_userbyid(acl.grantee)::text END AS grantee
+           FROM pg_class AS c, aclexplode(c.relacl) AS acl
+           WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind IN ('r', 'p')
+             AND acl.privilege_type = 'TRIGGER' AND acl.grantee <> c.relowner
+           ORDER BY 1, 2`
+        )
+      ).rows;
+    assert.deepEqual(await holders(), [], "no role but the owner holds the trigger right");
+    await adminPool!.query(
+      `GRANT TRIGGER ON "${schema}".exomem_tenants, "${schema}".exomem_cloud_issuance_log TO substrate_app, exomem_gateway, PUBLIC`
+    );
+    assert.equal((await holders()).length > 0, true, "the hand-typed grant took effect");
+    await applyMigrations({ databaseUrl: roleUrl(databaseUrl!, "substrate_owner") });
+    assert.deepEqual(await holders(), [], "a grants run takes the right back");
+  });
+
+  it("runs with owner rights only in the listed functions, and lets only the web app's role call the prune", async () => {
+    const definers = await ownerPool!.query<{ proname: string }>(
+      `SELECT proname FROM pg_proc WHERE pronamespace = current_schema()::regnamespace AND prosecdef ORDER BY proname`
+    );
+    assert.deepEqual(
+      definers.rows.map((row) => row.proname),
+      [
+        "exomem_cancel_manual_writer_authority",
+        "exomem_clear_retired_import_recipients",
+        "exomem_cloud_export_attempt_guard",
+        "exomem_cloud_record_issuance",
+        "exomem_confirm_manual_writer_authority",
+        "exomem_prune_issuance_log",
+        "exomem_prune_restore_previews",
+        "exomem_read_restore_permission_basis",
+        "exomem_record_image_change",
+        "exomem_record_issuance",
+        "exomem_record_memory_health_proof",
+      ],
+      "a new owner-rights function joins this list in the change that adds it"
+    );
+    const executors = await ownerPool!.query<{ proname: string; grantee: string }>(
+      `SELECT proc.proname, CASE acl.grantee WHEN 0 THEN 'PUBLIC' ELSE pg_get_userbyid(acl.grantee)::text END AS grantee
+       FROM pg_proc AS proc, aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) AS acl
+       WHERE proc.pronamespace = current_schema()::regnamespace AND acl.privilege_type = 'EXECUTE'
+         AND proc.proname = ANY($1) AND acl.grantee <> proc.proowner
+       ORDER BY 1, 2`,
+      [[
+        "exomem_prune_issuance_log", "exomem_record_image_change", "exomem_record_issuance",
+        "exomem_record_memory_health_proof",
+        "exomem_refuse_unless_schema_owner",
+      ]]
+    );
+    assert.equal(
+      executors.rows.some((row) => row.grantee === "PUBLIC"),
+      false,
+      "PUBLIC executes none of them, nor the guard function"
+    );
+    assert.deepEqual(
+      executors.rows.filter((row) => row.proname === "exomem_prune_issuance_log"),
+      [{ proname: "exomem_prune_issuance_log", grantee: "substrate_app" }]
+    );
+    assert.deepEqual(
+      executors.rows.filter((row) =>
+        ["exomem_record_image_change", "exomem_record_issuance", "exomem_refuse_unless_schema_owner"].includes(row.proname)
+      ),
+      [],
+      "no role but the owner executes a recording function or the guard function"
+    );
+  });
+
+  it("pins a search path on each function that runs as the schema owner for another role, naming only schemas that a trusted role owns", async () => {
+    // The set of task 2.5, read from the catalog the way the migration reads it.
+    const pinned = await ownerPool!.query<{ proname: string; pin: string | null; untrusted: string[] }>(
+      `SELECT proc.proname,
+              (SELECT substr(setting, length('search_path=') + 1) FROM unnest(proc.proconfig) AS setting
+               WHERE setting LIKE 'search_path=%') AS pin,
+              ARRAY(
+                SELECT namespace.nspname::text FROM unnest(
+                  string_to_array(replace((SELECT substr(setting, length('search_path=') + 1)
+                    FROM unnest(proc.proconfig) AS setting WHERE setting LIKE 'search_path=%'), '"', ''), ', ')
+                ) AS schema_name
+                JOIN pg_namespace AS namespace ON namespace.nspname = schema_name
+                WHERE namespace.nspowner NOT IN (proc.proowner, 10, 'pg_database_owner'::regrole)
+              ) AS untrusted
+       FROM pg_proc AS proc
+       JOIN pg_language AS language ON language.oid = proc.prolang
+       WHERE proc.pronamespace = current_schema()::regnamespace
+         AND proc.proowner = 'substrate_owner'::regrole
+         AND language.lanname NOT IN ('c', 'internal')
+         AND NOT EXISTS (
+           SELECT 1 FROM pg_depend AS membership
+           WHERE membership.classid = 'pg_proc'::regclass AND membership.objid = proc.oid AND membership.deptype = 'e'
+         )
+         AND (
+           proc.prorettype = 'trigger'::regtype OR proc.prosecdef
+           OR EXISTS (
+             SELECT 1 FROM pg_depend AS caller
+             LEFT JOIN pg_class AS caller_index
+               ON caller.classid = 'pg_class'::regclass AND caller_index.oid = caller.objid
+             WHERE caller.refclassid = 'pg_proc'::regclass AND caller.refobjid = proc.oid
+               AND (caller.classid IN ('pg_constraint'::regclass, 'pg_attrdef'::regclass)
+                    OR caller_index.relkind IN ('i', 'I'))
+           )
+         )
+       ORDER BY proc.proname`
+    );
+    assert.ok(pinned.rows.length >= 4, "sanity: the set holds the guard, the recording function, the prune and more");
+    for (const row of pinned.rows) {
+      const path = (row.pin ?? "").replaceAll('"', "").split(", ");
+      assert.equal(path[0], "pg_catalog", `${row.proname} starts its search path with pg_catalog`);
+      assert.equal(path.at(-1), "pg_temp", `${row.proname} ends its search path with pg_temp`);
+      assert.deepEqual(row.untrusted, [], `${row.proname} names a schema that an untrusted role owns`);
+    }
+    for (const name of ["exomem_refuse_unless_schema_owner", "exomem_record_issuance", "exomem_prune_issuance_log"]) {
+      assert.ok(pinned.rows.some((row) => row.proname === name), `${name} is in the set`);
+    }
+    const pinOf = (name: string) => pinned.rows.find((row) => row.proname === name)?.pin;
+    // A function that its own migration pinned keeps its schemas, in order, and gains only a final pg_temp.
+    assert.equal(pinOf("exomem_cloud_record_issuance"), "pg_catalog, pg_temp");
+    assert.equal(pinOf("exomem_record_memory_health_proof"), "pg_catalog, pg_temp");
+    assert.equal(pinOf("exomem_cloud_import_authority_guard"), `pg_catalog, ${schema}, pg_temp`);
+    // A function with no pin before the migration takes the migration's own path, between the two.
+    assert.equal(pinOf("exomem_oauth_client_partition_of"), `pg_catalog, ${schema}, public, pg_temp`);
+  });
+
+  it("keeps an operator that a role defines in a schema it owns from changing what a pinned function does", async () => {
+    // The grants-suite owner cannot create a schema for another role, so the superuser does. Production
+    // gives the web app's role no create right; this is the state that a stray create right would give.
+    const attackSchema = `operator_attack_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+    await adminPool!.query(`CREATE SCHEMA "${attackSchema}" AUTHORIZATION substrate_app`);
+    await ownerPool!.query(
+      `CREATE FUNCTION exomem_operator_probe(a varchar, b varchar) RETURNS boolean
+       LANGUAGE sql AS 'SELECT a = b'`
+    );
+    const attacker = await appPool!.connect();
+    try {
+      await attacker.query(
+        `CREATE FUNCTION "${attackSchema}".hijacked(varchar, varchar) RETURNS boolean
+         LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'operator hijacked'; END $$`
+      );
+      await attacker.query(
+        `CREATE OPERATOR "${attackSchema}".= (LEFTARG = varchar, RIGHTARG = varchar, FUNCTION = "${attackSchema}".hijacked)`
+      );
+      await attacker.query(`SET search_path = "${attackSchema}", "${schema}", public`);
+      // The control: a function with no pin takes the caller's path, so the attack works on this server.
+      await assert.rejects(
+        attacker.query(`SELECT "${schema}".exomem_operator_probe('a', 'a')`),
+        /operator hijacked/
+      );
+      await ownerPool!.query("ALTER FUNCTION exomem_operator_probe(varchar, varchar) SET search_path = pg_catalog, pg_temp");
+      const pinnedProbe = await attacker.query(`SELECT "${schema}".exomem_operator_probe('a', 'a') AS equal`);
+      assert.equal(pinnedProbe.rows[0].equal, true, "the same function with a pin ignores the operator");
+
+      // The real recording function runs in that session, and its record is written.
+      const world = await seedWorld(ownerPool!);
+      const inserted = await attacker.query<{ id: string }>(
+        `INSERT INTO "${schema}".exomem_oauth_access_tokens
+           (access_digest, grant_id, family_id, client_id, resource, scopes, expires_at)
+         VALUES ($1, $2, $3, $4, 'https://gateway.example.test/mcp', ARRAY['mcp:read'], now() + interval '1 hour')
+         RETURNING id`,
+        [randomBytes(32), world.grantId, world.familyId, world.clientId]
+      );
+      const recorded = await ownerPool!.query(
+        "SELECT count(*)::int AS count FROM exomem_cloud_issuance_log WHERE credential_id = $1",
+        [inserted.rows[0]!.id]
+      );
+      assert.equal(recorded.rows[0].count, 1);
+    } finally {
+      attacker.release();
+      await adminPool!.query(`DROP SCHEMA "${attackSchema}" CASCADE`);
+      await ownerPool!.query("DROP FUNCTION exomem_operator_probe(varchar, varchar)");
     }
   });
 });

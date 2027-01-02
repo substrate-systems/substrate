@@ -35,5 +35,10 @@ export function operatorControlErrorResponse(error: unknown, requestId: string) 
     errorCode: reported instanceof ExomemHostedError ? reported.code : "INTERNAL_ERROR",
     variables,
   });
-  return safeErrorResponse(reported, requestId);
+  const response = safeErrorResponse(reported, requestId);
+  // The header counts whole seconds. An error that names a delay sends it as the header too.
+  if (reported instanceof ExomemHostedError && reported.retryAfterMs) {
+    response.headers.set("retry-after", String(Math.ceil(reported.retryAfterMs / 1000)));
+  }
+  return response;
 }

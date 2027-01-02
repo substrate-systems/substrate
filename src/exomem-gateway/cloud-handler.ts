@@ -125,6 +125,7 @@ import {
   REQUIRED_CLOUD_SCOPES,
   type ActiveCloudOAuthAccessToken,
   type ActiveCloudOAuthLogin,
+  type CloudDownloadTicketRow,
 } from "../lib/exomem-hosted/cloud-oauth";
 import {
   findCloudServiceCredential,
@@ -2138,6 +2139,9 @@ async function serveBrowserTicket(
   // Only the app mints this ticket, and only from the owner's first-party login
   // of this tenant and cell. Anything else is refused whatever its MAC says.
   const caller = ticketCaller(claims, "media-download", (login) => login.firstParty);
+  // The web app signs this ticket, so the login lookup also requires the row that it stored.
+  // An agent's ticket needs none: the cell makes it with a key that the web app never holds.
+  caller.selector.ticket = { pathSha256: claims.pathSha256, expiresAt: claims.expiresAt };
   return serveDownloadForLogin(request, path, caller, key, config, dependencies);
 }
 
@@ -2191,7 +2195,7 @@ type DownloadCaller = {
   tenantId: string;
   cellId: string;
   identityKey: string;
-  selector: { familyId: string; grantId: string };
+  selector: { familyId: string; grantId: string; ticket?: CloudDownloadTicketRow };
   /** Whether the login, as it is now, is the one this credential may use. */
   accepts(login: ActiveCloudOAuthLogin): boolean;
   refuse(): Response;

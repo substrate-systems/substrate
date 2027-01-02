@@ -2,7 +2,7 @@
 
 ### Requirement: The gateway admits a browser ticket only with its stored row
 
-The web app SHALL store one row for each browser ticket that it signs. The row SHALL name the ticket's token family, grant, path digest and expiry. The gateway SHALL refuse a browser ticket without a matching unexpired row. The database SHALL refuse every update of a browser ticket row that the schema owner does not run. Each insert of a browser ticket row SHALL write an issuance record.
+The web app SHALL store one row for each browser ticket that it signs. The row SHALL name the ticket's token family, path digest and expiry. The gateway SHALL refuse a browser ticket without a matching unexpired row. The database SHALL refuse every update of a browser ticket row that the schema owner does not run. Each insert of a browser ticket row SHALL write an issuance record.
 
 #### Scenario: A signed browser ticket has no row
 
@@ -39,7 +39,7 @@ The web app SHALL store one row for each browser ticket that it signs. The row S
 #### Scenario: The web app stores a browser ticket row
 
 - **WHEN** the web app stores a browser ticket row
-- **THEN** the issuance log gains one record that names the row, its grant, token family, tenant, user and expiry
+- **THEN** the issuance log gains one record that names the row, its token family, and the grant, tenant, user and expiry that follow from that family
 - **AND** the record holds no path and no path digest
 
 #### Scenario: The browser ticket check adds no round trip

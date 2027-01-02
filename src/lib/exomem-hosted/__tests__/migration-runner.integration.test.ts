@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { Client } from "pg";
-import { applyMigrations } from "../../../../scripts/migrate";
+import {
+  applyMigrations,
+  MIGRATION_LOCK_ID,
+  MIGRATION_LOCK_NAMESPACE,
+} from "../../../../scripts/migrate";
 
 const databaseUrl = process.env.EXOMEM_TEST_DATABASE_URL ?? process.env.DATABASE_URL;
 
@@ -76,6 +80,53 @@ describe("migration runner PostgreSQL integration", { skip: !databaseUrl }, () =
         /immutable value/
       );
     } finally {
+      await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await admin.end();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("lists pending migrations in a dry run without creating a table or waiting for the migration lock", async () => {
+    const schema = `migration_dry_${process.pid}_${Date.now()}`;
+    const admin = new Client({ connectionString: databaseUrl });
+    const holder = new Client({ connectionString: databaseUrl });
+    const directory = mkdtempSync(join(tmpdir(), "exomem-migrations-"));
+    await admin.connect();
+    await holder.connect();
+    try {
+      await admin.query(`CREATE SCHEMA "${schema}"`);
+      writeFileSync(
+        join(directory, "0001_dry_probe.sql"),
+        "CREATE TABLE dry_probe (id integer);\n",
+        "utf8"
+      );
+      const scopedUrl = new URL(databaseUrl!);
+      scopedUrl.searchParams.set("options", `-c search_path=${schema}`);
+      // Another runner holds the migration lock for the whole dry run.
+      await holder.query("SELECT pg_advisory_lock($1, $2)", [
+        MIGRATION_LOCK_NAMESPACE,
+        MIGRATION_LOCK_ID,
+      ]);
+
+      const finished = applyMigrations({
+        databaseUrl: scopedUrl.toString(),
+        migrationsDir: directory,
+        dry: true,
+      }).then(() => "done");
+      const timeout = new Promise<string>((resolve) => setTimeout(() => resolve("waiting"), 5_000));
+      assert.equal(await Promise.race([finished, timeout]), "done");
+
+      const tables = await admin.query(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = $1",
+        [schema]
+      );
+      assert.deepEqual(tables.rows, [], "the dry run left the empty schema empty");
+    } finally {
+      await holder.query("SELECT pg_advisory_unlock($1, $2)", [
+        MIGRATION_LOCK_NAMESPACE,
+        MIGRATION_LOCK_ID,
+      ]);
+      await holder.end();
       await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
       await admin.end();
       rmSync(directory, { recursive: true, force: true });
