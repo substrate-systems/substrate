@@ -268,7 +268,8 @@ export async function signCloudUploadRoute(
  * Fresh origin for one forwarded request. An upload proof also names the
  * ticket it carries and a session proof the session. A sender proof names
  * nothing: no proof that could spend a ticket travels on that read.
- * Download and import-recipient proofs each name one target.
+ * The read of an upload link binds the link's token under a purpose of its own, so that the proof
+ * cannot send a file. Download and import-recipient proofs each name one target.
  * The payload field names are the wire contract's `proofs.purposes`.
  */
 export function signCloudOriginProof(
@@ -276,7 +277,7 @@ export function signCloudOriginProof(
   key: KeyObject,
   purpose:
     | { purpose: "mcp" }
-    | { purpose: "upload"; ticket: string }
+    | { purpose: "upload" | "upload-page-status"; ticket: string }
     | { purpose: "upload-session"; sessionId: string }
     | { purpose: "upload-sender" }
     | { purpose: "download"; path: string }
@@ -290,9 +291,9 @@ export function signCloudOriginProof(
   now = nowSeconds()
 ): Promise<string> {
   let payload: JWTPayload;
-  if (purpose.purpose === "upload") {
+  if (purpose.purpose === "upload" || purpose.purpose === "upload-page-status") {
     payload = {
-      purpose: "upload",
+      purpose: purpose.purpose,
       ticket_sha256: createHash("sha256").update(purpose.ticket, "ascii").digest("hex"),
     };
   } else if (purpose.purpose === "upload-session") {
@@ -525,7 +526,7 @@ export function verifyCloudDownloadTicket(
 }
 
 /** The credential of a case-insensitive Bearer scheme (RFC 6750). */
-function bearerValue(header: string | null): string | undefined {
+export function bearerValue(header: string | null): string | undefined {
   return /^Bearer (\S+)$/i.exec(header ?? "")?.[1];
 }
 

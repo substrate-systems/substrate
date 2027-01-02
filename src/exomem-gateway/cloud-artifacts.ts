@@ -6,6 +6,11 @@ import type { ExomemCloudConfig } from "../lib/exomem-hosted/cloud-config";
 /** The one prepared-body cap: artifact inspection, transfer tools and the gateway hold (D5) share it. */
 export const MAX_PREPARED_BODY_BYTES = 1024 * 1024;
 const BODY_READ_MS = 5000;
+// Node stops reading a connection when this much of a body waits unread, and then does not see the
+// client leave either. It reads on when the body is read, and sees the end a few turns of the event
+// loop after the last byte.
+const UNREAD_BODY_BYTES = 64 * 1024;
+const TURNS_TO_SEE_THE_CLIENT_LEAVE = 10;
 /**
  * The tools whose calls carry file handles, and what one grant allows them (also told to clients).
  * The grant's `op` is the called tool's name, and the cell accepts only these two (cells from
@@ -126,6 +131,12 @@ export async function readCloudArtifactBody(request: Request): Promise<{
       bytes += value.byteLength;
     }
     reader.releaseLock();
+    if (bytes >= UNREAD_BODY_BYTES) {
+      for (let turn = 0; turn < TURNS_TO_SEE_THE_CLIENT_LEAVE; turn += 1) {
+        await new Promise((resolve) => setImmediate(resolve));
+        if (request.signal.aborted) throw new CloudArtifactBodyError(408);
+      }
+    }
     const inspected = buffer.subarray(0, bytes);
     return { body: inspected as BodyInit, inspected };
   } catch {

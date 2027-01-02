@@ -7,6 +7,7 @@ A responding server does not prove that sign-in emails or stored memory work. Pu
 ## What Changes
 
 - Add fast public readers for recent control, email and memory proofs.
+- Add a public reader that tells whether an alarm is active and since when, for a watcher outside the cluster.
 - Run protected scheduled checks against PostgreSQL, the email provider and one dedicated synthetic memory page.
 - Preserve pod liveness and readiness semantics.
 - Feed an external Upptime site at the approved status hostname.

@@ -53,6 +53,18 @@ const DEFAULT_POOL_MAX = 5;
 // serverless request fast rather than hang it.
 const DEFAULT_CONNECTION_TIMEOUT_MILLIS = 10_000;
 
+let queryLimitMs: number | undefined;
+
+/**
+ * Ends each query of this pool after `milliseconds` with an error, and closes its connection. A
+ * process calls it at its start, before its first query; without it, as in the web app, there is no
+ * limit. The driver keeps the time, because a transaction-mode pooler can refuse a connection that
+ * asks for `statement_timeout`. So the database may still finish a query that this process gave up.
+ */
+export function limitQueryTime(milliseconds: number): void {
+  queryLimitMs = milliseconds;
+}
+
 /** Logs an error's code/class only — never a message, the DSN or a query. */
 function logContentFree(context: string, err: unknown): void {
   const code = err && typeof err === "object" && "code" in err ? (err as { code?: unknown }).code : undefined;
@@ -68,6 +80,7 @@ function getPool(): Pool {
     connectionString: url,
     max: DEFAULT_POOL_MAX,
     connectionTimeoutMillis: DEFAULT_CONNECTION_TIMEOUT_MILLIS,
+    query_timeout: queryLimitMs,
   });
   // A pooled client can be terminated by the server while sitting idle in the
   // pool — `pg_terminate_backend`, a PgBouncer restart, a network drop. `pg`
