@@ -45,6 +45,21 @@ it("asks before it signs out everywhere, and Cancel gives the focus back", async
   assert.deepEqual(sent, []);
 });
 
+it("reads the address again when it asks", async () => {
+  let email = OWNER.email;
+  const page = await home(NONE, undefined, undefined, undefined, {
+    page: "settings",
+    intercept: (path, init) =>
+      path === "/api/evermatter/account" && (init?.method ?? "GET") === "GET"
+        ? Promise.resolve(Response.json({ account: { ...OWNER, email }, csrfToken: "csrf" }))
+        : undefined,
+  });
+  await page.until(() => page.button(LABEL), "the row");
+  email = "stranger@example.test";
+  await page.click(LABEL);
+  await page.until(() => page.text().includes(`Codes go to ${email}.`), "the new address");
+});
+
 it("says that it did not finish after an error", async () => {
   const { page, sent } = await settings(() => Response.json({}, { status: 500 }));
   await page.click(LABEL);

@@ -431,6 +431,36 @@ test("the columns stay open while they are chosen, and sorting keeps the keyboar
   await expect(page.getByRole("button", { name: /^Name/ })).toBeFocused();
 });
 
+test("a narrow phone shows a number whole beside two long heads", async ({ page }) => {
+  const costs: FakeCollection = {
+    id: id(1, 9),
+    title: "Kite repairs",
+    fields: {
+      name: { type: "string" },
+      occurred_on: { type: "date" },
+      price: { type: "number", unit: "euro" },
+    },
+    rows: [{ id: id(9, 1), name: "New sail and lines", occurred_on: "2026-12-27", price: 312 }],
+  };
+  await open(page, [costs]);
+  await page.goto(at("collections", costs));
+  const price = page.getByRole("cell", { name: "312", exact: true });
+  await expect(price).toBeVisible();
+  for (const width of [375, 360, 320]) {
+    await page.setViewportSize({ width, height: 760 });
+    const room = await page.getByRole("table").evaluate((table) => {
+      const row = table.querySelector("tbody tr")!;
+      const cells = [...row.querySelectorAll("th, td")].filter((cell) => cell.clientWidth > 0);
+      return {
+        beyond: table.scrollWidth - table.clientWidth,
+        cut: cells.filter((cell) => cell.scrollWidth > cell.clientWidth).map((c) => c.textContent),
+        shown: cells.length,
+      };
+    });
+    expect(room, `${width} px`).toEqual({ beyond: 0, cut: [], shown: 3 });
+  }
+});
+
 test("a table begins again when the collection changes between two pages", async ({ page }) => {
   const owner = await open(page);
   await page.goto(at("collections", KITES));

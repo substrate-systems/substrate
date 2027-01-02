@@ -77,6 +77,28 @@ it("an excerpt becomes one plain line without the title above it", () => {
     plainExcerpt("Serve at 20 ^C with #lemon - [x] Buy tea #shop", null),
     "Serve at 20 ^C with lemon - [x] Buy tea shop"
   );
+  // A plain line after a line with a label keeps its last word.
+  assert.equal(
+    plainExcerpt("- [fact] The wick is dry #wax\n- We sailed to #Berlin", null),
+    "fact: The wick is dry - We sailed to Berlin"
+  );
+  // The memory joins the lines of an excerpt with spaces, so " - " is the next line or a dash.
+  for (const [excerpt, line] of [
+    [
+      "- [fact] The wick is dry #wax - We sailed to #Berlin",
+      "The wick is dry - We sailed to Berlin",
+    ],
+    [
+      "- [fact] The ferry leaves at seven - the late one is slower #ferry #pier ^ferry",
+      "The ferry leaves at seven - the late one is slower",
+    ],
+    [
+      "- [fact] Feed the rye starter at noon ^rye-feed ## Claim Bread needs #salt",
+      "Feed the rye starter at noon Claim Bread needs salt",
+    ],
+    ["- [fact] Frost took the #beans early #garden", "Frost took the beans early"],
+  ])
+    assert.equal(plainExcerpt(excerpt, null), `fact: ${line}`);
   // A title that is only the start of a word stays.
   assert.equal(plainExcerpt("Teapots keep warm", "Tea"), "Teapots keep warm");
   assert.equal(plainExcerpt(null, null), null);
