@@ -667,6 +667,16 @@ Before any account can enrol, a release SHALL refuse an account with a factor or
 - **WHEN** the switch turns `on`
 - **THEN** every existing account signs in as before until its owner adds a factor
 
+### Requirement: The switch can name single accounts
+
+`EXOMEM_SIGN_IN_FACTORS` MAY hold tenant IDs, separated by commas. It SHALL then be on for those accounts alone, and every other account SHALL be answered as while it is `off`. A value that is neither `on` nor a tenant ID SHALL name no account.
+
+#### Scenario: The switch names one account
+
+- **WHEN** the switch holds the tenant ID of one account
+- **THEN** that account can add its first factor and is shown the recommendation, and every other account is answered as while the switch is `off`
+- **AND** the email step shows passkey sign-in only at the trial address
+
 ## MODIFIED Requirements
 
 ### Requirement: An owner's sign-in code signs in only the window that asked

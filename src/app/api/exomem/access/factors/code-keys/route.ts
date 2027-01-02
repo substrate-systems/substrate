@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { keysSideRecords } from "@/lib/exomem-hosted/ceremony-proof";
 import { changeCodeKeysFromHome, readCodeKeyInput } from "@/lib/exomem-hosted/code-keys";
 import { exomemErrors } from "@/lib/exomem-hosted/errors";
-import { signInFactorSettings } from "@/lib/exomem-hosted/sign-in-factor-settings";
+import { signInFactorSettingsFor } from "@/lib/exomem-hosted/sign-in-factor-settings";
 import { resolveFactorActor } from "@/lib/exomem-hosted/sign-in-factor-cookies";
 import { factorRoute, json, readFactorBody } from "@/lib/exomem-hosted/sign-in-factor-routes";
 
@@ -21,7 +21,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     const actor = await resolveFactorActor(request, { mutation: true, ownerOnly: true });
     const { key } = await readFactorBody(request, ["key"]);
     const change = { op: "add" as const, key: readCodeKeyInput(key) };
-    return json(await changeCodeKeysFromHome(actor, change, { factorsOn: signInFactorSettings().factorsOn, records: keysSideRecords }), requestId);
+    return json(await changeCodeKeysFromHome(actor, change, { factorsOn: signInFactorSettingsFor(actor.tenantId).factorsOn, records: keysSideRecords }), requestId);
   });
 }
 
@@ -35,6 +35,6 @@ export async function PUT(request: Request): Promise<NextResponse> {
     const { codeKeys } = await readFactorBody(request, ["codeKeys"]);
     if (!Array.isArray(codeKeys) || codeKeys.length === 0 || codeKeys.length > 4) throw exomemErrors.invalidRequest();
     const change = { op: "replace" as const, keys: codeKeys.map(readCodeKeyInput) };
-    return json(await changeCodeKeysFromHome(actor, change, { factorsOn: signInFactorSettings().factorsOn, records: keysSideRecords }), requestId);
+    return json(await changeCodeKeysFromHome(actor, change, { factorsOn: signInFactorSettingsFor(actor.tenantId).factorsOn, records: keysSideRecords }), requestId);
   });
 }

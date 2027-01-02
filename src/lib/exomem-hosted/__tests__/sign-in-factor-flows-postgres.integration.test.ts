@@ -79,7 +79,7 @@ import {
   startSignInReset,
   sweepSignInResets,
 } from "../sign-in-reset";
-import { totpSeedKeyRing } from "../sign-in-factor-settings";
+import { signInFactorSettingsFor, totpSeedKeyRing } from "../sign-in-factor-settings";
 import { SecondStepRequired, type FactorActor } from "../sign-in-factor-state";
 import * as keysSide from "../sign-in-factors";
 import { unlockSignInCodes } from "../sign-in-unlock";
@@ -101,12 +101,17 @@ const EMAIL = "flows-owner@example.com";
 const ORIGIN = "https://example.test";
 const SETTINGS_ON: SignInFactorSettings = {
   factorsOn: true,
+  passkeySignIn: true,
   resetOn: false,
   rpId: "example.test",
   expectedOrigins: [ORIGIN],
   passkeysOffered: true,
 };
-const SETTINGS_OFF: SignInFactorSettings = { ...SETTINGS_ON, factorsOn: false };
+const SETTINGS_OFF: SignInFactorSettings = {
+  ...SETTINGS_ON,
+  factorsOn: false,
+  passkeySignIn: false,
+};
 const RING = totpSeedKeyRing();
 
 function taggedSql(client: Pool | PoolClient): ExomemSql {
@@ -576,7 +581,15 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         userId: USER,
         reviewer: false,
       };
-      await assert.rejects(enrolAuthenticatorApp(actor, SETTINGS_OFF, RING), { code: "NOT_FOUND" });
+      const named = (tenantId: string) =>
+        signInFactorSettingsFor(TENANT, {
+          EXOMEM_PUBLIC_BASE_URL: "https://example.com",
+          EXOMEM_SIGN_IN_FACTORS: tenantId,
+        });
+      for (const settings of [SETTINGS_OFF, named(randomUUID())]) {
+        await assert.rejects(enrolAuthenticatorApp(actor, settings, RING), { code: "NOT_FOUND" });
+      }
+      await enrolAuthenticatorApp(actor, named(TENANT), RING);
       await addApp(actor, codeKeyPair("recovery").input);
       assert.equal(await count("SELECT count(*)::int AS n FROM exomem_email_changes"), 0);
     });

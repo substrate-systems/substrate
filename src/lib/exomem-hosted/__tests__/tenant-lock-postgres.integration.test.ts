@@ -707,6 +707,36 @@ describe("tenant lock control-plane core against real PostgreSQL", { skip: !DATA
     );
   });
 
+  it("accepts one of two requests that carry the same proof at the same time", async () => {
+    const issued = await issueTenantLockChallenge(actor, {
+      cellId: CELL,
+      operation: "registerCeremonyKey",
+      arguments: registrationArgs,
+    });
+    const proof = proofFor(ceremonyKeys.privateKey, {
+      op: "registerCeremonyKey",
+      args: registrationArgs,
+      challenge: issued.challenge,
+    });
+    const register = () =>
+      registerTenantLockCeremonyKey(actor, {
+        cellId: CELL,
+        publicKey: ceremonyPublicKey,
+        keyCheckValue: registrationArgs.keyCheckValue,
+        rootKeyVersion: 1,
+        warningAcknowledged: true,
+        proof,
+      });
+    const results = await Promise.allSettled([register(), register()]);
+    const refused = results.filter((result) => result.status === "rejected");
+    assert.equal(refused.length, 1);
+    assert.equal((refused[0]!.reason as { code: string }).code, "CEREMONY_PROOF_REFUSED");
+    assert.equal(
+      (await pool.query("SELECT count(*)::int AS n FROM exomem_tenant_lock_keys")).rows[0]!.n,
+      1
+    );
+  });
+
   it("refuses an expired challenge even when the signature is valid", async () => {
     const issued = await issueTenantLockChallenge(actor, {
       cellId: CELL,

@@ -8,6 +8,7 @@
 ## 2. Settings and passkeys
 
 - [x] 2.1 Read `EXOMEM_SIGN_IN_FACTORS`, `EXOMEM_PASSKEY_RP_ID`, the expected origins and `EXOMEM_TOTP_SEED_KEYS` in one settings module; offer passkeys only while the public base origin sits under the RP ID
+- [x] 2.1a Let `EXOMEM_SIGN_IN_FACTORS` name single accounts for the trial on real devices, and test that it reaches no other account
 - [x] 2.2 Add `@simplewebauthn/server` and `@simplewebauthn/browser`; build registration options with decision 3's policy and `prf: {}`, and sign-in options with no PRF extension; store PRF as yes, no or unknown
 - [x] 2.3 Mint decision 4's self-contained challenges, one hour for a sign-in and five minutes otherwise; consume each once through the used-challenge table in the verify transaction; on a refusal as expired, ask for new options and restart the ceremony
 - [x] 2.4 Add the registration, passkey sign-in, rename and remove routes; require user verification for a passkey sign-in on its own; store the UV flag; soft-revoke on removal
@@ -65,7 +66,7 @@
 - [x] 9.1 PostgreSQL integration: no path gives an account with a factor, or pending enrolment, an owner session from the emailed code alone, with the switch on and off; a direct insert without a factor method is refused by the trigger, also when the only factor is a locked authenticator app
 - [x] 9.2 PostgreSQL integration: after a recovery, every grant is revoked, service credentials stay but are refused until a new factor, a token issued in a race is refused, an emailed code gives only a recovery session, and enrolment without a mailbox proof or a code-key signature is refused, with the switch on and off
 - [x] 9.3 PostgreSQL integration: on an account without a factor, a session older than 10 minutes cannot add a factor or change a code key without the email check; a fresh emailed-code or invitation sign-in authorises one such operation and no email change; an email change needs a passed check; a passed check authorises one operation only; after a passkey registration, the authenticator app needs no second check
-- [ ] 9.4 PostgreSQL integration: a used challenge or proof, an expired proof, a replayed or older authenticator-app code and a backwards counter are refused under concurrency
+- [x] 9.4 PostgreSQL integration: a used challenge or proof, an expired proof, a replayed or older authenticator-app code and a backwards counter are refused under concurrency
 - [x] 9.5 PostgreSQL integration: the trigger refuses every owner session while the account is pending enrolment, and the completing enrolment inserts its session after clearing it; a sign-in racing a recovery leaves no owner session from before the recovery; a rotated session keeps its sign-in time, used proof and spent budget; no request or stored row holds a code
 - [x] 9.6 PostgreSQL integration: an invitation redeemed by an owner with a factor stays unused until the second step completes
 - [x] 9.7 Unit: the authenticator-app check against the RFC 6238 test vectors, the session's budget sparing the account's, and the argument hash giving one value for reordered `keep` lists and decision 10's code-unit `keep` vector

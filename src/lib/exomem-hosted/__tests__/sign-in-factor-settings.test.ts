@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { signInFactorSettings, totpSeedKeyRing } from "../sign-in-factor-settings";
+import { signInFactorSettings, signInFactorSettingsFor, totpSeedKeyRing } from "../sign-in-factor-settings";
 
 const KEY_A = Buffer.alloc(32, 1).toString("base64url");
 const KEY_B = Buffer.alloc(32, 2).toString("base64url");
@@ -24,6 +24,24 @@ describe("sign-in factor settings", () => {
     assert.equal(signInFactorSettings({ ...env, EXOMEM_SIGN_IN_FACTORS: "true" }).factorsOn, false);
     assert.deepEqual(signInFactorSettings(env).expectedOrigins, ["https://example.com"]);
     assert.throws(() => signInFactorSettings({ ...env, EXOMEM_PASSKEY_ORIGINS: "http://example.com" }));
+  });
+
+  // A trial must reach its own account and nobody else; a mistyped value must reach nobody.
+  it("turns factors on for the accounts that the switch names, and for no other", () => {
+    const [named, second, other] = [1, 2, 3].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
+    const env = { NODE_ENV: "production", EXOMEM_PUBLIC_BASE_URL: "https://example.com" };
+    const answers = (value: string | undefined) => {
+      const set = { ...env, EXOMEM_SIGN_IN_FACTORS: value };
+      const everyone = signInFactorSettings(set);
+      return [named, second, other]
+        .map((id) => signInFactorSettingsFor(id!, set).factorsOn)
+        .concat(everyone.factorsOn, everyone.passkeySignIn);
+    };
+    assert.deepEqual(answers(`${named}, ${second!.toUpperCase()}`), [true, true, false, false, true]);
+    assert.deepEqual(answers("on"), [true, true, true, true, true]);
+    for (const nobody of [undefined, "", "off", "true", `${named}x`, `on,${named}x`]) {
+      assert.deepEqual(answers(nobody), [false, false, false, false, false], String(nobody));
+    }
   });
 
   it("encrypts under the first ring key, decrypts under any, and refuses a malformed ring", () => {

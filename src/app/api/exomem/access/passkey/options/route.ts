@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request): Promise<NextResponse> {
   return factorRoute(request, "passkey.options", { sameOrigin: true }, async (requestId) => {
     const settings = signInFactorSettings();
-    if (!settings.factorsOn) throw exomemErrors.notFound();
+    if (!settings.passkeySignIn) throw exomemErrors.notFound();
     const network = clientNetworkKey(clientAddressKey(request) ?? "unavailable");
     if (!(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.signInFactorOptionsNetwork, network))) throw exomemErrors.rateLimited();
     return json({ options: await passkeyAuthenticationOptions({ purpose: "sign_in" }, settings) }, requestId);

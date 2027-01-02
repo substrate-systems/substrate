@@ -4,7 +4,7 @@ import { readCodeKeyInput } from "@/lib/exomem-hosted/code-keys";
 import { exomemErrors } from "@/lib/exomem-hosted/errors";
 import { registerPasskey } from "@/lib/exomem-hosted/passkeys";
 import { recoveryFinished } from "@/lib/exomem-hosted/second-step-routes";
-import { signInFactorSettings } from "@/lib/exomem-hosted/sign-in-factor-settings";
+import { signInFactorSettingsFor } from "@/lib/exomem-hosted/sign-in-factor-settings";
 import { resolveFactorActor } from "@/lib/exomem-hosted/sign-in-factor-cookies";
 import { credentialField, factorRoute, json, readFactorBody, stringField } from "@/lib/exomem-hosted/sign-in-factor-routes";
 
@@ -31,7 +31,7 @@ export async function POST(request: Request): Promise<NextResponse> {
         name: stringField(body, "name", { optional: true }),
         recoveryCodeKey: body.recoveryCodeKey == null ? null : readCodeKeyInput(body.recoveryCodeKey),
       },
-      signInFactorSettings()
+      signInFactorSettingsFor(actor.tenantId)
     );
     if (added.ownerSession) return recoveryFinished(request, requestId, { passkeyId: added.passkeyId }, added.ownerSession);
     return json({ passkeyId: added.passkeyId }, requestId);

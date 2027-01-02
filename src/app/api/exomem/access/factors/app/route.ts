@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { enrolAuthenticatorApp } from "@/lib/exomem-hosted/authenticator-app";
-import { signInFactorSettings, totpSeedKeyRing } from "@/lib/exomem-hosted/sign-in-factor-settings";
+import { signInFactorSettingsFor, totpSeedKeyRing } from "@/lib/exomem-hosted/sign-in-factor-settings";
 import { resolveFactorActor } from "@/lib/exomem-hosted/sign-in-factor-cookies";
 import { factorRoute, json, readFactorRemoval } from "@/lib/exomem-hosted/sign-in-factor-routes";
 import { removeAuthenticatorApp } from "@/lib/exomem-hosted/sign-in-factors";
@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request): Promise<NextResponse> {
   return factorRoute(request, "factors.app_enrol", { sameOrigin: true }, async (requestId) => {
     const actor = await resolveFactorActor(request, { mutation: true });
-    return json(await enrolAuthenticatorApp(actor, signInFactorSettings(), totpSeedKeyRing()), requestId);
+    return json(await enrolAuthenticatorApp(actor, signInFactorSettingsFor(actor.tenantId), totpSeedKeyRing()), requestId);
   });
 }
 

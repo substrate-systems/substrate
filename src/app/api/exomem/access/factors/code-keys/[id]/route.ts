@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { keysSideRecords } from "@/lib/exomem-hosted/ceremony-proof";
 import { changeCodeKeysFromHome } from "@/lib/exomem-hosted/code-keys";
-import { signInFactorSettings } from "@/lib/exomem-hosted/sign-in-factor-settings";
+import { signInFactorSettingsFor } from "@/lib/exomem-hosted/sign-in-factor-settings";
 import { resolveFactorActor } from "@/lib/exomem-hosted/sign-in-factor-cookies";
 import { factorRoute, json, uuidValue } from "@/lib/exomem-hosted/sign-in-factor-routes";
 
@@ -16,7 +16,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   return factorRoute(request, "factors.code_key_revoke", { sameOrigin: true }, async (requestId) => {
     const actor = await resolveFactorActor(request, { mutation: true, ownerOnly: true });
     const change = { op: "revoke" as const, codeKeyId: uuidValue((await params).id) };
-    await changeCodeKeysFromHome(actor, change, { factorsOn: signInFactorSettings().factorsOn, records: keysSideRecords });
+    await changeCodeKeysFromHome(actor, change, { factorsOn: signInFactorSettingsFor(actor.tenantId).factorsOn, records: keysSideRecords });
     return json({}, requestId);
   });
 }

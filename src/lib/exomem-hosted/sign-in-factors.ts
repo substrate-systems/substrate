@@ -34,7 +34,7 @@ import { emitAccessEvent } from "./http";
 import { passkeyView, revokePasskeyRow, type PasskeyView } from "./passkeys";
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
 import {
-  signInFactorSettings,
+  signInFactorSettingsFor,
   totpSeedKeyRing,
   type SignInFactorSettings,
   type TotpSeedKeyRing,
@@ -114,7 +114,7 @@ async function authorizeKeysSideChange<O extends CeremonyOperation>(
     account,
     session,
     op: input.op,
-    factorsOn: signInFactorSettings().factorsOn,
+    factorsOn: signInFactorSettingsFor(actor.tenantId).factorsOn,
   });
   return account;
 }
@@ -324,7 +324,7 @@ export async function removePasskey(
       args: { credentialId },
       request,
       records,
-      factorsOn: signInFactorSettings().factorsOn,
+      factorsOn: signInFactorSettingsFor(actor.tenantId).factorsOn,
     });
     if ("refusal" in authorized) return authorized.refusal;
     if (authorized.cell) {
@@ -375,7 +375,7 @@ export async function removeAuthenticatorApp(
       args: { appId: app.id },
       request,
       records,
-      factorsOn: signInFactorSettings().factorsOn,
+      factorsOn: signInFactorSettingsFor(actor.tenantId).factorsOn,
     });
     if ("refusal" in authorized) return authorized;
     await removeConfirmedApp(tx, locked.account, app.id);

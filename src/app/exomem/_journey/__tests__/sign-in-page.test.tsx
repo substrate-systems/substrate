@@ -46,7 +46,7 @@ after(() => mock.reset());
 
 it("the page document carries no vault path when a download return is pending", async () => {
   const { default: SignInPage } = await import("../../(site)/sign-in/page");
-  const html = renderToString(await SignInPage());
+  const html = renderToString(await SignInPage({ searchParams: Promise.resolve({}) }));
   assert.ok(!html.includes(VAULT_PATH), "the raw path is absent");
   assert.ok(!html.includes(encodeURIComponent(VAULT_PATH)), "the encoded path is absent");
   assert.ok(!html.includes("cloud/download"), "the download route is absent");

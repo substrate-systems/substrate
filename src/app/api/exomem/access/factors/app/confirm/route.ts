@@ -3,7 +3,7 @@ import { normalizeSignInCode } from "@/lib/exomem/access-limits";
 import { readCodeKeyInput } from "@/lib/exomem-hosted/code-keys";
 import { exomemErrors } from "@/lib/exomem-hosted/errors";
 import { recoveryFinished } from "@/lib/exomem-hosted/second-step-routes";
-import { signInFactorSettings, totpSeedKeyRing } from "@/lib/exomem-hosted/sign-in-factor-settings";
+import { signInFactorSettingsFor, totpSeedKeyRing } from "@/lib/exomem-hosted/sign-in-factor-settings";
 import { resolveFactorActor } from "@/lib/exomem-hosted/sign-in-factor-cookies";
 import { factorRoute, json, readFactorBody, stringField, uuidValue } from "@/lib/exomem-hosted/sign-in-factor-routes";
 import { confirmAuthenticatorApp } from "@/lib/exomem-hosted/sign-in-factors";
@@ -39,7 +39,7 @@ export async function POST(request: Request): Promise<NextResponse> {
           body.recoveryCodeKey == null ? null : readCodeKeyInput(body.recoveryCodeKey),
         proof: body.proof == null ? null : proofField(body.proof),
       },
-      signInFactorSettings(),
+      signInFactorSettingsFor(actor.tenantId),
       totpSeedKeyRing()
     );
     if (confirmed.ownerSession) return recoveryFinished(request, requestId, {}, confirmed.ownerSession);

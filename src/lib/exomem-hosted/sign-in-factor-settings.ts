@@ -5,8 +5,10 @@ import { parseExomemPublicBaseUrl } from "./public-origin";
  * The sign-in factor settings, read in one place (design decisions 1, 5 and 14):
  *
  * - `EXOMEM_SIGN_IN_FACTORS`: `on` offers passkey sign-in on the email step, the recommendation
- *   and first-factor enrolment. Anything else is `off`. An account that holds a factor or is
- *   pending enrolment keeps every rule whatever the switch says.
+ *   and first-factor enrolment. Tenant IDs, comma-separated, turn it on for those accounts alone:
+ *   `signInFactorSettingsFor` answers for one of them, and the email step, which knows no account
+ *   yet, offers a passkey only on the trial address. Anything else is `off`. An account that holds
+ *   a factor or is pending enrolment keeps every rule whatever the switch says.
  * - `EXOMEM_PASSKEY_RP_ID`: the relying party ID, `evermatter.ai` in production. Never derived from
  *   a host: a changed RP ID orphans every passkey.
  * - `EXOMEM_PASSKEY_ORIGINS`: the origins a WebAuthn response may name, comma-separated. Unset, it
@@ -21,8 +23,10 @@ import { parseExomemPublicBaseUrl } from "./public-origin";
 type Env = Record<string, string | undefined>;
 
 export type SignInFactorSettings = {
-  /** The switch: true only for `on`. */
+  /** The switch: true only for `on`, or for an account that it names. */
   factorsOn: boolean;
+  /** True for `on`, and while the switch names any account: a passkey can then sign in on its own. */
+  passkeySignIn: boolean;
   /** The RP ID, or null when passkeys are not configured. */
   rpId: string | null;
   expectedOrigins: string[];
@@ -53,6 +57,24 @@ function parseOrigin(value: string): string {
   return url.origin;
 }
 
+const TENANT_ID_SHAPE = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+
+/** The accounts that the switch names. A word that is no tenant ID names none. */
+function namedAccounts(env: Env): string[] {
+  return (env.EXOMEM_SIGN_IN_FACTORS ?? "")
+    .toLowerCase()
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => TENANT_ID_SHAPE.test(item));
+}
+
+/** The settings for a signed-in account: the switch is on for it alone when it is named. */
+export function signInFactorSettingsFor(tenantId: string, env: Env = process.env): SignInFactorSettings {
+  const settings = signInFactorSettings(env);
+  return { ...settings, factorsOn: settings.factorsOn || namedAccounts(env).includes(tenantId.toLowerCase()) };
+}
+
+/** The settings for everyone. Where an account is known, `signInFactorSettingsFor` answers for it. */
 export function signInFactorSettings(env: Env = process.env): SignInFactorSettings {
   const factorsOn = env.EXOMEM_SIGN_IN_FACTORS?.trim() === "on";
   const rawRpId = env.EXOMEM_PASSKEY_RP_ID?.trim().toLowerCase() || null;
@@ -63,6 +85,7 @@ export function signInFactorSettings(env: Env = process.env): SignInFactorSettin
     : [base.origin];
   return {
     factorsOn,
+    passkeySignIn: factorsOn || namedAccounts(env).length > 0,
     rpId: rawRpId,
     expectedOrigins,
     passkeysOffered: rawRpId !== null && hostUnderRpId(base.hostname.toLowerCase(), rawRpId),
