@@ -484,7 +484,7 @@ describe("Cloud upload handoff at the gateway", () => {
     assert.equal(JSON.stringify(await response.json()).includes("exomem-held"), false);
   });
 
-  it("frees the slot of a caller who left during the login check after the bytes", async () => {
+  it("keeps the slot of a caller who left until the login check after the bytes ends", async () => {
     const check = Promise.withResolvers<null>();
     const pending: Promise<Response>[] = [];
     let checks = 0;
@@ -509,12 +509,24 @@ describe("Cloud upload handoff at the gateway", () => {
     // One app holds at most four calls at once.
     for (let left = 1; left <= 4; left += 1) {
       const caller = new AbortController();
-      pending.push(upload(caller.signal, false));
+      // The server cancels an answer whose caller has left.
+      pending.push(
+        upload(caller.signal, false).then(async (response) => {
+          await response.body?.cancel();
+          return response;
+        })
+      );
       while (checks < left) await new Promise((resolve) => setTimeout(resolve, 5));
       caller.abort();
     }
-    assert.notEqual((await upload(undefined, true)).status, 429);
+    let answered = false;
+    const next = upload(undefined, true).finally(() => {
+      answered = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(answered, false, "the next call waits while the checks run");
     check.resolve(null);
+    assert.equal((await next).status, 201);
     await Promise.all(pending);
   });
 

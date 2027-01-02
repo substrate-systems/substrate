@@ -8,6 +8,7 @@ import {
   homePasteInputIssue,
   HomePasteOutcome,
 } from "@/lib/exomem/cloud-home-paste-contract";
+import { BROWSER_PASTE_MS } from "@/lib/exomem/gateway-wait";
 import {
   csrfCookie,
   HostedBrowserError,
@@ -71,8 +72,7 @@ export function useHomePaste(session: string | null, available: boolean) {
     try {
       const value = await postPrivateJson("/api/evermatter/cloud/home/paste", { text }, "POST", {
         csrfToken: session,
-        // Outlasts the route's 15 s save deadline, so its "unknown" answer arrives first.
-        signal: AbortSignal.timeout(20_000),
+        signal: AbortSignal.timeout(BROWSER_PASTE_MS),
       });
       const result = HomePasteOutcome.safeParse(value);
       if (!result.success || result.data.state === "unknown") {

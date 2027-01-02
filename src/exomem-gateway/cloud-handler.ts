@@ -19,6 +19,14 @@ import {
   readCloudArtifactBody,
 } from "./cloud-artifacts";
 import {
+  CALL_SLOT_RETRY_AFTER,
+  cloudCallSlot,
+  releaseCount,
+  resetCloudCallSlotsForTests,
+  type CloudCallSlot,
+  type GatewayServerSlot,
+} from "./cloud-call-slots";
+import {
   CLOUD_DISCOVERY_PATH,
   CLOUD_DOWNLOAD_KEY_HEADER,
   CLOUD_DOWNLOAD_PATH,
@@ -210,9 +218,8 @@ const RELAYED_DOWNLOAD_HEADERS: ReadonlyArray<string | RenamedHeader> = [
   renamedHeader("x-exomem-sha256"),
   renamedHeader("x-exomem-size"),
 ];
-const MAX_CLOUD_CONCURRENCY = 16;
-const MAX_CLOUD_IDENTITY_CONCURRENCY = 4;
-const MAX_CLOUD_TENANT_CONCURRENCY = 8;
+// How many downloads on a ticket, or upload session requests, one identity has open at once.
+const MAX_IDENTITY_STREAMS = 4;
 const DEFAULT_MAX_MEDIA_DOWNLOADS = 16;
 const DEFAULT_MAX_UPLOAD_SESSIONS = 16;
 const MEDIA_POOL_RETRY_AFTER_SECONDS = 30;
@@ -230,11 +237,6 @@ const UPLOAD_PATCH_CONTENT_TYPE = "application/offset+octet-stream";
 const CELL_TICKET_REFUSAL = "UPLOAD_HANDOFF_UNAVAILABLE";
 
 type ConcurrencyPool = { active: number; byIdentity: Map<string, number> };
-const cloudCallPool = {
-  active: 0,
-  byIdentity: new Map<string, number>(),
-  byTenant: new Map<string, number>(),
-};
 // A download on a ticket holds its slot until the body ends, up to the server's
 // fifteen-minute bound. It counts apart, so a few viewers never refuse every tenant's MCP calls.
 const mediaDownloadPool: ConcurrencyPool = { active: 0, byIdentity: new Map() };
@@ -283,11 +285,11 @@ const appUseAskedAt = new Map<string, number>();
 
 /** Test-only: clears the module-level counters between tests. */
 export function resetCloudGatewayConcurrencyForTests(): void {
-  for (const pool of [cloudCallPool, mediaDownloadPool, uploadSessionPool]) {
+  for (const pool of [mediaDownloadPool, uploadSessionPool]) {
     pool.active = 0;
     pool.byIdentity.clear();
   }
-  cloudCallPool.byTenant.clear();
+  resetCloudCallSlotsForTests();
   appUseLosses = 0;
   appUseAskedAt.clear();
   resetCloudHoldForTests();
@@ -324,33 +326,10 @@ function noteAppUse(grantId: string, record: typeof recordCloudAppUse): void {
   record(grantId).catch(recordAppUseLoss);
 }
 
-function releaseCount(counts: Map<string, number>, key: string): void {
-  const remaining = (counts.get(key) ?? 1) - 1;
-  if (remaining <= 0) counts.delete(key);
-  else counts.set(key, remaining);
-}
-
-/** Shared calls count against both the app and its tenant until the reply stream ends. */
-function acquireCloudConcurrency(key: string, tenantId: string): (() => void) | null {
-  const { byTenant } = cloudCallPool;
-  const active = byTenant.get(tenantId) ?? 0;
-  if (active >= MAX_CLOUD_TENANT_CONCURRENCY) return null;
-  const release = acquirePoolSlot(key, cloudCallPool, MAX_CLOUD_CONCURRENCY, () =>
-    releaseCount(byTenant, tenantId)
-  );
-  if (release) byTenant.set(tenantId, active + 1);
-  return release;
-}
-
-function acquirePoolSlot(
-  key: string,
-  pool: ConcurrencyPool,
-  limit: number,
-  onRelease?: () => void
-): (() => void) | null {
+function acquirePoolSlot(key: string, pool: ConcurrencyPool, limit: number): (() => void) | null {
   if (pool.active >= limit) return null;
   const activeForIdentity = pool.byIdentity.get(key) ?? 0;
-  if (activeForIdentity >= MAX_CLOUD_IDENTITY_CONCURRENCY) return null;
+  if (activeForIdentity >= MAX_IDENTITY_STREAMS) return null;
   pool.active += 1;
   pool.byIdentity.set(key, activeForIdentity + 1);
   let released = false;
@@ -359,45 +338,8 @@ function acquirePoolSlot(
     released = true;
     pool.active -= 1;
     releaseCount(pool.byIdentity, key);
-    onRelease?.();
   };
 }
-
-/**
- * The gateway server's own per-process cap (server.ts), which counts every
- * request it serves. A held request gives it back while it waits (D5).
- */
-export type GatewayServerSlot = { release(): void; take(): boolean };
-
-/**
- * One request's in-flight slot. `leave` and `retake` serve the hold: a held
- * request counts against the hold caps, not the in-flight caps, until its cell
- * accepts a connection.
- */
-function takeInflightSlot(key: string, tenantId: string, server?: GatewayServerSlot) {
-  let releaseCall = acquireCloudConcurrency(key, tenantId);
-  if (!releaseCall) return null;
-  const release = () => {
-    releaseCall?.();
-    releaseCall = null;
-  };
-  return {
-    release,
-    leave() {
-      release();
-      server?.release();
-    },
-    retake(): boolean {
-      if (server && !server.take()) return false;
-      releaseCall = acquireCloudConcurrency(key, tenantId);
-      if (releaseCall) return true;
-      server?.release();
-      return false;
-    },
-  };
-}
-
-type InflightSlot = NonNullable<ReturnType<typeof takeInflightSlot>>;
 
 /**
  * Wraps `response`'s body so `release` fires exactly once the relayed
@@ -464,6 +406,19 @@ function errorResponse(status: number, code: string): Response {
 /** The answer for a caller who is gone. Only the log and the tests see it. */
 function callerLeft(): Response {
   return errorResponse(408, "REQUEST_BODY_UNAVAILABLE");
+}
+
+/** The answer for a call that got no slot. A rate limit has the same code, and no message. */
+function withoutSlot(outcome: "busy" | "left"): Response {
+  if (outcome === "left") return callerLeft();
+  return Response.json(
+    {
+      error: "RATE_LIMITED",
+      message:
+        "The memory is busy with other calls. This call did not run, so you can send it again.",
+    },
+    { status: 429, headers: { ...CACHE_HEADERS, "retry-after": CALL_SLOT_RETRY_AFTER } }
+  );
 }
 
 /**
@@ -579,7 +534,7 @@ export type CloudGatewayDependencies = {
   /** The cell's base URL; a test points it at a stand-in cell. */
   cellOrigin?: (cellId: string) => string;
   findImportServingTarget?: typeof findImportServingTarget;
-  /** Set by server.ts, so a held request also gives back the server's slot. */
+  /** Set by server.ts, so a request that a pool counts gives back its place in the server. */
   serverSlot?: GatewayServerSlot;
   /** The service-notice header value for a cell, or null; a test injects its own. */
   serviceNoticeHeader?: (cellId: string) => Promise<string | null>;
@@ -660,6 +615,7 @@ export async function handleCloudMcpRequest(
 ): Promise<Response> {
   const config = dependencies.config ?? loadExomemCloudConfig();
   const takeRateLimit = dependencies.takeRateLimit ?? takeExomemRateLimit;
+  const arrivedAt = Date.now();
 
   // 1. GET is refused before anything else is even parsed.
   if (request.method === "GET") {
@@ -689,10 +645,16 @@ export async function handleCloudMcpRequest(
   if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIdentity, identityKey))) {
     return errorResponse(429, "RATE_LIMITED");
   }
-  if (request.signal.aborted) return callerLeft();
-
-  const slot = takeInflightSlot(identityKey, access.tenantId, dependencies.serverSlot);
-  if (!slot) return errorResponse(429, "RATE_LIMITED");
+  const slot = cloudCallSlot({
+    app: identityKey,
+    tenantId: access.tenantId,
+    signal: request.signal,
+    arrivedAt,
+    server: dependencies.serverSlot,
+  });
+  // No body byte is read yet, so a call that waits for its slot holds none of it in memory.
+  const outcome = await slot.take();
+  if (outcome !== "taken") return withoutSlot(outcome);
   const serve = async (request: Request): Promise<Response> => {
     // 5b. The transfer tools are the control plane's, so they are answered
     // here, before the cell's desired-state gate: a held or stopped cell
@@ -719,8 +681,6 @@ export async function handleCloudMcpRequest(
     }
     return proxyToCell(request, access, config, dependencies, slot, prepared);
   };
-  // The slot returns when the caller leaves, also while a lookup below is still waiting.
-  request.signal.addEventListener("abort", slot.release, { once: true });
   try {
     return releaseConcurrencyWhenBodyEnds(await serve(request), slot.release);
   } catch (error) {
@@ -789,7 +749,7 @@ async function proxyToCell(
   access: ActiveCloudOAuthAccessToken,
   config: ExomemCloudConfig,
   dependencies: CloudGatewayDependencies,
-  slot: InflightSlot,
+  slot: CloudCallSlot,
   prepared?: PreparedBody
 ): Promise<Response> {
   const fetchCell = dependencies.fetchCell ?? defaultFetchCell;
@@ -1034,7 +994,7 @@ async function proxyToCell(
         signal: request.signal,
         inflight: slot,
       });
-      if (outcome === "busy") return errorResponse(429, "RATE_LIMITED");
+      if (outcome === "busy") return withoutSlot(outcome);
       if (outcome !== "accepted") return cellNotReadyRetryLater(upstreamSettings);
     }
   }
@@ -1140,6 +1100,7 @@ export async function handleCloudUploadRequest(
   request: Request,
   dependencies: CloudGatewayDependencies = {}
 ): Promise<Response> {
+  const arrivedAt = Date.now();
   const config = dependencies.config ?? loadExomemCloudConfig();
   const findLogin = dependencies.findLogin ?? findCloudOAuthLogin;
   const takeRateLimit = dependencies.takeRateLimit ?? takeExomemRateLimit;
@@ -1174,11 +1135,15 @@ export async function handleCloudUploadRequest(
   if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIdentity, identityKey))) {
     return errorResponse(429, "RATE_LIMITED");
   }
-  if (request.signal.aborted) return callerLeft();
-  const release = acquireCloudConcurrency(identityKey, login.tenantId);
-  if (!release) return errorResponse(429, "RATE_LIMITED");
-  // The login check after the bytes can outlast the caller.
-  request.signal.addEventListener("abort", release, { once: true });
+  const { release, take } = cloudCallSlot({
+    app: identityKey,
+    tenantId: login.tenantId,
+    signal: request.signal,
+    arrivedAt,
+    server: dependencies.serverSlot,
+  });
+  const outcome = await take();
+  if (outcome !== "taken") return withoutSlot(outcome);
   try {
     return releaseConcurrencyWhenBodyEnds(
       await relayUploadToCell(request, login, ticket, key, config, dependencies, () =>
@@ -1928,6 +1893,7 @@ export async function handleCloudDownloadRequest(
   request: Request,
   dependencies: CloudGatewayDependencies = {}
 ): Promise<Response> {
+  const arrivedAt = Date.now();
   const config = dependencies.config ?? loadExomemCloudConfig();
   const key = config.artifactSigningKey;
 
@@ -1981,6 +1947,7 @@ export async function handleCloudDownloadRequest(
       cellId: access.cellId,
       tenantId: access.tenantId,
       identityKey: `${access.tenantId}:${access.clientId}`,
+      arrivedAt,
       selector: { familyId: access.familyId, grantId: access.grantId },
       // Re-check the login as it is now, as the upload relay does.
       accepts: (login) => sameCloudOrigin(cloudOAuthOrigin(login), cloudOAuthOrigin(access)),
@@ -2027,6 +1994,7 @@ export async function handleCloudImportRecipientRequest(
   if (hasForbiddenGatewayHeaders(request.headers)) {
     return errorResponse(400, "HOSTED_SELECTOR_REJECTED");
   }
+  const arrivedAt = Date.now();
   const stop = new AbortController();
   const deadline = performance.now() + IMPORT_RECIPIENT_TIMEOUT_MS;
   const signal = AbortSignal.any([
@@ -2059,8 +2027,18 @@ export async function handleCloudImportRecipientRequest(
     if (!(await budget.run(() => takeRateLimit(EXOMEM_RATE_LIMITS.mcpIdentity, identity)))) {
       return errorResponse(429, "RATE_LIMITED");
     }
-    release = acquireCloudConcurrency(`${identity}:${access.clientId}`, access.tenantId);
-    if (!release) return errorResponse(429, "RATE_LIMITED");
+    const slot = cloudCallSlot({
+      app: `${identity}:${access.clientId}`,
+      tenantId: access.tenantId,
+      signal: request.signal,
+      arrivedAt,
+      server: dependencies.serverSlot,
+      // This route answers within its own deadline, the wait included.
+      maxWaitMs: IMPORT_RECIPIENT_TIMEOUT_MS,
+    });
+    release = slot.release;
+    const outcome = await slot.take();
+    if (outcome !== "taken") return withoutSlot(outcome);
     const findTarget = dependencies.findImportServingTarget ?? findImportServingTarget;
     const target = await budget.run(() => findTarget(access, parsed.data));
     if (!target) return errorResponse(503, "CELL_NOT_READY");
@@ -2221,9 +2199,17 @@ type DownloadCaller = {
   /** Whether the login, as it is now, is the one this credential may use. */
   accepts(login: ActiveCloudOAuthLogin): boolean;
   refuse(): Response;
-  /** A ticket of either kind: the stream counts in the media pool and is served as a download. */
-  ticket?: boolean;
-};
+} & (
+  | {
+      /** A ticket of either kind: the stream counts in the media pool and is served as a download. */
+      ticket: true;
+    }
+  | {
+      ticket?: undefined;
+      /** When the request arrived: its wait for a shared slot counts from then. */
+      arrivedAt: number;
+    }
+);
 
 /**
  * What every download credential shares once the caller is identified: a selected
@@ -2246,27 +2232,36 @@ async function serveDownloadForLogin(
   if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIdentity, caller.identityKey))) {
     return errorResponse(429, "RATE_LIMITED");
   }
-  const release = caller.ticket
-    ? acquirePoolSlot(
-        caller.identityKey,
-        mediaDownloadPool,
-        dependencies.maxMediaDownloads ?? cloudMediaDownloadLimit()
-      )
-    : acquireCloudConcurrency(caller.identityKey, caller.tenantId);
-  if (!release) {
-    return caller.ticket
-      ? Response.json(
-          { error: "RATE_LIMITED" },
-          {
-            status: 429,
-            headers: { ...CACHE_HEADERS, "retry-after": String(MEDIA_POOL_RETRY_AFTER_SECONDS) },
-          }
-        )
-      : errorResponse(429, "RATE_LIMITED");
+  let release: (() => void) | null;
+  if (caller.ticket) {
+    release = acquirePoolSlot(
+      caller.identityKey,
+      mediaDownloadPool,
+      dependencies.maxMediaDownloads ?? cloudMediaDownloadLimit()
+    );
+    if (!release) {
+      return Response.json(
+        { error: "RATE_LIMITED" },
+        {
+          status: 429,
+          headers: { ...CACHE_HEADERS, "retry-after": String(MEDIA_POOL_RETRY_AFTER_SECONDS) },
+        }
+      );
+    }
+    // The media pool counts this stream from here, so it gives its place in the server back.
+    dependencies.serverSlot?.release();
+  } else {
+    const slot = cloudCallSlot({
+      app: caller.identityKey,
+      tenantId: caller.tenantId,
+      signal: request.signal,
+      arrivedAt: caller.arrivedAt,
+      server: dependencies.serverSlot,
+    });
+    const outcome = await slot.take();
+    if (outcome !== "taken") return withoutSlot(outcome);
+    release = slot.release;
   }
-  // The media pool bounds these streams, so they leave the server's in-flight count (cap
-  // shared with MCP) rather than fill it for as long as a viewer keeps watching.
-  if (caller.ticket) dependencies.serverSlot?.release();
   try {
     // The slot stays held until the lookup ends, also when the caller leaves: a customer's downloads
     // then never have more lookups running than slots.
@@ -2419,6 +2414,7 @@ export async function handleCloudDiscoveryRequest(
   request: Request,
   dependencies: CloudGatewayDependencies = {}
 ): Promise<Response> {
+  const arrivedAt = Date.now();
   const config = dependencies.config ?? loadExomemCloudConfig();
   const takeRateLimit = dependencies.takeRateLimit ?? takeExomemRateLimit;
 
@@ -2446,12 +2442,19 @@ export async function handleCloudDiscoveryRequest(
   if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIdentity, identityKey))) {
     return errorResponse(429, "RATE_LIMITED");
   }
-  const release = acquireCloudConcurrency(identityKey, access.tenantId);
-  if (!release) return errorResponse(429, "RATE_LIMITED");
+  const slot = cloudCallSlot({
+    app: identityKey,
+    tenantId: access.tenantId,
+    signal: request.signal,
+    arrivedAt,
+    server: dependencies.serverSlot,
+  });
+  const outcome = await slot.take();
+  if (outcome !== "taken") return withoutSlot(outcome);
   try {
     return await relayDiscoveryFromCell(request, access, dependencies);
   } finally {
-    release();
+    slot.release();
   }
 }
 

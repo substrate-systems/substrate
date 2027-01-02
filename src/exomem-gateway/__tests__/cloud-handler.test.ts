@@ -3,7 +3,7 @@ import crypto, { createHash, createHmac, generateKeyPairSync, verify } from "nod
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import { afterEach, beforeEach, describe, it, mock, type TestContext } from "node:test";
 import { resolve } from "node:path";
 import { inspect } from "node:util";
 import { decodeJwt, jwtVerify, SignJWT } from "jose";
@@ -18,6 +18,8 @@ import {
 } from "../../lib/exomem-hosted/cloud-oauth";
 import { EXOMEM_RATE_LIMITS } from "../../lib/exomem-hosted/rate-limit";
 import type { ActiveCloudServiceCredential } from "../../lib/exomem-hosted/cloud-service-credentials";
+import { GATEWAY_WAIT_MS } from "../../lib/exomem/gateway-wait";
+import { cloudCallCounts } from "../cloud-call-slots";
 import {
   buildCloudProtectedResourceMetadata,
   handleCloudDiscoveryRequest,
@@ -355,6 +357,14 @@ function baseDeps(overrides: Partial<CloudGatewayDependencies> = {}): CloudGatew
     serviceNoticeHeader: async () => null,
     ...overrides,
   };
+}
+
+/** The answers to calls, sent just before, that find no slot free during their whole wait. */
+async function afterFullWait(t: TestContext, calls: Promise<Response>[]): Promise<Response[]> {
+  const expected = cloudCallCounts().waited + calls.length;
+  while (cloudCallCounts().waited < expected) await new Promise((next) => setImmediate(next));
+  t.mock.timers.tick(GATEWAY_WAIT_MS);
+  return Promise.all(calls);
 }
 
 function postRequest(input: {
@@ -1112,14 +1122,16 @@ describe("Exomem Cloud gateway handler", () => {
       );
       for (const response of inFlight) assert.equal(response.status, 200);
 
-      const fifth = await handleCloudMcpRequest(
+      let fifthAnswered = false;
+      const fifth = handleCloudMcpRequest(
         postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
         deps
-      );
+      ).finally(() => (fifthAnswered = true));
+      while (cloudCallCounts().waited < 1) await new Promise((next) => setImmediate(next));
       assert.equal(
-        fifth.status,
-        429,
-        "a 5th concurrent call for the same identity must be rejected while the first four's bodies are still open"
+        fifthAnswered,
+        false,
+        "a 5th concurrent call for the same identity must wait while the first four's bodies are still open"
       );
 
       releaseUpstreamChunks!();
@@ -1130,15 +1142,13 @@ describe("Exomem Cloud gateway handler", () => {
         }
       }
 
-      const sixth = await handleCloudMcpRequest(
-        postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
-        deps
-      );
-      assert.equal(sixth.status, 200, "slots must be free again once the bodies actually ended");
-      await sixth.body?.cancel();
+      const waited = await fifth;
+      assert.equal(waited.status, 200, "slots must be free again once the bodies actually ended");
+      await waited.body?.cancel();
     });
 
-    it("shares eight slots across four apps and returns each slot when the reply ends, fails or is cancelled", async () => {
+    it("shares eight slots across four apps and returns each slot when the reply ends, fails or is cancelled", async (t) => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
       const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
       const deps = baseDeps({
         fetchCell: async () =>
@@ -1160,9 +1170,14 @@ describe("Exomem Cloud gateway handler", () => {
       const neighbour = await call(0, "another-tenant");
       assert.equal(neighbour.status, 200);
       await neighbour.body!.cancel();
-      const ninth = await call(0);
+      const [ninth] = await afterFullWait(t, [call(0)]);
       assert.equal(ninth.status, 429);
-      assert.deepEqual(await ninth.json(), { error: "RATE_LIMITED" });
+      assert.equal(ninth.headers.get("retry-after"), "1");
+      assert.deepEqual(await ninth.json(), {
+        error: "RATE_LIMITED",
+        message:
+          "The memory is busy with other calls. This call did not run, so you can send it again.",
+      });
 
       streams[0].close();
       await open[0].text();
@@ -1171,11 +1186,12 @@ describe("Exomem Cloud gateway handler", () => {
       await open[2].body!.cancel();
       const replacements = await Promise.all([call(0), call(1), call(2)]);
       for (const response of replacements) assert.equal(response.status, 200);
-      assert.equal((await call(3)).status, 429);
+      assert.equal((await afterFullWait(t, [call(3)]))[0].status, 429);
       for (const response of [...open.slice(3), ...replacements]) await response.body!.cancel();
     });
 
-    it("counts every shared route against the same customer and keeps each route's rate limit", async () => {
+    it("counts every shared route against the same customer and keeps each route's rate limit", async (t) => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
       const deps = baseDeps({ fetchCell: async () => new Response(new ReadableStream()) });
       const open = await Promise.all(
         Array.from({ length: 8 }, (_, i) =>
@@ -1211,7 +1227,7 @@ describe("Exomem Cloud gateway handler", () => {
           authorization: `Bearer exomem-cloud-upload:v1:${Buffer.from(capsule, "ascii").toString("hex")}:${"ab".repeat(32)}`,
         },
       });
-      const replies = await Promise.all([
+      const replies = await afterFullWait(t, [
         handleCloudDiscoveryRequest(get(".well-known/exomem-cell"), otherApp),
         handleCloudDownloadRequest(get("download?path=example.txt"), otherApp),
         handleCloudImportRecipientRequest(
@@ -1220,16 +1236,18 @@ describe("Exomem Cloud gateway handler", () => {
         ),
         handleCloudUploadRequest(upload, otherApp),
       ]);
-      for (const response of replies) assert.equal(response.status, 429);
+      for (const response of replies) {
+        assert.equal(response.status, 429);
+        assert.equal(response.headers.get("retry-after"), "1");
+      }
       const app = `${EXAMPLE_LOGIN.tenantId}:${EXAMPLE_LOGIN.clientId}`;
       // The import recipient's rate counts per customer.
       assert.deepEqual(keys.sort(), [EXAMPLE_LOGIN.tenantId, app, app, app]);
       for (const response of open) await response.body!.cancel();
     });
 
-    it("returns the customer slot during a hold and checks it again before retrying", async () => {
+    it("returns the customer slot during a hold and waits for one again before retrying", async () => {
       const cell = await startStandInCell({ kind: "ok", chunks: [] });
-      const left = Promise.withResolvers<void>();
       let attempts = 0;
       const deps = baseDeps({ fetchCell: async () => new Response(new ReadableStream()) });
       const call = (index: number) =>
@@ -1240,19 +1258,25 @@ describe("Exomem Cloud gateway handler", () => {
       try {
         const held = handleCloudMcpRequest(postRequest({ bearer: CLIENT_BEARER, body: "{}" }), {
           ...deps,
-          upstream: testUpstream({ EXOMEM_CLOUD_HOLD_BUDGET_SECONDS: "10" }),
+          upstream: testUpstream({
+            EXOMEM_CLOUD_HOLD_BUDGET_SECONDS: "10",
+            EXOMEM_CLOUD_HOLD_INTERVAL_MS: "500",
+          }),
           cellOrigin: () => `http://127.0.0.1:${cell.port}`,
-          serverSlot: { release: left.resolve, take: () => true },
           fetchCell: async () => {
             if (++attempts > 1) return new Response("ok");
             throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
           },
         });
-        await left.promise;
+        while (attempts < 1) await new Promise((next) => setTimeout(next, 5));
         const open = await Promise.all(Array.from({ length: 8 }, (_, i) => call(i)));
         for (const response of open) assert.equal(response.status, 200);
-        assert.equal((await held).status, 429);
+        while (cloudCallCounts().waited < 1) await new Promise((next) => setTimeout(next, 5));
+        assert.equal(attempts, 1, "the held call waits while its customer's slots are taken");
         for (const response of open) await response.body!.cancel();
+        const answer = await held;
+        assert.equal(answer.status, 200);
+        assert.equal(await answer.text(), "ok");
         const next = await call(0);
         assert.equal(next.status, 200);
         await next.body!.cancel();
@@ -1894,7 +1918,7 @@ describe("Cloud artifact fetch authority", () => {
     assert.equal(grant, null);
   });
 
-  it("does nothing more for a caller who left, and gives the slot back at once", async () => {
+  it("does nothing more for a caller who left, and keeps the slot until its lookup has ended", async () => {
     const caller = () => {
       const left = new AbortController();
       const sent = new Request(postRequest({ bearer: CLIENT_BEARER, body: "{}" }), {
@@ -1940,13 +1964,19 @@ describe("Cloud artifact fetch authority", () => {
       await waiting.promise;
       left.abort();
     }
-    const next = await handleCloudMcpRequest(
+    const next = handleCloudMcpRequest(
       postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
       baseDeps({ fetchCell: async () => new Response("served") })
     );
-    assert.equal(await next.text(), "served");
+    while (cloudCallCounts().waited < 1) await new Promise((turn) => setImmediate(turn));
     notice.resolve(null);
-    for (const pending of pendings) assert.equal((await pending).status, 408);
+    for (const pending of pendings) {
+      const answer = await pending;
+      assert.equal(answer.status, 408);
+      // The server drops the answer of a caller who left, and the slot returns with it.
+      await answer.body!.cancel();
+    }
+    assert.equal(await (await next).text(), "served");
   });
 
   it("passes a slow request through once without losing its outstanding read", async (context) => {

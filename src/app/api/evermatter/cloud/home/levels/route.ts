@@ -5,3 +5,5 @@ export { GET, PUT } from "@/app/api/exomem/cloud/home/levels/route";
 // Next.js reads segment config from this file's own source, so it is declared here, not re-exported.
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// A change reads the levels, sets one and may read them again: three calls of HOME_CALL_MS.
+export const maxDuration = 60;
