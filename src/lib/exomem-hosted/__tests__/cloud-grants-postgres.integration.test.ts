@@ -2271,12 +2271,12 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       success: true,
     };
     // The health pool connects with DATABASE_URL, as the runner and the gateway do.
-    async function as<T>(role: string, use: () => Promise<T>): Promise<T> {
+    async function as<T>(role: string, work: () => Promise<T>): Promise<T> {
       const previous = process.env.DATABASE_URL;
       await closeHealthProofPool();
       process.env.DATABASE_URL = roleUrl(databaseUrl!, role);
       try {
-        return await use();
+        return await work();
       } finally {
         await closeHealthProofPool();
         if (previous === undefined) delete process.env.DATABASE_URL;

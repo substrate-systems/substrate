@@ -142,11 +142,11 @@ async function syntheticCell(options: Cell) {
 
 async function withCell<T>(
   options: Cell,
-  use: (cell: Awaited<ReturnType<typeof syntheticCell>>) => Promise<T>
+  check: (cell: Awaited<ReturnType<typeof syntheticCell>>) => Promise<T>
 ): Promise<T> {
   const cell = await syntheticCell(options);
   try {
-    return await use(cell);
+    return await check(cell);
   } finally {
     await cell.close();
   }
