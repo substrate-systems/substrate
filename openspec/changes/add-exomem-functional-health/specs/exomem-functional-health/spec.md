@@ -18,7 +18,7 @@ Public GET readers SHALL return 200 with `{"ok":true}` only for the latest succe
 - **THEN** the public reader returns 503 within its deadline without exposing an exception
 
 ### Requirement: Scheduled checks prove their named operation
-Protected scheduled checks SHALL prove a PostgreSQL write/read round trip for control, provider acceptance of a transactional test email, and that one dedicated synthetic memory page gives back and finds the nonce last written to it. When that nonce is 55 minutes old or older, the memory check SHALL also write a fresh one and read it back. Email evidence SHALL expire within one hour. Memory evidence SHALL describe only the checked synthetic cell and responding gateway, rather than all customer vaults.
+Protected scheduled checks SHALL prove a PostgreSQL write/read round trip for control, provider acceptance of a transactional test email, and that one dedicated synthetic memory page gives back and finds the nonce last written to it. A nonce 55 minutes old or older SHALL be replaced and read back. Email evidence SHALL expire within one hour. Memory evidence SHALL describe only the checked synthetic cell and responding gateway, not all customer vaults.
 
 #### Scenario: Email provider accepts the test send
 - **WHEN** the configured provider accepts the synthetic email with a message identifier
