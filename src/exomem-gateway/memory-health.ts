@@ -10,7 +10,7 @@ const SEARCH = "search_memory";
 
 /**
  * How old the page's text may get before a run writes a new one. A memory never forgets, so each write adds to the cell
- * for good, while a read and a search add almost nothing. The check runs every 15 minutes; 5 minutes less than an hour
+ * for good, while a read and a search add far less. The check runs every 15 minutes; 5 minutes less than an hour
  * lets each fourth run write although runs start a few seconds early or late.
  */
 const WRITE_EVERY_MS = 55 * 60_000;

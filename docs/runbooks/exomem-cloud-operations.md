@@ -1973,7 +1973,7 @@ The gateway image includes `gateway/memory-health-runner.cjs`. Its one-shot Cron
 
 The runner reads the page with `read_page` and finds its nonce with `search_memory`. Both must return the same version of the page. When the text is 55 minutes old or older, or is not the configured text, the runner then writes a fresh nonce with `edit_note` (`replace_body`) and reads it back. The next run searches it, because a server indexes a new text shortly after it took it. The first run has no nonce to find, so only the second proves the search. At one run each 15 minutes that is one write an hour. Each write adds a version that the cell keeps for good, so do not shorten that hour to make the check more frequent.
 
-A cell that stops taking writes is therefore noticed within about an hour. The next run notices a cell that does not answer, has lost the text, or whose search lags behind.
+A cell that stops taking writes is therefore noticed within about an hour. The next run notices a cell that does not answer, has lost the text, or whose search still misses the text that an earlier run wrote.
 
 The runner records one final proof per attempt and exits nonzero on failure. Proof storage contains only the component, run identity, start time, check time and success.
 

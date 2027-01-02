@@ -39,7 +39,7 @@ Authentication prevents anonymous writes and billable sends. A false rejection c
 Bundle a Node runner beside the gateway. A dedicated CronJob supplies a synthetic cell bearer and one mutable synthetic page.
 Every 15 minutes, read the page with `read_page` and find its nonce with `search_memory`. Once an hour, then replace the text with `edit_note` and a fresh nonce, and read it back.
 Search before the write. A server indexes a new text shortly after it took it, so a search straight after the write fails now and then on a healthy cell.
-A memory keeps each earlier version, so each write adds to the cell for good; a read and a search add almost nothing. An hour is the longest that a cell that takes no writes stays unnoticed.
+A memory keeps each earlier version, so each write adds to the cell for good; a read and a search add far less. An hour is the longest that a cell that takes no writes stays unnoticed.
 Parse structured results and compare the nonce. Do not use message-text matching or create immutable source pages each run.
 Send the edit without a preview. The page names no other page, so its relation decision (`unlinked_reason`) is made once, when the page is made.
 Keep the names that the check sends in `contracts/memory-health-tools-v1.json`. The unit tests hold the check to that copy, and the weekly drift workflow holds the copy to Exomem's list of tools.
