@@ -675,7 +675,14 @@ Before any account can enrol, a release SHALL refuse an account with a factor or
 
 - **WHEN** the switch holds the tenant ID of one account
 - **THEN** that account can add its first factor and is shown the recommendation, and every other account is answered as while the switch is `off`
-- **AND** the email step shows passkey sign-in only at the trial address
+- **AND** the email step of the sign-in page, of the setup page and of an app's window shows passkey sign-in only when the page's address carries `passkey=trial`
+
+#### Scenario: A passkey of an account that is not named
+
+- **WHEN** the switch names one account, and a passkey of another account signs in on its own
+- **THEN** `/api/exomem/access/passkey/options` gives a challenge, because it cannot know the account
+- **AND** `/api/exomem/access/passkey` answers as for any refused passkey, with `FACTOR_REFUSED`, and creates no session
+- **AND** the passkey keeps working as that account's second step
 
 ## MODIFIED Requirements
 

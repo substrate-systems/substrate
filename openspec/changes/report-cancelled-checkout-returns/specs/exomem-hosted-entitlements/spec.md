@@ -29,8 +29,8 @@ Creating an Exomem checkout SHALL use server-configured active product and price
 #### Scenario: Pending checkout was canceled
 
 - **WHEN** the transaction bound to a tenant is terminally canceled before checkout resumes
-- **THEN** the control plane compare-and-clears that exact reference
-- **AND** an explicit new-checkout request may bind one replacement while an authenticated checkout return answers that the payment was cancelled, without opening Paddle.js
+- **THEN** an authenticated checkout return answers that the payment was cancelled, without opening Paddle.js, and keeps the reference
+- **AND** an explicit new-checkout request compare-and-clears that exact reference and may bind one replacement
 - **AND** the terminal return remains recoverable after the active checkout catalog, browser token, or public return origin rotates away
 - **AND** a concurrent replacement or deletion cannot be overwritten
 
@@ -44,17 +44,47 @@ Creating an Exomem checkout SHALL use server-configured active product and price
 
 ### Requirement: A checkout return reports what became of the payment
 
-The answer to a checkout return SHALL keep a made payment, a canceled transaction and an unknown payment apart. No page SHALL report a payment for a canceled or an unknown one.
+The answer to a checkout return SHALL keep a made payment, a canceled transaction and an unknown payment apart. A payment is made when Paddle reports its transaction as `paid`, `completed`, `billed` or `past_due`. Every ask about the same bound transaction SHALL get the answer that Paddle's state gives, because a return never lets go of the transaction.
 
 #### Scenario: Owner returns to a canceled payment
 
 - **WHEN** an owner returns to a first checkout or a resubscription whose transaction Paddle reports as canceled
 - **THEN** the page says that this payment was cancelled and that nothing was charged for it, and never that the owner is subscribed
 - **AND** it offers a new checkout only when the account may buy one, and starts none before the owner asks
-- **AND** a reload does not ask about the canceled transaction again
+- **AND** a reload of the return address, the back button and a second tab give the same answer, until the owner starts a new checkout
 
 #### Scenario: Returned payment is unknown
 
-- **WHEN** Paddle gives no clear state for the returned transaction, or the account's binding changed while Paddle answered
+- **WHEN** Paddle gives no clear state for the returned transaction, or the account's transaction, customer or state changed while Paddle answered
 - **THEN** the server reports neither a payment nor a cancellation
 - **AND** the page says that it could not check the checkout
+
+### Requirement: The page calls a payment made only after the server does
+
+The checkout page SHALL say that the owner is subscribed or has paid only after the server answered that the payment is made. The completion event of Paddle's form alone SHALL NOT be enough.
+
+#### Scenario: Paddle's form completes
+
+- **WHEN** Paddle's form reports that the checkout completed, and the server has not answered yet
+- **THEN** the page says that the payment is being confirmed
+
+#### Scenario: The server does not confirm
+
+- **WHEN** the server answers the confirmation with an error
+- **THEN** the page says that it could not check the payment, that Paddle may have received it and that the owner should not pay again
+- **AND** it offers to check again, and keeps asking by itself
+
+### Requirement: The pages and the checkout share one rule for who may buy
+
+The answer that tells a page whether an account may buy SHALL come from the same rule that refuses a checkout. That rule SHALL require a cell that is not deleted.
+
+#### Scenario: The unpaid place was released
+
+- **WHEN** an owner's first checkout expired, its transaction was canceled and the place was released
+- **THEN** the page says that nothing was charged and that the place is no longer held, and sends the owner to support with the support reference
+- **AND** it opens no checkout and never asks the owner to sign in again for this reason
+
+#### Scenario: The owner gets a new invitation
+
+- **WHEN** that owner accepts a new invitation
+- **THEN** the account may buy again, and a new checkout replaces the canceled one

@@ -2082,6 +2082,31 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       await signInWithPasskey(passkey.assert(options), SETTINGS_ON, browser);
     }
 
+    it("signs in by passkey alone only the account that the switch names, and keeps the passkey", async () => {
+      const { passkey } = await accountWithFactors();
+      const trial = { ...SETTINGS_ON, factorsOn: false };
+      const signIn = async () => {
+        passkey.counter += 1;
+        const options = await passkeyAuthenticationOptions({ purpose: "sign_in" }, trial);
+        return signInWithPasskey(passkey.assert(options), trial, testBrowser());
+      };
+      const sessions = () => count("SELECT count(*)::int AS n FROM exomem_sessions");
+      const before = await sessions();
+      process.env.EXOMEM_PUBLIC_BASE_URL = ORIGIN;
+      try {
+        process.env.EXOMEM_SIGN_IN_FACTORS = randomUUID();
+        // Not PASSKEY_UNKNOWN: on that answer the page tells the provider to forget the passkey.
+        await assert.rejects(signIn(), { code: "FACTOR_REFUSED", status: 401 });
+        assert.equal(await sessions(), before);
+        process.env.EXOMEM_SIGN_IN_FACTORS = TENANT;
+        assert.equal((await signIn()).tenantId, TENANT);
+        assert.equal(await sessions(), before + 1);
+      } finally {
+        delete process.env.EXOMEM_SIGN_IN_FACTORS;
+        delete process.env.EXOMEM_PUBLIC_BASE_URL;
+      }
+    });
+
     it("tells the owner once about a browser that signs in with an emailed code", async () => {
       const browser = testBrowser();
       assert.equal((await redeemEmailedCode(browser)).outcome.ok, true);

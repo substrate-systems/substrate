@@ -111,7 +111,8 @@ type Timer = { run: () => void; ms: number; cleared: boolean };
 
 async function withCheckout(
   returnedTransactionId: string | undefined,
-  check: (page: { timers: Timer[]; text: () => string }) => Promise<void>
+  check: (page: { timers: Timer[]; text: () => string }) => Promise<void>,
+  purchase = { checkoutAvailable: true, placeReleased: false }
 ) {
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
     url: `http://localhost/exomem/setup${returnedTransactionId ? `?_ptxn=${returnedTransactionId}` : ""}`,
@@ -146,6 +147,8 @@ async function withCheckout(
           onReady: () => {},
           exportOffered: true,
           returnedTransactionId,
+          purchase,
+          supportReference: "EX-1234",
         })
       )
     );
@@ -173,6 +176,12 @@ const bound = (name: string) => ({
   },
 });
 const opened = { checkoutUrl: "https://evermatter.test/checkout?_ptxn=txn_new" };
+/** The server answers with an error, as `postPrivateJson` throws it. */
+async function refuseCheck(status: number) {
+  const { HostedBrowserError } = await import("../../../lib/exomem-hosted/hosted-browser");
+  const error = Object.assign(Object.create(HostedBrowserError.prototype), { status });
+  await act(async () => answerCheck(Promise.reject(error)));
+}
 const ownPage = () => shownLink()?.getAttribute("href");
 
 it("keeps a returned payment possible when its check outlasts the deadline", () =>
@@ -260,16 +269,15 @@ it("lets the reader sign in again when their session ends after they tried again
     await act(async () => running(timers, 60_000)[0].run());
     await act(async () => shownButton("Try again").click());
     await act(async () => answerCheck({ state: "settled" }));
-    const { HostedBrowserError } = await import("../../../lib/exomem-hosted/hosted-browser");
-    const ended = Object.assign(Object.create(HostedBrowserError.prototype), { status: 401 });
-    await act(async () => answerCheck(Promise.reject(ended)));
+    await refuseCheck(401);
     assert.match(text(), /Sign in again to continue/);
     assert.notEqual(shownButton("Sign in again").getAttribute("aria-busy"), "true");
   }));
 
 it("says seconds for the payment and minutes for the start, and lets go only of the start", () =>
-  withCheckout("txn_returned", async ({ text }) => {
-    await act(async () => answerCheck({ state: "settled" }));
+  withCheckout(undefined, async ({ text }) => {
+    await act(async () => answerCheck(opened));
+    await act(async () => tellPaddleEvent(bound("checkout.completed")));
     assert.match(text(), /Confirming your payment takes a few seconds/);
     assert.doesNotMatch(text(), /close this page/);
     await act(async () => answerCheck({ state: "settled" }));
@@ -286,16 +294,16 @@ it("keeps the page open while an assistant's request waits for it", () =>
       redirectUrl: "/exomem/authorize?confirmation=waiting",
     };
     await act(async () => answerCheck(settled));
-    await act(async () => answerCheck(settled));
     assert.match(text(), /Starting your Evermatter takes a few minutes/);
     assert.doesNotMatch(text(), /close this page/);
   }));
 
 it("marks the start as the current step only once the payment is confirmed", () =>
-  withCheckout("txn_returned", async () => {
+  withCheckout(undefined, async () => {
     const steps = () => [...document.querySelectorAll("ol li")].map((step) => step.textContent);
     const current = () => document.querySelector("ol .stepNow")?.closest("li")?.textContent;
-    await act(async () => answerCheck({ state: "settled" }));
+    await act(async () => answerCheck(opened));
+    await act(async () => tellPaddleEvent(bound("checkout.completed")));
     assert.equal(current(), "Confirming your payment", steps().join(" | "));
     await act(async () => answerCheck({ state: "settled" }));
     assert.equal(current(), "Starting your Evermatter, a few minutes", steps().join(" | "));
@@ -361,7 +369,12 @@ it("shows at once that Paddle refused the payment, in Paddle's words", () =>
 
 const shownButtons = () =>
   [...document.querySelectorAll("button")].filter((button) => !button.closest("[inert]"));
-const cancelled = { success: true, state: "cancelled", checkoutAvailable: true };
+const cancelled = {
+  success: true,
+  state: "cancelled",
+  checkoutAvailable: true,
+  placeReleased: false,
+};
 function assertCancelled(text: string) {
   assert.match(text, /This payment was cancelled/);
   assert.match(text, /Nothing was charged for it\. You can start a new one\./);
@@ -373,16 +386,17 @@ function assertCancelled(text: string) {
   );
 }
 
-it("says that a returned payment was cancelled, and opens a new one from the same page", () =>
+it("says that a returned payment was cancelled, also after a reload, and opens a new one", () =>
   withCheckout("txn_returned", async ({ text }) => {
     window.sessionStorage.setItem("exomem-pending-transaction", "txn_returned");
     await act(async () => answerCheck(cancelled));
     assertCancelled(text());
-    // A reload must not ask again about a transaction that the server let go of.
-    assert.equal(window.location.search, "");
+    // A reload asks about the same payment again; it opens none by itself.
+    assert.equal(window.location.search, "?checkout_return=txn_returned");
     assert.equal(window.sessionStorage.length, 0);
 
     await act(async () => shownButtons()[0].click());
+    assert.equal(window.location.search, "");
     assert.deepEqual(checksAsked, [
       { tenantId: "tenant-1", transactionId: "txn_returned" },
       { tenantId: "tenant-1" },
@@ -411,7 +425,45 @@ it("offers no new payment to an account that cannot buy one", () =>
     );
   }));
 
-it("says that this page's own payment was cancelled, asking once for one click", () =>
+const buttonLabels = () => shownButtons().map((button) => button.textContent);
+
+it("sends an owner whose unpaid place was released to support, and never to sign in again", async () => {
+  const released = { checkoutAvailable: false, placeReleased: true };
+  await withCheckout("txn_returned", async ({ text }) => {
+    await act(async () => answerCheck({ ...cancelled, ...released }));
+    assert.match(text(), /This payment was cancelled/);
+    assert.match(text(), /Nothing was charged for it\. Your place is no longer held\./);
+    assert.match(text(), /write to support and quote EX-1234/);
+    assert.doesNotMatch(text(), /start a new one|Sign in again/);
+    assert.deepEqual(buttonLabels(), ["Contact support"]);
+  });
+  // The same owner opens the setup page again without the payment's address.
+  await withCheckout(
+    undefined,
+    async ({ timers, text }) => {
+      assert.match(text(), /Your place is no longer held/);
+      assert.match(text(), /Nothing was charged\. To subscribe, write to support/);
+      assert.doesNotMatch(text(), /Sign in again/);
+      assert.deepEqual(buttonLabels(), ["Contact support"]);
+      assert.deepEqual(checksAsked, [], "no checkout is asked for");
+      assert.equal(running(timers).length, 0);
+    },
+    released
+  );
+});
+
+it("claims nothing about a payment to another account that may not buy", () =>
+  withCheckout(
+    undefined,
+    async ({ text }) => {
+      assert.match(text(), /We can’t open a payment for this account/);
+      assert.doesNotMatch(text(), /charged|cancelled|Sign in again/);
+      assert.deepEqual(buttonLabels(), ["Contact support"]);
+    },
+    { checkoutAvailable: false, placeReleased: false }
+  ));
+
+it("says that this page's own payment was cancelled, also when one click asks twice", () =>
   withCheckout(undefined, async ({ timers, text }) => {
     await act(async () => answerCheck(opened));
     await act(async () => running(timers, 10_000)[0].run());
@@ -423,7 +475,7 @@ it("says that this page's own payment was cancelled, asking once for one click",
         .find((button) => button.textContent === "Try again")!
         .click();
     });
-    assert.equal(checksAsked.length, 2);
+    assert.equal(checksAsked.length, 3);
     await act(async () => answerCheck(cancelled));
     assertCancelled(text());
     assert.equal(running(timers, 5_000).length, 0, "and no reload takes the words away");
@@ -431,13 +483,46 @@ it("says that this page's own payment was cancelled, asking once for one click",
     assertCancelled(text());
   }));
 
-it("takes back a payment shown as paid when the server says it was cancelled", () =>
+const notPaidYet = /subscribed|Paid|cancelled/;
+
+it("says that the payment is being confirmed until our server has it", () =>
   withCheckout(undefined, async ({ text }) => {
     await act(async () => answerCheck(opened));
     await act(async () => tellPaddleEvent(bound("checkout.completed")));
+    assert.match(text(), /Confirming your payment/);
+    assert.doesNotMatch(text(), notPaidYet);
+    await act(async () => answerCheck({ state: "settled" }));
     assert.match(text(), /You’re subscribed/);
+  }));
+
+it("says that the payment was cancelled when the server says so after Paddle's form completed", () =>
+  withCheckout(undefined, async ({ text }) => {
+    await act(async () => answerCheck(opened));
+    await act(async () => tellPaddleEvent(bound("checkout.completed")));
     await act(async () => answerCheck(cancelled));
     assertCancelled(text());
+  }));
+
+it("offers to check again while the server fails to confirm, and claims nothing", () =>
+  withCheckout(undefined, async ({ text }) => {
+    await act(async () => answerCheck(opened));
+    await act(async () => tellPaddleEvent(bound("checkout.completed")));
+    for (const status of [503, 409]) {
+      await refuseCheck(status);
+      assert.match(text(), /We couldn’t check your payment just now/);
+      assert.match(text(), /don’t pay again/);
+      assert.doesNotMatch(text(), notPaidYet);
+      const asked = checksAsked.length;
+      await act(async () =>
+        shownButtons()
+          .find((button) => button.textContent === "Check again")!
+          .click()
+      );
+      assert.equal(checksAsked.length, asked + 1);
+    }
+    await act(async () => answerCheck({ state: "settled" }));
+    assert.match(text(), /You’re subscribed/);
+    assert.doesNotMatch(text(), /Check again/);
   }));
 
 it("reads an answer that it does not know as neither paid nor cancelled", () =>

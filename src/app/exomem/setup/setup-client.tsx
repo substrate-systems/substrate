@@ -75,6 +75,8 @@ export type SetupFacts = {
   exportOffered: boolean;
   /** Whether checkout can start now, as Home's billing summary says (a resubscription here). */
   checkoutAvailable: boolean;
+  /** The unpaid place was released, so checkout can start only after a new invitation. */
+  placeReleased: boolean;
   /** A returning paid account resumes setup without another checkout. */
   paidPlan?: boolean;
   returnedTransactionId?: string;
@@ -319,6 +321,8 @@ export default function SetupClient({
         tenantId={facts.tenantId}
         inviter={inviter}
         exportOffered={facts.exportOffered}
+        purchase={facts}
+        supportReference={facts.supportReference}
         paidOnArrival={current === "preparing" && !facts.returnedTransactionId}
         returnedTransactionId={returnHandled ? undefined : facts.returnedTransactionId}
         onReady={() => {

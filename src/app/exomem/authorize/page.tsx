@@ -37,6 +37,7 @@ const NOT_SIGNED_IN: AccountFacts = {
   supportReference: unknown("not_signed_in"),
   friendOffer: null,
   checkoutAvailable: false,
+  placeReleased: false,
 };
 
 // The consent view does not carry these yet (its fields say `not_computed`); the
@@ -58,6 +59,7 @@ async function accountFacts(sessionCookie: string | undefined): Promise<AccountF
       supportReference: known(account.supportReference),
       friendOffer: account.plan.friendPrice,
       checkoutAvailable: billing.checkoutAvailable,
+      placeReleased: billing.placeReleased,
     };
   } catch {
     // A storage failure is a visible unknown, never a guessed date.
@@ -68,6 +70,7 @@ async function accountFacts(sessionCookie: string | undefined): Promise<AccountF
       supportReference: unknown("unavailable"),
       friendOffer: null,
       checkoutAvailable: false,
+      placeReleased: false,
     };
   }
 }
@@ -92,7 +95,7 @@ function requestLife(): string {
 export default async function ExomemAuthorizePage({
   searchParams,
 }: {
-  searchParams: Promise<{ confirmation?: string }>;
+  searchParams: Promise<{ confirmation?: string; passkey?: string }>;
 }) {
   const cookieStore = await cookies();
   const query = await searchParams;
@@ -128,7 +131,7 @@ export default async function ExomemAuthorizePage({
         confirmation: view.confirmation,
         nonce: view.nonce,
         reviewerEnabled: view.reviewerEnabled,
-        passkeys: passkeyAvailability(),
+        passkeys: passkeyAvailability(query.passkey === "trial"),
         connectorSettingsUrl: view.connectorSettingsUrl.value,
         account: view.signedInEmail ? await accountFacts(sessionCookie) : NOT_SIGNED_IN,
         priceId: exomemCheckoutPriceId(),

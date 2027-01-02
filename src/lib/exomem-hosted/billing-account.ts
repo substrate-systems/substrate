@@ -1,5 +1,4 @@
 import { cloudCancelledKeptUntil } from "./cloud-lifecycle";
-import { assertPrincipalOwnsCloudCell, CloudPrincipalHasNoCellError } from "./cloud-oauth";
 import {
   clearExomemCheckoutTransaction,
   executeExomemSql,
@@ -43,12 +42,17 @@ export type OwnerBillingAccount = {
   friendOffer: boolean;
   /** The owner confirmed the account's deletion, so nothing may be bought any more. */
   deleting: boolean;
+  /** The account has a Cloud cell that is not deleted. */
+  hasCell: boolean;
 };
 
 export type OwnerBillingSummary = {
   source: "complimentary" | "paddle";
   state: string;
+  /** Exactly when `startOwnerCheckout` starts one. */
   checkoutAvailable: boolean;
+  /** Only the missing cell refuses the first checkout: the unpaid place was released. */
+  placeReleased: boolean;
   portalAvailable: boolean;
 };
 
@@ -71,7 +75,8 @@ export async function loadOwnerBillingAccount(
            entitlement.source_revision,
            entitlement.manual_suspended_at IS NOT NULL AS manually_suspended,
            tenant.friend_offer_invite_id IS NOT NULL AS friend_offer,
-           (tenant.status = 'deletion_pending' OR tenant.desired_state = 'deleted') AS deleting
+           (tenant.status = 'deletion_pending' OR tenant.desired_state = 'deleted') AS deleting,
+           exomem_cloud_active_cell_id(tenant.id) IS NOT NULL AS has_cell
     FROM exomem_entitlements AS entitlement
     JOIN exomem_tenants AS tenant ON tenant.id = entitlement.tenant_id
     WHERE tenant.owner_user_id = ${userId}
@@ -103,6 +108,7 @@ export async function loadOwnerBillingAccount(
         manuallySuspended: row.manually_suspended === true,
         friendOffer: row.friend_offer === true,
         deleting: row.deleting === true,
+        hasCell: row.has_cell === true,
       }
     : null;
 }
@@ -136,10 +142,18 @@ function firstCheckoutAllowed(account: OwnerBillingAccount): boolean {
   );
 }
 
-/** A first checkout, or a resubscription; any other owner, a live subscription included, buys nothing. */
+/**
+ * Who may buy: a first checkout, or a resubscription. Any other owner, a live subscription
+ * included, buys nothing. The pages are told this same answer (`billingSummary`).
+ *
+ * Security review finding 4: a tenant without a non-deleted Cloud cell can't buy a subscription
+ * that reconcile will never have a cell to apply to. The rule is the one that token issuance
+ * enforces (`assertPrincipalOwnsCloudCell`). A fresh invitation re-admits the tenant instead
+ * (`redeemCloudInviteAtomic`: same capacity check, a new cell row); checkout never creates a cell.
+ */
 function checkoutAllowed(account: OwnerBillingAccount, now: Date): boolean {
   return (
-    account.source === "paddle" &&
+    account.hasCell &&
     !(account.transactionRef && !account.providerEnvironment) &&
     (account.customerRef ? resubscribeAllowed(account, now) : firstCheckoutAllowed(account))
   );
@@ -226,7 +240,8 @@ export function billingSummary(
   return {
     source: account.source,
     state: account.effectiveState,
-    checkoutAvailable: firstCheckoutAllowed(account) || resubscribeAllowed(account, now),
+    checkoutAvailable: checkoutAllowed(account, now),
+    placeReleased: !account.hasCell && firstCheckoutAllowed(account),
     portalAvailable:
       account.source === "paddle" &&
       Boolean(account.providerEnvironment) &&
@@ -258,7 +273,7 @@ export type ReturnedOwnerCheckoutResult =
   | { state: "open"; checkoutUrl: string }
   | { state: "settled" }
   /** Paddle cancelled the transaction, so it took no payment and never will. */
-  | { state: "cancelled"; checkoutAvailable: boolean };
+  | { state: "cancelled"; checkoutAvailable: boolean; placeReleased: boolean };
 
 async function reconcileRecoveredSubscription(input: RecoveredSubscriptionInput): Promise<void> {
   const config = loadExomemPaddleConfig();
@@ -296,16 +311,7 @@ async function recoverBoundCheckout(
     environment: account.providerEnvironment,
   });
   if (transaction.state === "open") return transaction;
-  if (transaction.state === "canceled") {
-    const cleared = await (dependencies.clearTransaction ?? clearExomemCheckoutTransaction)({
-      userId,
-      tenantId,
-      transactionId: account.transactionRef,
-      environment: account.providerEnvironment,
-    });
-    if (!cleared) throw new ExomemBillingError("EXOMEM_BILLING_STATE_CONFLICT", 409);
-    return { state: "canceled" };
-  }
+  if (transaction.state === "canceled") return { state: "canceled" };
   const recovered = await (dependencies.promoteSubscription ?? promoteExomemCheckoutSubscription)({
     userId,
     tenantId,
@@ -340,10 +346,6 @@ export async function ownerBillingSummary(
   return billingSummary(account);
 }
 
-export type CloudCheckoutGateDependencies = {
-  assertCloudCellOwnership?: (tenantId: string) => Promise<void>;
-};
-
 export type OwnerCheckoutDependencies = {
   load?: typeof loadOwnerBillingAccount;
   checkout?: typeof createExomemCheckout;
@@ -351,8 +353,7 @@ export type OwnerCheckoutDependencies = {
   recordResubscribe?: typeof recordExomemResubscribeTransaction;
   selectCheckoutPrice?: typeof selectExomemCheckoutPrice;
   now?: () => Date;
-} & CheckoutRecoveryDependencies &
-  CloudCheckoutGateDependencies;
+} & CheckoutRecoveryDependencies;
 
 /**
  * Whether an open checkout may be handed back. Its actual price and discount must match
@@ -403,19 +404,6 @@ export async function startOwnerCheckout(
   const account = await (dependencies.load ?? loadOwnerBillingAccount)(userId, tenantId);
   const now = (dependencies.now ?? (() => new Date()))();
   if (!account || !checkoutAllowed(account, now)) throw exomemErrors.entitlementDenied();
-  // Security review finding 4: checkout is refused while this tenant has no
-  // non-deleted Cloud cell row -- the same ownership guard token issuance
-  // enforces (assertPrincipalOwnsCloudCell in cloud-oauth.ts), so a tenant
-  // whose only cell was fully deleted can't buy a subscription that reconcile
-  // will never have a cell to apply to. A fresh invite re-admits the tenant
-  // instead (redeemCloudInviteAtomic: same capacity check, a new cell row) --
-  // checkout itself never creates one.
-  try {
-    await (dependencies.assertCloudCellOwnership ?? assertPrincipalOwnsCloudCell)(tenantId);
-  } catch (error) {
-    if (error instanceof CloudPrincipalHasNoCellError) throw exomemErrors.entitlementDenied();
-    throw error;
-  }
   const options: ExomemCheckoutOptions = {
     friendPrice: account.friendOffer,
     customerId: account.customerRef,
@@ -430,10 +418,17 @@ export async function startOwnerCheckout(
         if (await reusableOpenCheckout(account, recovery, dependencies, now)) {
           return { checkoutUrl: recovery.checkoutUrl, transactionId: account.transactionRef };
         }
-        await cancelAndClearFirstCheckout(account, dependencies);
+        await cancelFirstCheckout(account, dependencies);
       } else if (recovery.state !== "canceled") {
         throw new ExomemBillingError("EXOMEM_BILLING_STATE_CONFLICT", 409);
       }
+      const cleared = await (dependencies.clearTransaction ?? clearExomemCheckoutTransaction)({
+        userId,
+        tenantId,
+        transactionId: account.transactionRef,
+        environment: account.providerEnvironment!,
+      });
+      if (!cleared) throw new ExomemBillingError("EXOMEM_BILLING_STATE_CONFLICT", 409);
     }
     return await (dependencies.checkout ?? createExomemCheckout)({ userId, tenantId }, {}, options);
   } catch (error) {
@@ -442,23 +437,17 @@ export async function startOwnerCheckout(
 }
 
 /** An open first checkout without the discount the tenant is owed goes, then a new one opens. */
-async function cancelAndClearFirstCheckout(
+async function cancelFirstCheckout(
   account: OwnerBillingAccount,
   dependencies: OwnerCheckoutDependencies
 ): Promise<void> {
-  const bound = {
+  const cancelled = await (dependencies.cancelTransaction ?? cancelExomemCheckoutTransaction)({
     userId: account.userId,
     tenantId: account.tenantId,
     transactionId: account.transactionRef!,
     environment: account.providerEnvironment!,
-  };
-  const cancelled = await (dependencies.cancelTransaction ?? cancelExomemCheckoutTransaction)(
-    bound
-  );
+  });
   if (cancelled.state !== "canceled") {
-    throw new ExomemBillingError("EXOMEM_BILLING_STATE_CONFLICT", 409);
-  }
-  if (!(await (dependencies.clearTransaction ?? clearExomemCheckoutTransaction)(bound))) {
     throw new ExomemBillingError("EXOMEM_BILLING_STATE_CONFLICT", 409);
   }
 }
@@ -551,7 +540,8 @@ function recoverResubscription(
 /**
  * What became of the checkout an owner returns to. `settled` is a payment and
  * `cancelled` is none; anything Paddle does not say plainly throws, so the page
- * never reports an unknown payment as either.
+ * never reports an unknown payment as either. A cancelled transaction stays bound, so every ask
+ * gets the same answer; only the next `startOwnerCheckout` replaces it.
  */
 export async function resumeReturnedOwnerCheckout(
   userId: string,
@@ -561,7 +551,8 @@ export async function resumeReturnedOwnerCheckout(
     load?: typeof loadOwnerBillingAccount;
   } & CheckoutRecoveryDependencies = {}
 ): Promise<ReturnedOwnerCheckoutResult> {
-  const account = await (dependencies.load ?? loadOwnerBillingAccount)(userId, tenantId);
+  const load = dependencies.load ?? loadOwnerBillingAccount;
+  const account = await load(userId, tenantId);
   if (
     !account ||
     account.source !== "paddle" ||
@@ -570,10 +561,19 @@ export async function resumeReturnedOwnerCheckout(
   ) {
     throw exomemErrors.entitlementDenied();
   }
-  const cancelled = () => ({
-    state: "cancelled" as const,
-    checkoutAvailable: billingSummary(account).checkoutAvailable,
-  });
+  const cancelled = async () => {
+    // Paddle took time to answer: a payment event or another tab may have moved the account on.
+    const current = await load(userId, tenantId);
+    if (
+      current?.transactionRef !== transactionId ||
+      current.sourceState !== account.sourceState ||
+      current.customerRef !== account.customerRef
+    ) {
+      throw new ExomemBillingError("EXOMEM_BILLING_STATE_CONFLICT", 409);
+    }
+    const { checkoutAvailable, placeReleased } = billingSummary(current);
+    return { state: "cancelled" as const, checkoutAvailable, placeReleased };
+  };
   try {
     if (account.customerRef) {
       // A resubscription. Paddle's subscription event normally binds the
@@ -588,7 +588,7 @@ export async function resumeReturnedOwnerCheckout(
       if (transaction.state === "open") {
         return { state: "open", checkoutUrl: transaction.checkoutUrl };
       }
-      if (transaction.state === "canceled") return cancelled();
+      if (transaction.state === "canceled") return await cancelled();
       if (account.sourceState === "cancelled") {
         try {
           await recoverResubscription(account, transaction, dependencies);
@@ -602,7 +602,7 @@ export async function resumeReturnedOwnerCheckout(
     }
     const recovery = await recoverBoundCheckout(userId, tenantId, account, dependencies);
     if (recovery.state === "open") return { state: "open", checkoutUrl: recovery.checkoutUrl };
-    return recovery.state === "canceled" ? cancelled() : { state: "settled" };
+    return recovery.state === "canceled" ? await cancelled() : { state: "settled" };
   } catch (error) {
     throw safeBillingError(error);
   }

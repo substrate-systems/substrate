@@ -53,6 +53,8 @@ export type AccountFacts = {
   friendOffer: FriendOffer | null;
   /** Whether checkout can start now, as Home's billing summary says; false when unknown. */
   checkoutAvailable: boolean;
+  /** The unpaid place was released, so checkout can start only after a new invitation. */
+  placeReleased: boolean;
 };
 
 export type RequestApp = RequestOrigin & {
@@ -366,6 +368,8 @@ function Consent({
         tenantId={request.account.tenantId}
         inviter={inviter}
         exportOffered={request.exportOffered}
+        purchase={request.account}
+        supportReference={request.account.supportReference.value}
         onReady={() => window.location.reload()}
       />
     );
