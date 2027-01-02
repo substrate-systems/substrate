@@ -4,7 +4,7 @@
 - [x] 1.2 Keep the canceled transaction bound until the owner starts a new checkout, and read the account again before the answer. Verify in `billing-account.test.ts` and `cloud-admission-postgres.integration.test.ts`.
 - [x] 1.3 Tell the pages who may buy by the rule that `startOwnerCheckout` applies. Verify in `billing-account.test.ts` for each kind of account, and in `cloud-admission-postgres.integration.test.ts` from the seven-day expiry to a new invitation.
 - [x] 1.4 Send the answer without a destination. Verify in the checkout route's test.
-- [x] 1.5 Answer `confirming` while Paddle has the money and our records do not have the subscription, and keep the expiry, the sweep and the deletion from acting on such a payment. Verify in `paddle-billing.test.ts`, `billing-account.test.ts` and `friend-invites-postgres.integration.test.ts`.
+- [x] 1.5 Answer `confirming` while Paddle has the money and our records do not have the subscription, and keep the expiry, the sweep and the deletion from acting on a payment without a subscription. Verify in `paddle-billing.test.ts`, `billing-account.test.ts` and `friend-invites-postgres.integration.test.ts`.
 
 ## 2. Page
 

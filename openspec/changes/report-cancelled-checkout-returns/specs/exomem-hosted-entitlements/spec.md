@@ -78,7 +78,9 @@ A return SHALL NOT let go of the transaction, so every ask gets the answer that 
 
 ### Requirement: A payment that our records do not have yet is being confirmed
 
-The server SHALL answer `confirming` when Paddle reports the transaction as `paid` or `completed` without a subscription, and when the subscription of a paid resubscription cannot be stored yet. It SHALL sell that account nothing more, and no expiry or deletion SHALL act on such a payment.
+The server SHALL answer `confirming` when Paddle reports the transaction as `paid` or `completed` without a subscription. It SHALL then sell that account nothing more, and no expiry or deletion SHALL act on the payment.
+
+A return SHALL also get `confirming` when the subscription of a paid resubscription cannot be stored yet. A deletion cancels that subscription.
 
 #### Scenario: Paddle has the money and no subscription yet
 
@@ -94,8 +96,9 @@ The server SHALL answer `confirming` when Paddle reports the transaction as `pai
 
 #### Scenario: The owner asks for a new checkout
 
-- **WHEN** an owner asks for a new checkout while the bound payment is being confirmed, or while this request stores its subscription
+- **WHEN** an owner asks for a new checkout while Paddle has the bound payment without a subscription, or this request stores its subscription
 - **THEN** the server answers `confirming` with that transaction and creates none
+- **AND** when the subscription of a paid resubscription cannot be stored, it answers with an error and creates none
 
 ### Requirement: The page calls a payment made only after the server does
 
