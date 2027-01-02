@@ -1,4 +1,4 @@
-Groups 1 to 6, 9 and 10 are one implementation PR. Group 7 is the live rollout, and every
+Groups 1 to 6 and 9 to 11 are one implementation PR. Group 7 is the live rollout, and every
 step in it is the operator's. The change ships three migrations, which take the
 next free numbers: 0131 to 0133 at the time of writing. The first holds
 `schema_releases` and the guards. The second holds the log, the ticket table,
@@ -384,7 +384,11 @@ and its date.
   needs no other right and no membership in any role. The grants script gives
   it the select on the log and on the columns that the D12 checks compare
   when the merge's job runs. The catalog checks read `pg_catalog`, which
-  every role can read. Evidence: the catalog queries' outcome. Fix any
+  every role can read.
+
+  Create the daily-check role with the runbook's statements ("The read-only
+  role for daily checks"). It may also come later: the next run of the grants
+  step gives it its columns. Evidence: the catalog queries' outcome. Fix any
   failure before step 7.5.
 - [ ] 7.5 Pause operator service credential issuance until the new web release serves.
   Approve the merge of the implementation PR. The merge applies the
@@ -467,3 +471,16 @@ and its date.
   the tenant and the expiry. A factor check, a missed try, a revocation and a
   delete pass and leave the record. Every sign-in, recovery, reset, reviewer
   and deletion suite stays green.
+
+## 11. Read-only role for daily checks (D14)
+
+- [x] 11.1 In the grants script, take back every right of `substrate_observer`
+  in the schema and grant select on the columns that D14 lists, when the role
+  exists. Verify: the role reads exactly the listed columns, whatever the
+  source of the right. It holds no write right on a table, column or sequence,
+  no create right and no owner-rights function. The daily checks run as the
+  role. A whole cell row, a wrapped key, a recipient, a payload and a digest
+  are refused, and so is every write. A hand-typed grant is gone after a second
+  run. The script passes for a role that does not exist.
+- [x] 11.2 Write the runbook section: how the operator creates the role and
+  sets its password, and what the role can read.

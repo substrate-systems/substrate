@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
-import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -89,6 +89,7 @@ let appPool: Pool | undefined;
 let cellctlPool: Pool | undefined;
 let gatewayPool: Pool | undefined;
 let executorPool: Pool | undefined;
+let observerPool: Pool | undefined;
 let schema: string | undefined;
 
 function cellId(fill: string): string {
@@ -326,7 +327,8 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       for (const role of roles) await ensureRole(role);
       // The audit role reads the issuance log; the grants script gives it its reads only when it exists.
       await ensureRole("substrate_audit");
-      await adminPool.query(`GRANT USAGE ON SCHEMA "${schema}" TO ${roles.join(", ")}`);
+      await ensureRole("substrate_observer");
+      await adminPool.query(`GRANT USAGE ON SCHEMA "${schema}" TO ${roles.join(", ")}, substrate_observer`);
       // Grants must also work before any of migration 0079's columns exist.
       await applyMigrations({ databaseUrl: ownerUrl, migrationsDir: migrationRoot });
     } finally {
@@ -339,6 +341,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     cellctlPool = new Pool({ connectionString: roleUrl(databaseUrl!, "exomem_cellctl") });
     gatewayPool = new Pool({ connectionString: roleUrl(databaseUrl!, "exomem_gateway") });
     executorPool = new Pool({ connectionString: roleUrl(databaseUrl!, "exomem_executor") });
+    observerPool = new Pool({ connectionString: roleUrl(databaseUrl!, "substrate_observer") });
   });
 
   after(async () => {
@@ -346,6 +349,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     await cellctlPool?.end();
     await gatewayPool?.end();
     await executorPool?.end();
+    await observerPool?.end();
     await ownerPool?.end();
     if (schema) await adminPool!.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
     await adminPool?.end();
@@ -4210,6 +4214,154 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       audit.rows.sort((a, b) => (a.relname + a.scope).localeCompare(b.relname + b.scope)),
       expected
     );
+  });
+
+  /** Everything the observer reads. A column joins this list in the change that grants it. */
+  const OBSERVED_COLUMNS: Record<string, readonly string[]> = {
+    exomem_access_delivery_outbox: [
+      "attempts", "created_at", "expires_at", "last_error_code", "next_attempt_at", "sent_at", "state", "updated_at",
+    ],
+    exomem_cloud_capacity: ["attachments_used", "cell_slots", "node", "observed_at"],
+    exomem_cloud_cells: [
+      "cell_id", "created_at", "custody_observation", "deletion_stopped_at", "desired_image", "desired_state",
+      "filesystem_bytes", "generation", "grown_storage_gib", "hold_kind", "hold_started_at", "last_backup_at",
+      "last_error_code", "observed_at", "observed_generation", "observed_image", "observed_state", "ready",
+      "rollout_priority", "storage_gib", "updated_at", "usage_observed_at", "used_bytes",
+    ],
+    exomem_cloud_exports: [
+      "cell_id", "created_at", "error_code", "expires_at", "observed_state", "ready_at", "requested_state", "updated_at",
+    ],
+    exomem_cloud_image_changes: ["cell_id", "changed_at", "database_role", "id", "new_image", "old_image", "subject"],
+    exomem_cloud_image_history: ["image", "recorded_at", "release_tag"],
+    exomem_cloud_imports: [
+      "cell_id", "created_at", "error_code", "kind", "observed_state", "requested_state", "updated_at",
+    ],
+    exomem_cloud_rollout: ["error_code", "held_cell_id", "id", "last_good_image", "paused", "updated_at"],
+    exomem_cloud_settings: ["key", "value"],
+    exomem_email_outbox: [
+      "attempts", "created_at", "due_at", "expires_at", "kind", "last_error_code", "lease_expires_at", "not_before",
+      "send_tier", "sent_at", "state", "updated_at",
+    ],
+    exomem_health_proofs: ["checked_at", "component", "started_at", "success"],
+    exomem_hosted_alert_transitions: [
+      "active", "alert", "claimed_until", "job", "last_error_code", "notification_attempts", "notification_state",
+      "notified_at", "received_at", "suppressed",
+    ],
+    schema_migrations: ["applied_at", "version"],
+    schema_releases: ["commit_sha", "recorded_at", "status"],
+  };
+
+  /** What the observer can read, from any source: its own rights, PUBLIC's and a membership's. */
+  async function observedColumns(): Promise<Record<string, string[]>> {
+    const { rows } = await ownerPool!.query<{ relname: string; columns: string[] }>(
+      `SELECT c.relname, array_agg(a.attname::text ORDER BY a.attname) AS columns
+       FROM pg_attribute AS a JOIN pg_class AS c ON c.oid = a.attrelid
+       WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+         AND a.attnum > 0 AND NOT a.attisdropped
+         AND has_column_privilege('substrate_observer', c.oid, a.attnum, 'SELECT')
+       GROUP BY c.relname ORDER BY c.relname`
+    );
+    return Object.fromEntries(rows.map((row) => [row.relname, row.columns]));
+  }
+
+  /** Each way for the observer to write: a table or column right, a sequence, a create right, an owner-rights function. */
+  async function observerWriteRights(): Promise<string[]> {
+    const { rows } = await ownerPool!.query<{ found: string }>(
+      `SELECT c.relname || ' ' || privilege AS found
+       FROM pg_class AS c, unnest(ARRAY['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) AS privilege
+       WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+         AND has_table_privilege('substrate_observer', c.oid, privilege)
+       UNION ALL
+       SELECT c.relname || ' column ' || privilege
+       FROM pg_class AS c, unnest(ARRAY['INSERT', 'UPDATE', 'REFERENCES']) AS privilege
+       WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+         AND has_any_column_privilege('substrate_observer', c.oid, privilege)
+       UNION ALL
+       SELECT c.relname || ' ' || privilege
+       FROM pg_class AS c, unnest(ARRAY['USAGE', 'SELECT', 'UPDATE']) AS privilege
+       WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind = 'S'
+         AND has_sequence_privilege('substrate_observer', c.oid, privilege)
+       UNION ALL
+       SELECT 'schema CREATE' WHERE has_schema_privilege('substrate_observer', current_schema(), 'CREATE')
+       UNION ALL
+       SELECT proc.proname || ' EXECUTE'
+       FROM pg_proc AS proc
+       WHERE proc.pronamespace = current_schema()::regnamespace AND proc.prosecdef
+         AND has_function_privilege('substrate_observer', proc.oid, 'EXECUTE')
+       ORDER BY 1`
+    );
+    return rows.map((row) => row.found);
+  }
+
+  it("lets the observer read exactly its columns and gives it no way to write, also after hand-typed grants and a second run", async () => {
+    assert.deepEqual(await observedColumns(), OBSERVED_COLUMNS);
+    assert.deepEqual(await observerWriteRights(), []);
+
+    await ownerPool!.query(
+      `GRANT UPDATE ON exomem_tenants TO substrate_observer;
+       GRANT SELECT (recipient) ON exomem_email_outbox TO substrate_observer;
+       GRANT EXECUTE ON FUNCTION exomem_prune_issuance_log() TO substrate_observer;
+       GRANT USAGE ON SEQUENCE exomem_cloud_issuance_log_id_seq TO substrate_observer;`
+    );
+    assert.equal((await observerWriteRights()).length >= 3, true, "the hand-typed grants took effect");
+    await applyMigrations({ databaseUrl: roleUrl(databaseUrl!, "substrate_owner") });
+    assert.deepEqual(await observedColumns(), OBSERVED_COLUMNS);
+    assert.deepEqual(await observerWriteRights(), []);
+  });
+
+  it("runs the daily checks AS the observer, and refuses it secrets, addresses and every write", async () => {
+    for (const check of [
+      `SELECT cell_id, ready, observed_state, right(observed_image, 12), hold_kind, last_error_code, last_backup_at,
+              custody_observation ->> 'compliance' FROM exomem_cloud_cells ORDER BY cell_id`,
+      "SELECT key, value FROM exomem_cloud_settings",
+      "SELECT paused, error_code, held_cell_id, last_good_image FROM exomem_cloud_rollout",
+      "SELECT subject, old_image, new_image, database_role FROM exomem_cloud_image_changes ORDER BY id DESC LIMIT 50",
+      "SELECT commit_sha, status FROM schema_releases ORDER BY recorded_at DESC LIMIT 1",
+      "SELECT job, alert, active, notification_state FROM exomem_hosted_alert_transitions ORDER BY received_at DESC LIMIT 50",
+      "SELECT kind, state, last_error_code, count(*) FROM exomem_email_outbox GROUP BY kind, state, last_error_code",
+      "SELECT state, count(*), min(next_attempt_at) FROM exomem_access_delivery_outbox GROUP BY state",
+      "SELECT requested_state, observed_state, count(*) FROM exomem_cloud_exports GROUP BY 1, 2",
+      "SELECT kind, requested_state, observed_state, count(*) FROM exomem_cloud_imports GROUP BY 1, 2, 3",
+      "SELECT component, checked_at, success FROM exomem_health_proofs",
+    ]) {
+      await observerPool!.query(check);
+    }
+    const attacks = [
+      "SELECT * FROM exomem_cloud_cells",
+      "SELECT tenant_id FROM exomem_cloud_cells",
+      "SELECT backup_key_wrapped FROM exomem_cloud_cells",
+      "SELECT deletion_grant FROM exomem_cloud_cells",
+      "SELECT recipient FROM exomem_email_outbox",
+      "SELECT payload_ciphertext FROM exomem_email_outbox",
+      "SELECT dedupe_key FROM exomem_email_outbox",
+      "SELECT email FROM exomem_users",
+      "SELECT session_digest FROM exomem_sessions",
+      "SELECT access_digest FROM exomem_oauth_access_tokens",
+      "SELECT id FROM exomem_cloud_issuance_log",
+      "SELECT * FROM exomem_whats_new_digest_recipients()",
+      "SELECT exomem_prune_issuance_log()",
+      "SELECT exomem_oauth_client_partition_add(ARRAY['probe'], ARRAY[1])",
+      "CREATE TABLE observer_probe (id integer)",
+      ...Object.keys(OBSERVED_COLUMNS).map((table) => `DELETE FROM ${table}`),
+      "UPDATE exomem_cloud_cells SET desired_image = NULL",
+      "INSERT INTO exomem_cloud_settings (key, value) VALUES ('probe', '1')",
+    ];
+    for (const attack of attacks) {
+      await assert.rejects(
+        observerPool!.query(attack),
+        (error: Error & { code?: string }) => error.code === "42501",
+        attack
+      );
+    }
+  });
+
+  it("passes the grants step on a database without the observer", async () => {
+    // The suite's databases share their roles, so the script runs here for a name that no role has.
+    const script = (await readFile("scripts/exomem-cloud-grants.sql", "utf8")).replaceAll(
+      "substrate_observer",
+      `observer_${randomUUID().replaceAll("-", "")}`
+    );
+    await ownerPool!.query(script);
   });
 
   it("leaves a column added after the grants script unwritable for the web app's role, also after a second run", async () => {

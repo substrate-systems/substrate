@@ -403,7 +403,7 @@ Three tables name an image, in four columns. Each one has recording triggers tha
 
 A line holds its time by the database clock, the subject, the cell for the two cell subjects, the old image, the new image and the role that connected. An update that leaves the image as it is writes none. The release row is matched by its key, so a row that is renamed to or from `cell_image` writes a line too.
 
-**The same protection as the issuance log.** The recording function belongs to the schema owner and runs as it, with the pinned path of D5, and `PUBLIC` holds no execute right on it. The owner guard refuses every insert, update, delete and truncate by any other role, whatever rights that role holds. The web app's, the controller's and the gateway's roles hold no right on the table. The audit role reads it.
+**The same protection as the issuance log.** The recording function belongs to the schema owner and runs as it, with the pinned path of D5, and `PUBLIC` holds no execute right on it. The owner guard refuses every insert, update, delete and truncate by any other role, whatever rights that role holds. The web app's, the controller's and the gateway's roles hold no right on the table. The audit role and the observer (D14) read it.
 
 **It fails closed, and never silently.** When a line cannot be written, the image change fails in the same transaction, and the error names the record's table. The cell keeps the image that it has and keeps serving. A failed release request answers an error to the operator or to the release job, and no image setting changes. A failed report by the controller is an error in the controller's pass, and the row's observation time stops moving, which the operator view shows. The opposite choice would let the change pass without its line. That is the one event that this record exists to exclude, and nothing would show it. The cost of a wrong firing is a release that waits, and an operator who reads stale status for the cells whose image just changed, until the schema owner disables the trigger with the statement in the runbook. An update that changes no image never runs the function, so it cannot fail this way.
 
@@ -412,6 +412,28 @@ A line holds its time by the database clock, the subject, the cell for the two c
 **No lines for the past.** The migration writes no line for the images that exist when it runs. Each first change names the old image.
 
 Recording in the release route was weighed. It would miss a statement that does not pass through the route, which is the case that matters. The existing `exomem_cloud_image_history` lists the images that were released, and the web app's role can insert into it, so it is no evidence.
+
+### D14. Daily checks read the database through a role that can write nothing
+
+The daily checks read cell states, images, error codes and queue counts. No existing role fits them: a check that runs as a service role or as the schema owner can also write, and it can read more than it needs. A new role, `substrate_observer`, holds select on named columns and no other right.
+
+**What it reads.** The grants script lists the columns:
+
+- each cell's state, image, error code, hold, size, last backup time and custody observation;
+- the settings, the rollout row, the node capacity, the image history and the record of image changes;
+- the applied migrations and the schema releases;
+- the alert transitions and the health proofs;
+- state, attempts, times and error codes of the two e-mail queues, and of exports and imports.
+
+**What it does not read.** It reads no tenant or person identifier, e-mail address, network address, link, payload, wrapped key, grant or digest. The list names columns and never a whole table, so a column that a later migration adds stays closed until a reviewed change names it. A cell identifier is opaque, and the observer holds no right on a table that maps it to a person. The custody observation is one JSON value that the controller writes. It holds modes, times, volume identifiers and storage facts today. The database cannot check its keys, so a change that puts anything private into it must take it out of this list first. The same holds for a new settings key.
+
+**It can write nothing.** On every run the grants script first takes back every right that the role holds on the schema's tables, sequences and functions, and then grants the list. A hand-typed grant lasts until the next run. No owner-rights function in the schema is open to it. Some functions stay open to `PUBLIC`; they run with the caller's rights, so for this role they can write nothing.
+
+**What the grants cannot close.** PostgreSQL gives every login three things: temporary tables in its own session, notifications, and large objects that it creates itself. None of them touches the schema's data, and no code of ours reads them. The operator also sets the role's transactions to read-only by default, which stops an accidental temporary table or large object. The role can switch that setting off, so the grants are the protection and the setting is not.
+
+**Why not the audit role.** That role reads which person holds which credential, by identifier. A daily check needs none of that.
+
+A database without the role passes the grants step, as for the other roles.
 
 ## What the claim does not cover
 

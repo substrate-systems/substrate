@@ -992,9 +992,40 @@ It also says how to read the log and how download tickets use the database. The 
 `lock-cloud-identity-rows-and-record-issuance`. Its section "What the claim does not cover" lists the limits of the
 claim, and those limits belong beside every statement of it.
 
-Four database roles appear here. `substrate_owner` owns the schema and runs the migrations. `substrate_app` is the web
+Six database roles appear here. `substrate_owner` owns the schema and runs the migrations. `substrate_app` is the web
 app's role. `exomem_gateway` and `exomem_cellctl` are the gateway's and the controller's roles. `substrate_audit` reads
-the log, the record of image changes and the columns that the checks below compare.
+the log, the record of image changes and the columns that the checks below compare. `substrate_observer` reads states,
+images and error codes for the daily checks.
+
+### The read-only role for daily checks
+
+`substrate_observer` can read and can write nothing. Use it for every daily check instead of a role that can write. It
+reads:
+
+- the state, image, error code, hold, size, last backup and custody observation of each cell;
+- the settings, the rollout, the node capacity, the image history and the record of image changes;
+- the applied migrations, the schema releases, the alert transitions and the health proofs;
+- the state, attempts, times and error codes of queued e-mail, exports and imports.
+
+It reads no person, tenant, e-mail address, link, key, grant or digest. `SELECT *` on most of these tables is refused, so
+name the columns. The list is the last block of `scripts/exomem-cloud-grants.sql`.
+
+Create the role once, in `psql`, as the schema owner or another role that may create roles. `\password` asks for the
+password and sends only its hash. Store the password where the checks read their credentials.
+
+```sql
+CREATE ROLE substrate_observer LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+ALTER ROLE substrate_observer SET default_transaction_read_only = on;
+ALTER ROLE substrate_observer SET statement_timeout = '30s';
+\password substrate_observer
+```
+
+The next run of the migration job gives the role its columns. To give them now, run the `migrate-database` workflow for
+`main` with `dry_run` set to false. The role needs no membership in another role. It needs the connect right on the
+database and the usage right on the schema, which `PUBLIC` holds unless somebody revoked them.
+
+To take the access away, run `ALTER ROLE substrate_observer NOLOGIN;`. A right that somebody adds by hand in this schema
+lasts until the next run of the grants step.
 
 ### What the lock refuses
 
@@ -1251,7 +1282,7 @@ ORDER BY id DESC LIMIT 50;
 `exomem_cloud_image_changes` holds one line for each change of a cell's own image (`cell_desired`), of the image that the
 controller reports for it (`cell_observed`), of the release image (`release`) and of the last good image (`last_good`).
 Nothing deletes a line, and the web app and the controller can neither read nor write one. Read the newest lines as
-`substrate_audit`, a page at a time. For the next page, use the lowest identifier from the previous page as `before`.
+`substrate_audit` or `substrate_observer`, a page at a time. For the next page, use the lowest identifier from the previous page as `before`.
 
 ```sql
 SELECT id, changed_at, subject, cell_id, old_image, new_image, database_role

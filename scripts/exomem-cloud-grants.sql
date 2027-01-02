@@ -38,6 +38,10 @@
 --    every table in the schema from every role but the table's owner. The
 --    guards in migration 0131 hold whatever this script grants.
 --
+-- 5. substrate_observer, a read-only role for daily checks (the last block below).
+--    It gets select on named columns and nothing else: no secret, token digest,
+--    e-mail text or address.
+--
 -- Applied by the migration runner (scripts/migrate.ts) after every run --
 -- including one against a migrationsDir that never creates the Cloud
 -- tables at all, as the runner's own generic-runner tests do -- and by the
@@ -1114,5 +1118,76 @@ BEGIN
       GRANT SELECT (tenant_id, provider) ON exomem_destination_switches TO exomem_gateway;
     END IF;
   END IF;
+END
+$$;
+
+-- The observer (lock-cloud-identity-rows-and-record-issuance, D14): a login for daily checks that
+-- reads states, images, error codes and times. Every run first takes back whatever the role holds
+-- in this schema and then grants this list, so a hand-typed grant lasts until the next run. The list
+-- names columns, never a whole table, so a column that a later migration adds stays closed until a
+-- reviewed change names it. It leaves out each tenant, person, e-mail address, network address, link,
+-- payload, wrapped key, grant and digest. A database without the role, or without one of the tables
+-- or columns, passes.
+DO $$
+DECLARE
+  target_schema text := current_schema();
+  observed_table text;
+  observed_columns text[];
+  column_list text;
+  held_function regprocedure;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_observer') THEN
+    RETURN;
+  END IF;
+
+  -- A revoke on a table also takes back the rights on its columns.
+  EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM substrate_observer', target_schema);
+  EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA %I FROM substrate_observer', target_schema);
+  FOR held_function IN
+    SELECT DISTINCT routine.oid::regprocedure
+    FROM pg_proc AS routine, aclexplode(routine.proacl) AS held
+    WHERE routine.pronamespace = target_schema::regnamespace
+      AND held.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'substrate_observer')
+  LOOP
+    EXECUTE format('REVOKE ALL ON ROUTINE %s FROM substrate_observer', held_function);
+  END LOOP;
+
+  FOR observed_table, observed_columns IN
+    SELECT * FROM (VALUES
+      ('exomem_cloud_cells', ARRAY['cell_id', 'storage_gib', 'grown_storage_gib', 'rollout_priority',
+        'desired_state', 'desired_image', 'generation', 'observed_generation', 'observed_state',
+        'observed_image', 'ready', 'last_error_code', 'observed_at', 'last_backup_at', 'hold_kind',
+        'hold_started_at', 'custody_observation', 'used_bytes', 'filesystem_bytes', 'usage_observed_at',
+        'deletion_stopped_at', 'created_at', 'updated_at']),
+      ('exomem_cloud_settings', ARRAY['key', 'value']),
+      ('exomem_cloud_rollout', ARRAY['id', 'paused', 'error_code', 'held_cell_id', 'last_good_image', 'updated_at']),
+      ('exomem_cloud_capacity', ARRAY['node', 'cell_slots', 'attachments_used', 'observed_at']),
+      ('exomem_cloud_image_history', ARRAY['image', 'release_tag', 'recorded_at']),
+      ('exomem_cloud_image_changes', ARRAY['id', 'changed_at', 'subject', 'cell_id', 'old_image', 'new_image',
+        'database_role']),
+      ('schema_migrations', ARRAY['version', 'applied_at']),
+      ('schema_releases', ARRAY['commit_sha', 'status', 'recorded_at']),
+      ('exomem_health_proofs', ARRAY['component', 'started_at', 'checked_at', 'success']),
+      ('exomem_hosted_alert_transitions', ARRAY['job', 'alert', 'active', 'received_at', 'notification_state',
+        'notification_attempts', 'claimed_until', 'notified_at', 'last_error_code', 'suppressed']),
+      ('exomem_email_outbox', ARRAY['kind', 'state', 'attempts', 'not_before', 'expires_at', 'lease_expires_at',
+        'last_error_code', 'sent_at', 'created_at', 'updated_at', 'due_at', 'send_tier']),
+      ('exomem_access_delivery_outbox', ARRAY['state', 'attempts', 'next_attempt_at', 'expires_at',
+        'last_error_code', 'sent_at', 'created_at', 'updated_at']),
+      ('exomem_cloud_exports', ARRAY['cell_id', 'requested_state', 'observed_state', 'error_code', 'ready_at',
+        'expires_at', 'created_at', 'updated_at']),
+      ('exomem_cloud_imports', ARRAY['cell_id', 'kind', 'requested_state', 'observed_state', 'error_code',
+        'created_at', 'updated_at'])
+    ) AS observed(table_name, column_names)
+  LOOP
+    SELECT string_agg(quote_ident(attribute.attname), ', ' ORDER BY attribute.attnum) INTO column_list
+    FROM pg_attribute AS attribute
+    WHERE attribute.attrelid = to_regclass(format('%I.%I', target_schema, observed_table))
+      AND attribute.attnum > 0 AND NOT attribute.attisdropped
+      AND attribute.attname = ANY (observed_columns);
+    IF column_list IS NOT NULL THEN
+      EXECUTE format('GRANT SELECT (%s) ON %I TO substrate_observer', column_list, observed_table);
+    END IF;
+  END LOOP;
 END
 $$;

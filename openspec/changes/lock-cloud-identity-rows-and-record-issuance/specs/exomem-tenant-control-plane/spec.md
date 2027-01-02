@@ -47,3 +47,36 @@ An image change SHALL fail when its line cannot be written, and the error SHALL 
 - **WHEN** the record is not writable and the web app's role changes an image
 - **THEN** the statement fails with an error that names the record, and the stored image is unchanged
 - **AND** a status update that changes no image still succeeds
+
+### Requirement: A read-only role serves the daily checks
+
+The database SHALL offer a role for daily checks that holds select on named columns and no right to write. It SHALL read each cell's state, image, error code, hold and custody observation, the releases, the alert transitions, and the state and times of jobs and queues. It SHALL read no secret, digest, e-mail text, address, link, grant, person identifier or tenant identifier.
+
+#### Scenario: A daily check runs
+
+- **WHEN** the role reads cell states, images, releases, alerts and counts of queued work
+- **THEN** each query succeeds
+
+#### Scenario: The role reads a closed column
+
+- **WHEN** the role reads a whole cell row, a wrapped key, a recipient, a payload or a digest
+- **THEN** the database refuses the statement
+
+#### Scenario: The role writes
+
+- **WHEN** the role inserts, updates, deletes, creates a table in the schema, or calls a function that runs with the schema owner's rights
+- **THEN** the database refuses the statement
+
+### Requirement: The daily-check role keeps only its listed rights
+
+Each run of the grants step SHALL take back every right of the daily-check role on the schema's tables, sequences and functions that the list does not name. A column that a later migration adds SHALL stay unreadable for the role until the list names it. The grants step SHALL pass on a database without the role.
+
+#### Scenario: Somebody grants the role more by hand
+
+- **WHEN** the role was given a write right, an unlisted column or a function, and the grants step runs again
+- **THEN** the role holds exactly the listed columns
+
+#### Scenario: The role does not exist
+
+- **WHEN** the grants step runs on a database without the role
+- **THEN** it passes and grants the other roles their rights
