@@ -45,6 +45,7 @@ The gateway SHALL release slots when replies end, fail, are cancelled or cannot 
 ### Requirement: The gateway ends a query that takes too long
 
 The gateway SHALL end each query of its shared database pool after ten seconds at the latest. This limit SHALL leave the web application's queries as they are.
+The wait for a free connection of the pool comes before this and has a limit of ten seconds of its own.
 
 #### Scenario: A login lookup never ends
 
@@ -188,6 +189,15 @@ The server SHALL answer HTTP 503 with `Retry-After: 1` while it has no free plac
 
 - **WHEN** the gateway answers calls without a body and their connections close
 - **THEN** each call gives back one place in the server, and the server's limit still holds
+
+### Requirement: A request of an upload link gets its contract's answer from the server
+
+A request of an upload link SHALL get its contract's answer instead of the server's own, when the server has no free place, while it drains, and when the request waits behind an earlier reply on its connection.
+
+#### Scenario: A person sends a file while the server is full
+
+- **WHEN** the page of an upload link sends a file and the server has no free place
+- **THEN** the answer is `busy` with the contract's sentence, and the page offers the send again
 
 ### Requirement: An operator can read why the gateway refused calls
 

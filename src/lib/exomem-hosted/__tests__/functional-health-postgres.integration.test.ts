@@ -155,6 +155,33 @@ describe("functional health PostgreSQL boundary", { skip: !databaseUrl }, () => 
     await expectPublic(alarms.GET, true);
   });
 
+  it("asks the database once for requests that arrive together, and again after that", async () => {
+    const busy = async () => {
+      const { rows } = await admin.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM pg_stat_activity
+         WHERE application_name = 'exomem-functional-health' AND wait_event_type = 'Lock'`
+      );
+      return rows[0].count;
+    };
+    const lock = await scoped.connect();
+    try {
+      await lock.query("BEGIN; LOCK TABLE exomem_hosted_alert_transitions");
+      const first = alarms.GET();
+      const deadline = Date.now() + 400;
+      while (!(await busy()) && Date.now() < deadline);
+      const rest = [alarms.GET(), alarms.GET(), alarms.GET()];
+      // Another reader still gets the pool's second connection.
+      assert.equal(await store.readHealthProof("control"), null);
+      assert.equal(await busy(), 1);
+      await lock.query("COMMIT");
+      for (const response of await Promise.all([first, ...rest]))
+        assert.equal(response.status, 200);
+    } finally {
+      lock.release(true);
+    }
+    await expectAlarmSince(await alarm("server-down", true, 5));
+  });
+
   it("gives no time when alarms cannot be read or the receiver refuses them", async () => {
     await expectAlarmSince(await alarm("server-down", true, 5));
     const digest = process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256;

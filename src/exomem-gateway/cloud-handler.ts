@@ -220,7 +220,7 @@ const RELAYED_DOWNLOAD_HEADERS: ReadonlyArray<string | RenamedHeader> = [
   renamedHeader("x-exomem-size"),
 ];
 // How many downloads on a ticket, or upload session requests, one identity has open at once.
-export const MAX_IDENTITY_STREAMS = 4;
+const MAX_IDENTITY_STREAMS = 4;
 const DEFAULT_MAX_MEDIA_DOWNLOADS = 16;
 const DEFAULT_MAX_UPLOAD_SESSIONS = 16;
 const MEDIA_POOL_RETRY_AFTER_SECONDS = 30;

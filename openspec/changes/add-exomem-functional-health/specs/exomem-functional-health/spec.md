@@ -79,7 +79,7 @@ While an alarm is active or an alarm email is overdue, and the reader can tell, 
 
 The alarm reader SHALL return 503 without `since` when the database does not answer within one second or when the alarm receiver's own token digest is missing or malformed, also while an alarm is active.
 It reads only what the receiver stored. A sender that cannot deliver its reports stays unnoticed here, and the runbook SHALL say so.
-An alarm email SHALL count as overdue when it has waited for an hour, or when its last attempt failed within the last day.
+An alarm email SHALL count as overdue when it has waited for an hour, or when it was given up and its report arrived within the last day.
 
 #### Scenario: The receiver refuses alarms
 
@@ -88,5 +88,5 @@ An alarm email SHALL count as overdue when it has waited for an hour, or when it
 
 #### Scenario: An alarm email cannot be delivered
 
-- **WHEN** no alarm is active but the last attempt to send an alarm email failed an hour ago
+- **WHEN** no alarm is active but the email of a report from an hour ago was given up
 - **THEN** the reader returns 503

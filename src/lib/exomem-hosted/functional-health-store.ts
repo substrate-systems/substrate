@@ -94,9 +94,22 @@ export async function readHealthProof(component: HealthComponent): Promise<Healt
  *
  * A repeated report does not move the start of an alarm, so the time changes only when another alarm begins or ends.
  * Two alarms of a cell's deletion are left out: they are active for weeks in every deletion and ask for nothing. An
- * alarm email counts from its report once it has waited for an hour, or for a day after its last attempt failed.
+ * alarm email counts from its report: after it has waited for an hour, or during the first day when it was given up.
+ * No column holds the time of the last attempt.
+ *
+ * Anyone can ask for this, so calls that arrive while the query runs share it. It takes one of the pool's two
+ * connections at most, and leaves the other to the proofs. Nothing is kept after the query has ended.
  */
-export async function newestActiveAlarm(): Promise<Date | null> {
+export function newestActiveAlarm(): Promise<Date | null> {
+  alarmQuery ??= readNewestActiveAlarm().finally(() => {
+    alarmQuery = null;
+  });
+  return alarmQuery;
+}
+
+let alarmQuery: Promise<Date | null> | null = null;
+
+async function readNewestActiveAlarm(): Promise<Date | null> {
   return withHealthClient(async (client) => {
     const { rows } = await client.query<{ began: Date | null }>(
       `SELECT max(began) AS began

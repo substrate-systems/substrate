@@ -1,8 +1,8 @@
 /**
  * What the upload page holds, and what its own script does, run against a stubbed page. The stub
  * drives a clock of its own, so a wait of minutes takes no time and each test names the seconds of
- * every read. The cases are those of the personal server's page, whose script this page shares, and
- * the limit that this page takes from the cell's answers.
+ * every read. The cases are those of the personal server's page, and the two things in which this
+ * page differs: the limit from the cell's answers, and whose file it may call saved.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -78,13 +78,14 @@ function answer(state: string, { again, limit = LIMIT }: { again?: boolean; limi
     ...(row.fields?.includes("max_bytes") ? { max_bytes: limit } : {}),
   };
 }
-const [READY, SAVED, UNKNOWN, ARRIVING, SAVING, ENDED] = [
+const [READY, SAVED, UNKNOWN, ARRIVING, SAVING, ENDED, USED] = [
   "ready",
   "saved",
   "unknown",
   "arriving",
   "saving",
   "ended",
+  "used",
 ].map((state) => answer(state));
 
 function element(extra: object = {}) {
@@ -399,7 +400,7 @@ describe("the script of the upload page", () => {
 
     assert.deepEqual(
       page.shown,
-      [READY.text, WORDS.sending].concat([UNKNOWN, ARRIVING, SAVING, SAVED].map(({ text }) => text))
+      [READY.text, WORDS.sending].concat([UNKNOWN, ARRIVING, SAVING, USED].map(({ text }) => text))
     );
     // 2 s and 5 s after the lost answer, and the waits start again when the last byte has come.
     assert.deepEqual(page.times, [0, 0, 2, 5, 7]);
@@ -461,7 +462,43 @@ describe("the script of the upload page", () => {
       stored: { [KEY]: JSON.stringify({ token: TOKEN, sent: true }) },
     });
 
-    assert.deepEqual(page.shown, [UNKNOWN.text, SAVED.text]);
+    // It never heard the answer to its own send, so the saved file may be another tab's.
+    assert.deepEqual(page.shown, [UNKNOWN.text, USED.text]);
+    assert.deepEqual(page.store, {});
+  });
+
+  it("never calls another tab's file its own", async () => {
+    for (const met of [ARRIVING, SAVING, UNKNOWN])
+      for (const end of [SAVED, answer("held")]) {
+        const page = await open([READY, met, SAVING, end], { steps: [{ pick: PHOTO }, "send"] });
+
+        assert.deepEqual(page.shown.slice(2), [met.text, SAVING.text, USED.text]);
+        assert.equal(page.form, false);
+        assert.deepEqual(page.store, {});
+
+        // The same when the page is loaded again while it follows the link.
+        const again = await open([end], {
+          hash: "",
+          stored: { [KEY]: JSON.stringify({ token: TOKEN, sent: true }) },
+        });
+        assert.deepEqual(again.shown, [USED.text]);
+      }
+  });
+
+  it("offers the send again when the other tab's file was not saved", async () => {
+    for (const still of [answer("not_saved", { again: true }), READY]) {
+      const page = await open([READY, ARRIVING, still, SAVED], {
+        steps: [{ pick: PHOTO }, "send", "send"],
+      });
+
+      assert.deepEqual(page.shown.slice(2), [ARRIVING.text, still.text, WORDS.sending, SAVED.text]);
+      assert.equal(page.asked.filter(({ method }) => method === "POST").length, 2);
+    }
+  });
+
+  it("says in a tab that sent nothing what became of the link's file", async () => {
+    for (const end of [SAVED, answer("held")])
+      assert.deepEqual((await open([SAVING, end])).shown, [SAVING.text, end.text]);
   });
 
   it("asks at most 14 times in a minute for one send, within the limit of its link", async () => {
@@ -497,7 +534,7 @@ describe("the script of the upload page", () => {
 
     const sendEnd = TIMES.longest_send;
     assert.deepEqual(page.times, [0, 0, sendEnd + 2, sendEnd + 2 + TIMES.send_without_a_byte + 3]);
-    assert.equal(page.out, SAVED.text);
+    assert.equal(page.out, USED.text);
   });
 
   it("offers a second send after one that kept nothing", async () => {

@@ -1,7 +1,8 @@
 /**
  * The page that lets a person send one file by a link (take-a-file-by-link D6). It is the personal
- * server's page with the same script, style and headers, built from the same contract. One thing
- * differs: this page takes the size limit from the cell's answers, because one page serves every cell.
+ * server's page with the same style and headers, built from the same contract. Its script differs in
+ * two things: it takes the size limit from the cell's answers, because one page serves every cell, and
+ * after a send only the answer to that send can make it say that the file arrived.
  *
  * The page is the same bytes for every link. The token stays in the address after `#`, which no
  * request carries, and travels only in the authorization header of a send and of a status read.
@@ -14,6 +15,7 @@ import contract from "../../contracts/upload-page-v1.json";
 const SCRIPT = String.raw`
 const KEY = "evermatter-upload-page";
 const WAITING = ["arriving", "saving", "unknown"];
+const ARRIVED = ["saved", "held"];
 const NOTHING = {...PAGE.unknown, away: true};
 const get = (id) => document.getElementById(id);
 const form = get("form"), file = get("file"), picked = get("picked"), send = get("send"), copy = get("copy");
@@ -57,12 +59,15 @@ const ask = async (path, seconds, request = {}) => {
 const read = () => ask("send/status", PAGE.silent);
 
 // Shows an answer, and reads again while it may still change: soon at first, then rarely while the file arrives. Before
-// any send it waits for a server without an end, since there is no file to speak of.
-const follow = async (answer, mine) => {
+// any send it waits for a server without an end, since there is no file to speak of. 'own' is true for the answer to
+// this page's own send. A read speaks only of the link, and the file that came by it may be another tab's: a send that
+// met another one left no file. So once this tab has sent, no read makes the page say that the file arrived.
+const follow = async (answer, mine, own = false) => {
   let total = 0, since = 0, before = "", idle = false;
   while (mine === turn) {
     if (Number.isInteger(answer.max_bytes) && answer.max_bytes > 0) limit = answer.max_bytes;
     if (!WAITING.includes(answer.state)) {
+      if (sent && !own && ARRIVED.includes(answer.state)) answer = PAGE.used;
       if (answer.again !== true) forget();
       return show(answer.text, answer.again === true);
     }
@@ -80,6 +85,7 @@ const follow = async (answer, mine) => {
     total += next - since;
     since = next;
     if (mine === turn) answer = await read();
+    own = false;
   }
 };
 
@@ -134,7 +140,7 @@ form.onsubmit = async (event) => {
   keep();
   show(PAGE.words.sending);
   const answer = await ask("../upload", PAGE.longest, {method: "POST", body});
-  await follow(answer, mine);
+  await follow(answer, mine, true);
 };
 
 addEventListener("hashchange", begin);
@@ -162,9 +168,11 @@ button{border:1px solid;background:none;color:inherit;cursor:pointer}
 const { page_sentences: words, states, times_seconds: times } = contract;
 
 const [unknown] = states.unknown;
+const [used] = states.used;
 const PAGE = {
   words,
   unknown: { state: "unknown", text: unknown.text, again: unknown.again },
+  used: { state: "used", text: used.text, again: used.again },
   too_large: states.too_large[0].text,
   again: times.read_again,
   arriving: times.read_again_while_arriving,

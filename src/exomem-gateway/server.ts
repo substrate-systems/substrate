@@ -1,5 +1,6 @@
 import { Readable } from "node:stream";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { Socket } from "node:net";
 import {
   buildCloudProtectedResourceMetadata,
   cloudMediaDownloadLimit,
@@ -234,6 +235,29 @@ function limitRequestBody(
   }, milliseconds);
 }
 
+/** What still runs on a connection for a request whose body is unfinished. */
+const unfinishedBodies = new WeakMap<Socket, () => void>();
+
+/**
+ * Keeps a timer for an unfinished body only while its connection is open: a client that leaves would
+ * otherwise hold the request in memory until the timer ends. A connection has one such timer and one
+ * listener at most, because its next request proves that the body before it is complete. The function
+ * that it returns stops the timer.
+ */
+function whileConnected(socket: Socket, start: () => NodeJS.Timeout): () => void {
+  unfinishedBodies.get(socket)?.();
+  if (socket.destroyed) return () => undefined;
+  const timer = start().unref();
+  const stop = () => {
+    clearTimeout(timer);
+    socket.removeListener("close", stop);
+    if (unfinishedBodies.get(socket) === stop) unfinishedBodies.delete(socket);
+  };
+  unfinishedBodies.set(socket, stop);
+  socket.once("close", stop);
+  return stop;
+}
+
 /**
  * The limit that every request with a body has, whatever its route. It outlives the handler, because
  * an early answer leaves the body unfinished. The function that it returns lifts the limit.
@@ -247,14 +271,15 @@ function limitEveryBody(
   if (encoding === undefined && !(Number(length) > 0)) return () => undefined;
   // A handler that gives up on the body takes the socket off the request, but leaves it open.
   const { socket } = request;
-  const timer = limitRequestBody(request, response, milliseconds, () => socket.destroy());
-  timer.unref();
+  const lift = whileConnected(socket, () =>
+    limitRequestBody(request, response, milliseconds, () => socket.destroy())
+  );
   const liftWhenComplete = () => {
-    if (request.complete) clearTimeout(timer);
+    if (request.complete) lift();
   };
   request.once("close", liftWhenComplete);
   response.once("close", liftWhenComplete);
-  return () => clearTimeout(timer);
+  return lift;
 }
 
 /** What a request of an upload link's page asks for, or null for every other request. */
@@ -482,9 +507,11 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
       clearTimeout(bodyTimer);
       if (boundedDownload) response.setTimeout(0);
       if (page === "send" && !request.complete) {
-        setTimeout(() => {
-          if (!request.complete) socket.destroy();
-        }, answeredSendMs).unref();
+        whileConnected(socket, () =>
+          setTimeout(() => {
+            if (!request.complete) socket.destroy();
+          }, answeredSendMs)
+        );
       }
       leavePlace();
       if (abort) state.aborts.delete(abort);

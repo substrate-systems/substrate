@@ -27,6 +27,8 @@ const ready = {
   max_bytes: LIMIT,
 };
 const saved = { state: "saved", text: states.saved[0].text, again: false };
+const arriving = { state: "arriving", text: states.arriving[0].text, again: false };
+const used = states.used[0].text;
 const ended = { state: "ended", text: states.ended[0].text, again: false };
 const brokenOff = {
   state: "not_saved",
@@ -36,7 +38,7 @@ const brokenOff = {
 };
 
 /** One answer, or "cut": the connection breaks without one. */
-type Reply = { status: number; body: object } | "cut";
+type Reply = { status: number; body: object } | "cut" | Promise<{ status: number; body: object }>;
 
 test.use({ ...devices["Pixel 7"], viewport: { width: 390, height: 844 } });
 
@@ -56,7 +58,12 @@ class StandIn {
     const standIn = new StandIn(server, `http://127.0.0.1:${port}`);
     const left = { reads: [...answers.reads], sends: [...(answers.sends ?? [])] };
     const next = (list: Reply[]) => (list.length > 1 ? list.shift() : list[0]);
-    const reply = (answer: Reply | undefined, request: IncomingMessage, out: ServerResponse) => {
+    const reply = async (
+      later: Reply | undefined,
+      request: IncomingMessage,
+      out: ServerResponse
+    ) => {
+      const answer = await later;
       if (answer === undefined || answer === "cut") request.socket.destroy();
       else
         out
@@ -72,12 +79,12 @@ class StandIn {
         out.writeHead(200, UPLOAD_PAGE_HEADERS).end(UPLOAD_PAGE);
       } else if (route === `GET ${routes.status.path}`) {
         standIn.reads.push(authorization);
-        reply(next(left.reads), request, out);
+        await reply(next(left.reads), request, out);
       } else if (route === `POST ${routes.send.path}`) {
         const parts: Buffer[] = [];
         for await (const part of request) parts.push(part as Buffer);
         standIn.sends.push({ authorization, body: Buffer.concat(parts).toString("latin1") });
-        reply(next(left.sends), request, out);
+        await reply(next(left.sends), request, out);
       } else out.writeHead(404).end();
     });
     return standIn;
@@ -161,6 +168,90 @@ test("offers a second send after one that was cut", async ({ page }) => {
   await says(page, saved.text);
   // The page alone decides on a second send; the browser repeats none by itself.
   expect(standIn.sends).toHaveLength(2);
+});
+
+/** An answer that waits until the test gives it. */
+function held() {
+  let give = (_answer: { status: number; body: object }): void => undefined;
+  const answer = new Promise<{ status: number; body: object }>((done) => (give = done));
+  return { answer, give: (body: object, status: number) => give({ status, body }) };
+}
+
+/** Two tabs of one link: the first one's send runs when the second one sends. */
+async function sendFromTwoTabs(page: Page, reads: Reply[], sends: Reply[]) {
+  const running = held();
+  standIn = await StandIn.start({
+    reads: [{ status: 200, body: ready }, { status: 200, body: ready }, ...reads],
+    sends: [running.answer, { status: 200, body: arriving }, ...sends],
+  });
+  const second = await page.context().newPage();
+  for (const [tab, name] of [
+    [page, "first.jpg"],
+    [second, "second.jpg"],
+  ] as const) {
+    await tab.goto(standIn.link(FIRST));
+    await pick(tab, { ...PHOTO, name });
+  }
+  await sendButton(page).tap();
+  await says(page, words.sending);
+  await expect.poll(() => standIn?.sends.length).toBe(1);
+  await sendButton(second).tap();
+  await says(second, arriving.text);
+  return { second, running };
+}
+
+test("never calls the file of another tab saved as its own", async ({ page }) => {
+  const { second, running } = await sendFromTwoTabs(page, [{ status: 200, body: saved }], []);
+  const shown: string[] = [];
+  await second.exposeFunction("noted", (text: string) => shown.push(text));
+  await second.evaluate(() => {
+    const out = document.getElementById("out") as HTMLElement;
+    const { noted } = window as unknown as { noted: (text: string) => void };
+    new MutationObserver(() => noted(out.textContent ?? "")).observe(out, { childList: true });
+  });
+
+  running.give(saved, 201);
+
+  await says(page, saved.text);
+  await says(second, used);
+  await expect(sendButton(second)).toBeHidden();
+  expect(shown).not.toContain(saved.text);
+});
+
+test("offers the send again when the other tab's file was not saved", async ({ page }) => {
+  const { second, running } = await sendFromTwoTabs(
+    page,
+    [{ status: 200, body: brokenOff }],
+    [{ status: 201, body: saved }]
+  );
+  running.give(brokenOff, 400);
+
+  await says(second, brokenOff.text);
+  await sendButton(second).tap();
+
+  await says(second, saved.text);
+  expect(standIn?.sends.at(-1)?.body).toContain("second.jpg");
+});
+
+test("does not guess whose file was saved after a reload during its send", async ({ page }) => {
+  standIn = await StandIn.start({
+    reads: [
+      { status: 200, body: ready },
+      { status: 200, body: arriving },
+      { status: 200, body: saved },
+    ],
+    sends: [held().answer],
+  });
+  await page.goto(standIn.link(FIRST));
+  await pick(page, PHOTO);
+  await sendButton(page).tap();
+  await expect.poll(() => standIn?.sends.length).toBe(1);
+
+  await page.reload();
+
+  await says(page, arriving.text);
+  await says(page, used);
+  await expect(sendButton(page)).toBeHidden();
 });
 
 test("says that an ended link has ended and takes no file", async ({ page }) => {

@@ -1755,7 +1755,7 @@ Control `/healthz/alarms` holds no proof. It says whether an alarm is active, fo
 | Answer                              | Meaning                                                                                                                                                     |
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 200 `{"ok":true}`                   | No alarm is active, and no alarm email is overdue.                                                                                                            |
-| 503 `{"ok":false,"since":"<time>"}` | An alarm is active, or an alarm email waited an hour or failed within the last day. The newest began at that time; a later time than before is a new alarm. |
+| 503 `{"ok":false,"since":"<time>"}` | An alarm is active, an alarm email waited an hour, or one for a report of the last day was given up. The newest began at that time; a later time than before is a new alarm. |
 | 503 `{"ok":false}`                  | The alarms cannot be read, or the receiver's token digest is missing or malformed.                                                                          |
 
 It is public because its watcher holds no credential, and it names no alarm. Anyone who polls it learns when an alarm
@@ -1767,6 +1767,8 @@ begins and ends. Its limits:
   adds no new time.
 - The key watcher reports "ended" once per UTC day. When an alarm of that watcher ends later on the same day, it stays
   active here until the first run of the next day, and when it starts again on that day, the time does not change.
+- When the report that an alarm ended never arrives, the alarm stays active here, and the next start of that same alarm
+  does not move `since`.
 - `CELL_DELETION_PENDING` and `CELL_DELETION_HIDDEN` do not count: every deletion raises them, and they ask for nothing.
 
 This query lists what the page counts, the newest first. Its first row holds the page's `since`. A row with
