@@ -39,10 +39,12 @@
 - [ ] 4.3 Set `EXOMEM_SIGN_IN_PROOF_ADDRESSES` to contain
       `signin-test@evermatter.ai`, and `EXOMEM_SIGN_IN_PROOF_SECRET` from the
       `sign-in-proof-secret` binding; redeploy.
-- [ ] 4.4 Issue a covered operator invitation to `signin-test@evermatter.ai`
-      and redeem it from the test inbox. It takes one Cloud place.
-- [ ] 4.5 Set the repository secrets `TEST_INBOX_TOKEN` and
-      `SIGN_IN_PROOF_SECRET` from the same bindings.
+- [ ] 4.4 Sign `signin-test@evermatter.ai` in once by hand, as the runbook's
+      section "Production sign-in proof" says. Never a Covered invitation: it
+      gives a running memory that is never released.
+- [ ] 4.5 Create the GitHub environment `production-sign-in`, limited to `main`,
+      and set its secrets `TEST_INBOX_TOKEN` and `SIGN_IN_PROOF_SECRET` from the
+      same bindings.
 - [ ] 4.6 Set the repository variable `SIGN_IN_PROOF_ENABLED` to `true`.
 - [ ] 4.7 Run the workflow once; every case passes.
 

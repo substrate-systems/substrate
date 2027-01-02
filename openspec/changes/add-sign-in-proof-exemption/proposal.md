@@ -2,7 +2,7 @@
 
 A daily proof signs in to production from an automated browser: it types a test
 address, reads the emailed code from a test inbox, and checks that the code
-reaches Home. The start form's Turnstile check asks that browser for a click, so
+signs the address in. The start form's Turnstile check asks that browser for a click, so
 the form sends nothing and the proof cannot run. The proof needs a narrow,
 operator-controlled way past the bot check that keeps every other control.
 
@@ -56,8 +56,8 @@ instead of a pattern, and a secret, so knowing a test address is not enough.
 - `TEST_INBOX_TOKEN` is the bigger secret. It reads every code that the test
   address receives, so with it alone a person can ask for a code in their own
   browser and sign in to the test tenant. The test tenant therefore holds no
-  data. Each run opens one session and ends it by signing out, and spends two
-  code failures; it stores nothing in the tenant.
+  data. Each run opens one session and ends it by signing out, and spends one
+  code failure; it stores nothing in the tenant.
 - `SIGN_IN_PROOF_SECRET` alone only lets a caller skip the bot check for the
   test addresses, within their rate limits.
 - The workflow passes each secret only to the steps that read it. The proof
