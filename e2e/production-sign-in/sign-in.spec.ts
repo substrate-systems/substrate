@@ -1,7 +1,13 @@
 import { expect, test, type BrowserContext, type Cookie, type Page } from "@playwright/test";
 import { codeCopy, failureCopy, sentCopy, startCopy } from "../../src/app/exomem/_journey/copy";
 import { exemptFromBotCheck } from "./bot-check";
-import { inboxSettings, newBrowserEmails, waitForCode, waitForNewBrowserEmail } from "./inbox";
+import {
+  inboxSettings,
+  maskCode,
+  newBrowserEmails,
+  waitForCode,
+  waitForNewBrowserEmail,
+} from "./inbox";
 
 // Sign-in at the live site, as a person does it: ask for a code, read it from the email, type it.
 // What each case proves:
@@ -13,7 +19,7 @@ import { inboxSettings, newBrowserEmails, waitForCode, waitForNewBrowserEmail } 
 //   code cannot sign in again, and signing out ends the run's session on the server;
 // - the email about a new browser: it reaches the address after the sign-in.
 // The coded sign-in skips the bot check through the site's proof exemption (bot-check.ts). One run
-// sends two emails and spends two refused tries, far inside the address's limits.
+// sends two emails and spends one code failure, far inside the address's limits.
 // The test address has an account without a memory, so nothing here shows that a memory opens.
 
 /** Setup opens a payment at Paddle through this route as soon as it shows. */
@@ -95,7 +101,7 @@ test.describe.serial("sign-in with an emailed code", () => {
     const baseURL = test.info().project.use.baseURL;
     if (!baseURL) throw new Error("The proof's Playwright config sets no baseURL.");
     await exemptFromBotCheck(page, baseURL);
-    // The proof buys nothing, so it must not leave an open payment at Paddle each day.
+    // The proof buys nothing, so it must not open a payment at Paddle.
     await page.route(
       (url) => url.pathname === CHECKOUT_PATH,
       (route) => route.abort()
@@ -118,6 +124,8 @@ test.describe.serial("sign-in with an emailed code", () => {
 
   test("a wrong code is refused", async () => {
     const wrong = String((Number(code) + 1) % 1_000_000).padStart(6, "0");
+    // A failure prints what the field holds, and the right code is one less.
+    maskCode(wrong);
     await page.getByLabel(codeCopy.label).fill(wrong);
     await expect(page.getByLabel(codeCopy.label)).toHaveAccessibleDescription(codeCopy.wrong);
   });
@@ -172,6 +180,10 @@ test.describe.serial("sign-in with an emailed code", () => {
     await expect(page.getByRole("dialog", { name: "Signed out" })).toBeVisible();
     // With its old cookies back, the browser is still signed out: the server ended the session.
     await context.addCookies(signedIn);
+    // Without the session cookie any browser goes to sign-in, which would prove nothing.
+    expect((await context.cookies(setupUrl)).map((cookie) => cookie.name)).toContain(
+      "evermatter_session"
+    );
     await page.goto(setupUrl);
     await expect(page).toHaveURL(/\/sign-in\/?$/);
   });

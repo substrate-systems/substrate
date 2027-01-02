@@ -35,13 +35,26 @@ async function listMessages(): Promise<InboxMessage[]> {
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) throw new Error(`The test inbox answered ${response.status}.`);
-  return ((await response.json()) as { messages: InboxMessage[] }).messages;
+  try {
+    return ((await response.json()) as { messages: InboxMessage[] }).messages;
+  } catch {
+    // A parse error can quote the answer, which holds received mail.
+    throw new Error("The test inbox's answer could not be read.");
+  }
+}
+
+/** Keeps a code out of the public log of a GitHub run. Only six digits ever reach the command. */
+export function maskCode(code: string): void {
+  if (process.env.GITHUB_ACTIONS !== "true" || !/^\d{6}$/.test(code)) return;
+  // The runner reads a command only at the start of a line.
+  process.stdout.write(`\n::add-mask::${code}\n`);
 }
 
 /**
  * The code in the first email that the site's sender sent at or after `since`, waiting up to
  * `timeoutMs`. Mail from any other sender is ignored, and so is the email about an earlier sign-in
- * from a new browser. Any other site email without a code fails at once.
+ * from a new browser. Any other site email without a code fails at once. Anybody can send mail to the
+ * address, so no error names what a message says: a subject can carry a command for GitHub's log.
  */
 export async function waitForCode(since: Date, timeoutMs = 120_000): Promise<string> {
   const { sender } = inboxSettings();
@@ -57,10 +70,13 @@ export async function waitForCode(since: Date, timeoutMs = 120_000): Promise<str
     const message = fresh.at(-1);
     if (message) {
       const code = message.subject.split(" ")[0];
-      if (/^\d{6}$/.test(code) && message.subject === signInCodeSubject(code)) return code;
+      if (/^\d{6}$/.test(code) && message.subject === signInCodeSubject(code)) {
+        maskCode(code);
+        return code;
+      }
       throw new Error(
-        `The test address got an email without a code ("${message.subject}"): ` +
-          "it owns no Evermatter account, so it cannot sign in."
+        "The test address got an email without a code. Read its subject in the test inbox: the " +
+          "address may own no Evermatter account, or the email may be a reminder or a forgery."
       );
     }
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
