@@ -1760,7 +1760,8 @@ Home sends a fresh one-use email confirmation. Confirmation sets the tenant to
 and sets the cell row to `deleted`, which also revokes the tenant's OAuth
 grants. The Cloud deletion finish then cancels the Paddle subscription and
 scrubs the tenant in one transaction. The reconcile job retries both until they
-succeed. Deletion never removes the shared `users` row or Endstate data.
+succeed. Deletion never removes the shared `users` row or Endstate data. It
+also keeps the account's [removal cases](#removal-of-one-item).
 
 A legacy Hosted tenant without a Cloud cell row stays `deletion_pending` after
 confirmation, because no worker finishes it. Count such tenants before you rely
@@ -2348,6 +2349,48 @@ republished.
 6. Delete `releases.json`.
 
 Expected result: a second dry run prints `added_from_releases=0 added_from_live=0`.
+
+## Removal of one item
+
+An operator run in Exomem can remove one saved item from a cell for good.
+Substrate holds the record of each run and no code that uses it:
+
+- `exomem_cloud_removal_cases` has one row for each run: opaque ids, a reason
+  code, the state, the dates, and the id and time of the first backup without
+  the item. It never holds a title, a path, a text or a digest of the item's
+  content.
+- `exomem_cloud_removal_case_counter` has one row with the running number. The
+  database raises it in the same transaction as each change of a case.
+- `exomem_cloud_cells.removal_active` is the flag that a run owns the cell. A
+  change bumps `generation` and wakes cellctl, as a change of `desired_state`
+  does.
+
+Write them as `substrate_owner`. `exomem_cellctl` can only read them.
+`substrate_app` can read the flag and has no right on the two tables.
+
+A case stays when its cell or its account is deleted, because a later restore
+asks whether a backup is older than a removal. The database refuses to delete a
+case or to lower the number. End a case that was opened by mistake as
+`rolled_back`.
+
+Read the cases and the number in one `REPEATABLE READ` transaction, so that they
+belong together. When this database came back from an older backup, do the
+following in one transaction, because each loaded row already raises the number:
+
+1. Load the exported cases.
+2. Compare the number of rows with the one in the index of the export. Roll back
+   when the table has fewer.
+3. Raise the number to at least the one in the index:
+
+   ```sql
+   UPDATE exomem_cloud_removal_case_counter
+   SET running_number = greatest(running_number, <number of the index>);
+   ```
+
+When you undo migration 0129 by a revert of its code, keep its block in
+`scripts/exomem-cloud-grants.sql` as long as the two tables exist. The script
+first grants `substrate_app` every table of the schema, and that block takes the
+two back.
 
 ## Cell storage deletion
 
