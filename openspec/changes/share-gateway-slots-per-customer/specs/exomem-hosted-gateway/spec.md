@@ -4,7 +4,7 @@
 
 The shared Cloud pool SHALL allow eight calls per tenant and four per app within a tenant. It SHALL allow 16 calls per process, unless `EXOMEM_GATEWAY_MAX_INFLIGHT` names another number from 16 to 64. Each gateway process SHALL keep these limits for itself.
 A slot limit SHALL leave the rate limits as they are.
-The gateway SHALL release slots when replies end, fail or are cancelled. The slot of a caller who leaves during a lookup SHALL return when that lookup has ended.
+The gateway SHALL release slots when replies end, fail, are cancelled or cannot be sent. The slot of a caller who leaves during a lookup SHALL return when that lookup has ended.
 
 #### Scenario: Routes share a pool
 
@@ -40,7 +40,18 @@ The gateway SHALL release slots when replies end, fail or are cancelled. The slo
 
 - **WHEN** a caller leaves while a lookup runs in its slot
 - **THEN** the request keeps its slot until that lookup ends
-- **AND** the gateway starts no request to the cell after it
+- **AND** the gateway starts no request to the cell after it, unless it cannot see yet that the caller left
+
+### Requirement: The gateway ends a query that takes too long
+
+The gateway SHALL end each query of its shared database pool after ten seconds at the latest. This limit SHALL leave the web application's queries as they are.
+The wait for a free connection of the pool comes before this and has a limit of ten seconds of its own.
+
+#### Scenario: A login lookup never ends
+
+- **WHEN** the database does not answer a login lookup within ten seconds
+- **THEN** the gateway closes that connection and answers HTTP 503
+- **AND** the request gives back its slot and its place
 
 ### Requirement: A call waits for a shared slot for a short time
 
@@ -66,7 +77,7 @@ A call that gets no slot SHALL receive HTTP 429 with `RATE_LIMITED` and `Retry-A
 
 #### Scenario: A caller leaves while its call waits
 
-- **WHEN** the caller of a waiting call disconnects
+- **WHEN** the caller of a waiting call with a small body disconnects
 - **THEN** the call stops waiting at once and makes room for another
 - **AND** the cell never receives it
 
@@ -93,16 +104,39 @@ A call that gets no slot SHALL receive HTTP 429 with `RATE_LIMITED` and `Retry-A
 - **THEN** Home reports the change as made
 - **AND** Home sends a call that the gateway refused no second time
 
+### Requirement: The gateway checks again that the caller of a large call is there
+
+The gateway reads no body while a call waits. So it can see that a caller left only while the unread part of the body fits into the buffers of the connection. Before it sends a call to the cell whose body of at most 1 MiB arrives within five seconds, it SHALL read the body and check again that the caller is there.
+
+#### Scenario: A caller with a large body leaves while its call waits
+
+- **WHEN** the caller of a waiting call has sent a body of several hundred kilobytes, and at most 1 MiB, and disconnects
+- **THEN** the call can stay in the line until it has a slot or its wait ends
+- **AND** when it gets a slot, the gateway reads the body, sees that the caller left and gives the slot back
+- **AND** the cell never receives the call
+
+#### Scenario: The body goes to the cell unread
+
+- **WHEN** the caller of a waiting upload, or of a call above 1 MiB, disconnects
+- **THEN** the gateway may see this only while it sends the body to the cell, and ends its request to the cell then
+- **AND** a cell that has the complete body by then may have carried it out
+
 ### Requirement: Waiting calls start in a fair order
 
 The waiting calls of one app SHALL start in order of arrival. A freed slot SHALL go to the waiting tenant with the fewest running calls that is below its own limits, and among equals to the one whose turn is next.
-At most eight calls per tenant and 32 per process SHALL wait.
+At most eight calls per tenant SHALL wait. When 32 calls of the process wait, only a tenant with no waiting call SHALL join them, with one call. At most 64 calls of the process SHALL wait, as many as the server has places.
 
 #### Scenario: One tenant has too many calls
 
 - **WHEN** eight calls of a tenant wait and the tenant sends another
 - **THEN** the gateway refuses the new call at once with HTTP 429 and `Retry-After: 1`
 - **AND** a call from a tenant below its limits still starts while the process has a free slot
+
+#### Scenario: A few tenants fill the line
+
+- **WHEN** four tenants have eight waiting calls each and a fifth tenant with no waiting call sends one
+- **THEN** the call of the fifth tenant waits for a slot
+- **AND** a second call of the fifth tenant that finds no free slot is refused at once
 
 #### Scenario: A tenant with no running call waits
 
@@ -155,6 +189,15 @@ The server SHALL answer HTTP 503 with `Retry-After: 1` while it has no free plac
 
 - **WHEN** the gateway answers calls without a body and their connections close
 - **THEN** each call gives back one place in the server, and the server's limit still holds
+
+### Requirement: A request of an upload link gets its contract's answer from the server
+
+A request of an upload link SHALL get its contract's answer instead of the server's own, when the server has no free place, while it drains, and when the request waits behind an earlier reply on its connection.
+
+#### Scenario: A person sends a file while the server is full
+
+- **WHEN** the page of an upload link sends a file and the server has no free place
+- **THEN** the answer is `busy` with the contract's sentence, and the page offers the send again
 
 ### Requirement: An operator can read why the gateway refused calls
 

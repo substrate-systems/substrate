@@ -1,5 +1,6 @@
 import { Readable } from "node:stream";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { Socket } from "node:net";
 import {
   buildCloudProtectedResourceMetadata,
   cloudMediaDownloadLimit,
@@ -18,6 +19,7 @@ import {
   cloudCallCounts,
   cloudCallLimit,
   countCallRefusal,
+  SERVER_PLACES,
   type GatewayServerSlot,
 } from "./cloud-call-slots";
 import {
@@ -27,6 +29,17 @@ import {
   CLOUD_UPLOAD_SESSION_SENDER_PATH,
   CLOUD_UPLOAD_SESSIONS_PATH,
 } from "./cloud-origin";
+import { UPLOAD_PAGE, UPLOAD_PAGE_HEADERS, UPLOAD_PAGE_PATH } from "./cloud-upload-page";
+import {
+  UPLOAD_PAGE_STATUS_PATH,
+  uploadPageTokenIn,
+  type UploadPageRoute,
+} from "./cloud-upload-page-contract";
+import {
+  handleUploadPageRead,
+  handleUploadPageSend,
+  uploadPageNotNow,
+} from "./cloud-upload-page-routes";
 import { CLOUD_IMPORT_RECIPIENT_PATH } from "../lib/exomem/cloud-import-contract";
 import { FAVICON, FAVICON_HEADERS, FAVICON_PATH } from "./favicon";
 import {
@@ -69,6 +82,8 @@ export type GatewayServerOptions = {
   handleCloudUploadSessionCreate?: typeof handleCloudUploadSessionCreateRequest;
   handleCloudUploadSession?: typeof handleCloudUploadSessionRequest;
   handleCloudUploadSessionSender?: typeof handleCloudUploadSessionSenderRequest;
+  handleUploadPageSend?: typeof handleUploadPageSend;
+  handleUploadPageRead?: typeof handleUploadPageRead;
   handleCloudDownload?: typeof handleCloudDownloadRequest;
   handleCloudImportRecipient?: typeof handleCloudImportRecipientRequest;
   handleCloudDiscovery?: typeof handleCloudDiscoveryRequest;
@@ -76,6 +91,8 @@ export type GatewayServerOptions = {
   downloadIdleMs?: number;
   downloadTotalMs?: number;
   mcpBodyMs?: number;
+  requestBodyMs?: number;
+  answeredSendMs?: number;
 };
 
 export function validateGatewayEnvironment(
@@ -137,8 +154,14 @@ async function writeResponse(
     await response.body?.cancel().catch(() => undefined);
     return;
   }
-  target.writeHead(response.status, responseHeaders(response));
-  onHeadersWritten?.();
+  try {
+    target.writeHead(response.status, responseHeaders(response));
+    onHeadersWritten?.();
+  } catch (error) {
+    // Nobody will read this body, and its slot returns only when it ends.
+    await response.body?.cancel().catch(() => undefined);
+    throw error;
+  }
   if (!response.body) {
     target.end();
     return;
@@ -170,29 +193,35 @@ async function writeResponse(
   });
 }
 
-const UPLOAD_REQUEST_TIMEOUT_MS = 900_000;
+// Node has one limit for the whole server and answers 408 at its end, which a browser may take as a
+// reason to send the file of an upload link again. So that limit is above the hour that such a send
+// has (cloud-upload-page-routes.ts), and each other request has its own.
+const SERVER_REQUEST_TIMEOUT_MS = 3_660_000;
+// How long the connection of an answered send stays open for its answer while its body is unfinished.
+const ANSWERED_SEND_MS = 10_000;
+// Node's own 300 s would cut a 100 MiB upload slower than about 2.8 Mbit/s. The edge's read timeout
+// must be above both limits, so that the gateway's answer comes first.
+const REQUEST_BODY_TIMEOUT_MS = 900_000;
 // Ordinary MCP calls are well below the 1 MiB inspection limit. The gateway streams
 // larger bodies, and files use the upload route. At about 70 kbit/s, 1 MiB takes 120 seconds.
 const MCP_BODY_TIMEOUT_MS = 120_000;
-/**
- * Places for requests whose customer the gateway does not know yet, for all customers together. They
- * also bound the login lookups: a caller who leaves keeps its place until its lookup has ended.
- */
-const SERVER_PLACES = 64;
 
 /**
  * Answers 408 and closes the connection when the client has not finished sending its
  * request in time. The clock belongs here: only the HTTP parser knows that the whole
- * body has arrived, whatever the handler has read of it. Closing the connection fires
+ * body has arrived, whatever the handler has read of it. `whenAnswered` runs instead when an
+ * answer has gone out already. Closing the connection fires
  * the response's close event, which aborts the handler and its cell request.
  */
 function limitRequestBody(
   request: IncomingMessage,
   response: ServerResponse,
-  milliseconds: number
+  milliseconds: number,
+  whenAnswered: () => void = () => undefined
 ): NodeJS.Timeout {
   return setTimeout(() => {
-    if (request.complete || response.headersSent || response.destroyed) return;
+    if (request.complete) return;
+    if (response.headersSent || response.destroyed) return whenAnswered();
     // Node ends no body whose request is already answered, so a handler that reads it would never stop
     // and would keep its place or its slot.
     response.once("close", () => request.destroy());
@@ -204,6 +233,60 @@ function limitRequestBody(
       })
       .end(JSON.stringify({ error: "REQUEST_BODY_UNAVAILABLE" }));
   }, milliseconds);
+}
+
+/** What still runs on a connection for a request whose body is unfinished. */
+const unfinishedBodies = new WeakMap<Socket, () => void>();
+
+/**
+ * Keeps a timer for an unfinished body only while its connection is open: a client that leaves would
+ * otherwise hold the request in memory until the timer ends. A connection has one such timer and one
+ * listener at most, because its next request proves that the body before it is complete. The function
+ * that it returns stops the timer.
+ */
+function whileConnected(socket: Socket, start: () => NodeJS.Timeout): () => void {
+  unfinishedBodies.get(socket)?.();
+  if (socket.destroyed) return () => undefined;
+  const timer = start().unref();
+  const stop = () => {
+    clearTimeout(timer);
+    socket.removeListener("close", stop);
+    if (unfinishedBodies.get(socket) === stop) unfinishedBodies.delete(socket);
+  };
+  unfinishedBodies.set(socket, stop);
+  socket.once("close", stop);
+  return stop;
+}
+
+/**
+ * The limit that every request with a body has, whatever its route. It outlives the handler, because
+ * an early answer leaves the body unfinished. The function that it returns lifts the limit.
+ */
+function limitEveryBody(
+  request: IncomingMessage,
+  response: ServerResponse,
+  milliseconds: number
+): () => void {
+  const { "content-length": length, "transfer-encoding": encoding } = request.headers;
+  if (encoding === undefined && !(Number(length) > 0)) return () => undefined;
+  // A handler that gives up on the body takes the socket off the request, but leaves it open.
+  const { socket } = request;
+  const lift = whileConnected(socket, () =>
+    limitRequestBody(request, response, milliseconds, () => socket.destroy())
+  );
+  const liftWhenComplete = () => {
+    if (request.complete) lift();
+  };
+  request.once("close", liftWhenComplete);
+  response.once("close", liftWhenComplete);
+  return lift;
+}
+
+/** What a request of an upload link's page asks for, or null for every other request. */
+function uploadPageRoute(path: string, request: IncomingMessage): UploadPageRoute | null {
+  if (path === UPLOAD_PAGE_STATUS_PATH && request.method === "GET") return "read";
+  const sends = path === CLOUD_UPLOAD_PATH && request.method === "POST";
+  return sends && uploadPageTokenIn(request.headers.authorization ?? null) !== null ? "send" : null;
 }
 
 function boundedMilliseconds(value: number, name: string): number {
@@ -222,6 +305,10 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
     options.handleCloudUploadSession ?? handleCloudUploadSessionRequest;
   const handleCloudUploadSessionSender =
     options.handleCloudUploadSessionSender ?? handleCloudUploadSessionSenderRequest;
+  const pageHandlers = {
+    send: options.handleUploadPageSend ?? handleUploadPageSend,
+    read: options.handleUploadPageRead ?? handleUploadPageRead,
+  };
   const handleCloudDownload = options.handleCloudDownload ?? handleCloudDownloadRequest;
   const handleCloudImportRecipient =
     options.handleCloudImportRecipient ?? handleCloudImportRecipientRequest;
@@ -248,6 +335,11 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
     "EXOMEM_GATEWAY_DOWNLOAD_TOTAL_MS"
   );
   const mcpBodyMs = boundedMilliseconds(options.mcpBodyMs ?? MCP_BODY_TIMEOUT_MS, "mcpBodyMs");
+  const requestBodyMs = boundedMilliseconds(
+    options.requestBodyMs ?? REQUEST_BODY_TIMEOUT_MS,
+    "requestBodyMs"
+  );
+  const answeredSendMs = options.answeredSendMs ?? ANSWERED_SEND_MS;
   let inflight = 0;
   const state: GatewayServerState = { draining: false, aborts: new Set() };
   const server = createServer(async (request, response) => {
@@ -262,6 +354,9 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
     let downloadTotalTimer: NodeJS.Timeout | undefined;
     let bodyTimer: NodeJS.Timeout | undefined;
     let boundedDownload = false;
+    let page: UploadPageRoute | null = null;
+    const { socket } = request;
+    const liftBodyLimit = limitEveryBody(request, response, requestBodyMs);
     try {
       const path = new URL(request.url ?? "/", "http://gateway.invalid").pathname;
       if (path === "/healthz/canary" && request.method === "GET") {
@@ -288,6 +383,12 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
           .end(request.method === "GET" ? FAVICON : undefined);
         return;
       }
+      if (path === UPLOAD_PAGE_PATH && (request.method === "GET" || request.method === "HEAD")) {
+        response
+          .writeHead(200, UPLOAD_PAGE_HEADERS)
+          .end(request.method === "GET" ? UPLOAD_PAGE : undefined);
+        return;
+      }
       if (
         path === OPENAI_APPS_CHALLENGE_PATH &&
         (request.method === "GET" || request.method === "HEAD")
@@ -306,11 +407,15 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
         response.writeHead(200, { ...CACHE_HEADERS, "content-type": "application/json" }).end(body);
         return;
       }
+      // The token of an upload link goes a way of its own. Every answer there has the contract's form,
+      // also when the server has no place or drains, because a page shows it to a person.
+      page = cloudMcpPath ? uploadPageRoute(path, request) : null;
       // The upload and download handlers answer 404 themselves unless a cell is selected.
-      const handle =
-        cloudMcpPath &&
-        path === cloudMcpPath &&
-        ["GET", "POST", "DELETE"].includes(request.method ?? "")
+      const handle = page
+        ? pageHandlers[page]
+        : cloudMcpPath &&
+            path === cloudMcpPath &&
+            ["GET", "POST", "DELETE"].includes(request.method ?? "")
           ? handleCloudMcp
           : cloudMcpPath && path === CLOUD_UPLOAD_PATH && request.method === "POST"
             ? handleCloudUpload
@@ -339,11 +444,19 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
       // A response without a socket waits behind another reply on its connection. It would hold slots
       // that it cannot use, and Node reports neither its end nor the client's.
       if (!response.socket) {
+        if (page) {
+          await writeResponse(uploadPageNotNow(page), response);
+          return;
+        }
         response.writeHead(503, CACHE_HEADERS).end();
         return;
       }
       if (state.draining || inflight >= maxInflight) {
         if (!state.draining) countCallRefusal("places");
+        if (page) {
+          await writeResponse(uploadPageNotNow(page), response);
+          return;
+        }
         response.writeHead(503, { ...CACHE_HEADERS, "retry-after": CALL_SLOT_RETRY_AFTER }).end();
         return;
       }
@@ -363,6 +476,8 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
       }
       request.once("aborted", cancel);
       response.once("close", cancel);
+      // A send of an upload link ends itself after its own hour, and never with 408.
+      if (page === "send") liftBodyLimit();
       if (handle === handleCloudMcp && request.method === "POST") {
         bodyTimer = limitRequestBody(request, response, mcpBodyMs);
       }
@@ -380,7 +495,9 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
     } catch (error) {
       // The client has left or already has its whole answer.
       if (response.writableEnded || response.destroyed) return;
-      if (!response.headersSent)
+      if (!response.headersSent && page)
+        await writeResponse(uploadPageNotNow(page), response).catch(() => response.destroy());
+      else if (!response.headersSent)
         response
           .writeHead(error instanceof InvalidNodeRequestError ? 400 : 503, CACHE_HEADERS)
           .end();
@@ -389,13 +506,18 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
       clearTimeout(downloadTotalTimer);
       clearTimeout(bodyTimer);
       if (boundedDownload) response.setTimeout(0);
+      if (page === "send" && !request.complete) {
+        whileConnected(socket, () =>
+          setTimeout(() => {
+            if (!request.complete) socket.destroy();
+          }, answeredSendMs)
+        );
+      }
       leavePlace();
       if (abort) state.aborts.delete(abort);
     }
   });
-  // Node's 300 s default would cut a 100 MiB upload slower than about 2.8 Mbit/s.
-  // 900 s matches the read timeout the platform chart requires on the Cloud ingress.
-  server.requestTimeout = UPLOAD_REQUEST_TIMEOUT_MS;
+  server.requestTimeout = SERVER_REQUEST_TIMEOUT_MS;
   gatewayStates.set(server, state);
   return server;
 }

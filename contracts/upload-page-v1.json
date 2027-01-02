@@ -1,0 +1,263 @@
+{
+  "version": 1,
+  "token": {
+    "prefix": "evermatter-upload-page:",
+    "secret": "64 lowercase hexadecimal digits",
+    "pass": "at most 320 lowercase letters and digits; Cloud only",
+    "personal": "<prefix><secret>",
+    "cloud": "<prefix><pass>.<secret>",
+    "to_cell": "<prefix><secret>"
+  },
+  "link": "<origin of the upload's endpoint>/upload/send#<token>",
+  "pass_header": "Evermatter-Upload-Page",
+  "times_seconds": {
+    "send": 3600,
+    "read_after_send_end": 4500,
+    "pass_at_least": 8400,
+    "longest_send": 3600,
+    "send_without_a_byte": 60,
+    "read_again": [
+      2,
+      5,
+      10,
+      20,
+      40
+    ],
+    "read_again_while_arriving": 60,
+    "read_again_without_an_answer": 60
+  },
+  "sends_that_keep_nothing": 5,
+  "open_links_per_login": 16,
+  "routes": {
+    "page": {
+      "method": "GET",
+      "path": "/upload/send"
+    },
+    "send": {
+      "method": "POST",
+      "path": "/upload",
+      "fields": [
+        "filename",
+        "file"
+      ],
+      "proof_purpose": "upload",
+      "proof_field": "ticket_sha256"
+    },
+    "status": {
+      "method": "GET",
+      "path": "/upload/send/status",
+      "proof_purpose": "upload-page-status",
+      "proof_field": "ticket_sha256"
+    }
+  },
+  "answer_fields": [
+    "state",
+    "text",
+    "again",
+    "max_bytes"
+  ],
+  "limit_text": {
+    "rule": "A limit is a whole number of MB from 1,000,000 bytes, of KB from 1,000 bytes, and of bytes below that, rounded down, with a comma between thousands. 1 MB is 1,000,000 bytes and 1 KB is 1,000.",
+    "examples": {
+      "104857600": "104 MB",
+      "2500000000": "2,500 MB",
+      "999999": "999 KB",
+      "512": "512 bytes"
+    }
+  },
+  "read_http": {
+    "ended": 410,
+    "unknown_without_an_answer": 503,
+    "every_other_state": 200
+  },
+  "send_http": {
+    "send_broken_off": 400,
+    "never": [
+      408
+    ]
+  },
+  "states": {
+    "ready": [
+      {
+        "http": 200,
+        "again": true,
+        "text": "Pick the file. This link takes one file, up to {limit}.",
+        "on": [
+          "read"
+        ],
+        "fields": [
+          "max_bytes"
+        ]
+      }
+    ],
+    "arriving": [
+      {
+        "http": 200,
+        "again": false,
+        "text": "The file is on its way. Keep this page open.",
+        "on": [
+          "send",
+          "read"
+        ]
+      }
+    ],
+    "saving": [
+      {
+        "http": 200,
+        "again": false,
+        "text": "The file has arrived and is being saved.",
+        "on": [
+          "send",
+          "read"
+        ]
+      }
+    ],
+    "saved": [
+      {
+        "http": 201,
+        "again": false,
+        "text": "Saved. You can close this page.",
+        "on": [
+          "send",
+          "read"
+        ]
+      }
+    ],
+    "not_saved": [
+      {
+        "http": "the refusal's own",
+        "again": true,
+        "text": "Not saved: {reason}. You can try again here.",
+        "on": [
+          "send",
+          "read"
+        ],
+        "fields": [
+          "max_bytes"
+        ]
+      },
+      {
+        "http": "the refusal's own",
+        "again": false,
+        "text": "Not saved: {reason}. Ask the assistant for a new link.",
+        "on": [
+          "send",
+          "read"
+        ]
+      }
+    ],
+    "held": [
+      {
+        "http": 202,
+        "again": false,
+        "text": "The file arrived, but it is not saved yet. Tell the assistant.",
+        "on": [
+          "send",
+          "read"
+        ]
+      }
+    ],
+    "unknown": [
+      {
+        "http": 202,
+        "again": false,
+        "text": "Whether it was saved is not known yet. This page looks again by itself.",
+        "on": [
+          "send",
+          "read"
+        ]
+      }
+    ],
+    "used": [
+      {
+        "http": 409,
+        "again": false,
+        "text": "This link has been used. Ask the assistant whether the file was saved.",
+        "on": [
+          "send"
+        ]
+      }
+    ],
+    "ended": [
+      {
+        "http": 410,
+        "again": false,
+        "text": "This link has ended. If you already sent the file, ask the assistant whether it was saved.",
+        "on": [
+          "send",
+          "read"
+        ]
+      }
+    ],
+    "too_large": [
+      {
+        "http": 413,
+        "again": true,
+        "text": "Not saved: the file is larger than {limit}. Ask the assistant how to add a larger file.",
+        "on": [
+          "send"
+        ],
+        "fields": [
+          "max_bytes"
+        ]
+      }
+    ],
+    "busy": [
+      {
+        "http": 503,
+        "again": true,
+        "text": "Not saved: Evermatter cannot save right now. Try again here in a minute.",
+        "on": [
+          "send"
+        ],
+        "header": "Retry-After"
+      }
+    ]
+  },
+  "reasons": {
+    "send_broken_off": "the file did not arrive completely",
+    "other_file": "this is not the file that the assistant asked for",
+    "empty": "the file is empty",
+    "no_room": "there is no room for it right now",
+    "other": "Evermatter did not take this file"
+  },
+  "gateway_max_bytes": 104857600,
+  "gateway_answers": {
+    "send": {
+      "pass_or_login_ended": "ended",
+      "declared_size_above_the_gateways_limit": "too_large",
+      "before_a_byte_was_relayed": "busy",
+      "after_a_byte_was_relayed": "the cell's answer, else unknown"
+    },
+    "read": {
+      "pass_or_login_ended": "ended",
+      "no_answer_from_the_cell": "unknown"
+    }
+  },
+  "page_sentences": {
+    "whose": "If your assistant made this link, the file goes into your Evermatter memory. If someone else sent it to you, it goes into theirs: send it only if you trust them.",
+    "sensitive": "Cover any card number, security code or password before you send.",
+    "give_up": "Whether it was saved is not known yet. Ask the assistant to check.",
+    "unknown_before_send": "Evermatter can't be reached right now. This page tries again by itself.",
+    "no_token": "Open the link from the chat again.",
+    "no_picker": "If no file can be picked here, copy the link and open it in your phone's browser.",
+    "copy": "Copy link",
+    "send": "Send",
+    "pick": "Pick a file",
+    "sending": "Sending"
+  },
+  "page_rules": {
+    "another_link": "When the address gets another link, the page forgets the chosen file and what it shows of the earlier link, and starts again with a read of the new one.",
+    "stored_token": "The page keeps the token in the tab's session storage only while the link takes a file or its answer may still change. It removes the token at every answer whose again is false and whose state is not arriving, saving or unknown.",
+    "no_answer": "A read has no answer when no server is reached, when the time limit ends, when the body is not an answer of this file, and when unknown comes with an HTTP status of 500 or above. An unknown with status 200 speaks of a file that was sent, maybe by another tab.",
+    "before_a_send": "While this tab has sent no file, a read without an answer shows unknown_before_send. The page reads again at the times of read_again and after them each read_again_without_an_answer seconds, without an end. The form comes when a read answers ready.",
+    "after_a_send": "After a send, a read without an answer counts as unknown: the page shows that text, and give_up when the times of read_again are over.",
+    "large_file": "A read of an open link gives max_bytes. The page sends no larger file, and shows the text of too_large for it."
+  },
+  "page_headers": {
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff"
+  }
+}

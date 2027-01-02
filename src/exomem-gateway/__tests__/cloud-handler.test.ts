@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import { inspect } from "node:util";
 import { decodeJwt, jwtVerify, SignJWT } from "jose";
 import { deriveCloudCellBearer } from "../../lib/exomem-hosted/cloud-cell-bearer";
+import { __setExomemTransactionForTests, withExomemTransaction } from "../../lib/exomem-hosted/db";
 import {
   loadExomemCloudConfig,
   type ExomemCloudConfig,
@@ -202,6 +203,46 @@ describe("Cloud import recipient at the gateway", () => {
       clearTimeout(releaseLookup);
       pending.resolve(null);
     }
+  });
+
+  /** Starts a request whose login lookup runs in the database until `finish`. */
+  async function requestWithSlowLookup(t: TestContext, signal?: AbortSignal) {
+    const started = Promise.withResolvers<void>();
+    const lookup = Promise.withResolvers<void>();
+    __setExomemTransactionForTests(async (work) => {
+      started.resolve();
+      await lookup.promise;
+      return work(async () => ({ rows: [] }));
+    });
+    t.after(() => {
+      lookup.resolve();
+      __setExomemTransactionForTests(null);
+    });
+    let answered = false;
+    const response = handleCloudImportRecipientRequest(
+      new Request(url, { headers: { authorization }, signal }),
+      { ...dependencies, findAccessToken: () => withExomemTransaction(async () => null) }
+    ).finally(() => (answered = true));
+    await started.promise;
+    return { response, finish: lookup.resolve, answered: () => answered };
+  }
+
+  it("ends the request of a caller who left only when its database lookup has ended", async (t) => {
+    const caller = new AbortController();
+    const { response, finish, answered } = await requestWithSlowLookup(t, caller.signal);
+    caller.abort();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(answered(), false, "the server keeps the place while the lookup runs");
+    finish();
+    assert.equal((await response).status, 503);
+  });
+
+  it("answers a caller who is still there at the deadline, also while the lookup runs", async (t) => {
+    // The deadline's own timer does not keep the process alive.
+    const alive = setTimeout(() => undefined, 30_000);
+    t.after(() => clearTimeout(alive));
+    const { response } = await requestWithSlowLookup(t);
+    assert.equal((await response).status, 503);
   });
 
   it("does not use a cell service when there is no verified serving Pod", async () => {

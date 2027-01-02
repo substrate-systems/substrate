@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
-import { createServer } from "node:http";
-import { connect } from "node:net";
-import { after, before, describe, it } from "node:test";
+import { Agent, createServer, request as httpRequest } from "node:http";
+import { connect, type Socket } from "node:net";
+import { after, before, describe, it, type TestContext } from "node:test";
 import { createGatewayServer, drainGatewayServer, validateGatewayEnvironment } from "../server";
 
 async function listen(server: ReturnType<typeof createServer>): Promise<string> {
@@ -52,6 +52,111 @@ describe("standalone Exomem gateway adapter", () => {
       () => validateGatewayEnvironment({ DATABASE_URL: "postgres://gateway" }),
       /EXOMEM_CONTROL_PLANE_KEY/
     );
+  });
+
+  /** The timers of one length that a server starts, and those of them that it stopped. */
+  function timersOf(t: TestContext, milliseconds: number) {
+    const started: unknown[] = [];
+    const stopped: unknown[] = [];
+    const { setTimeout: start, clearTimeout: stop } = globalThis;
+    t.mock.method(globalThis, "setTimeout", ((...args: Parameters<typeof start>) => {
+      const timer = start(...args);
+      if (args[1] === milliseconds) started.push(timer);
+      return timer;
+    }) as typeof start);
+    t.mock.method(globalThis, "clearTimeout", ((timer: Parameters<typeof stop>[0]) => {
+      if (started.includes(timer) && !stopped.includes(timer)) stopped.push(timer);
+      stop(timer);
+    }) as typeof stop);
+    return { started, stopped };
+  }
+
+  it("keeps nothing of a request whose client left before its body was complete", async (t) => {
+    const [requestBodyMs, answeredSendMs] = [777_001, 777_002];
+    const bodies = timersOf(t, requestBodyMs);
+    const sends = timersOf(t, answeredSendMs);
+    const server = createGatewayServer({
+      requestBodyMs,
+      answeredSendMs,
+      handleUploadPageSend: async () => new Response("busy", { status: 503 }),
+    });
+    const { port } = new URL(await listen(server));
+    const leave = async (path: string, token = "") => {
+      const socket = await connectedSocket(Number(port));
+      socket.write(
+        `POST ${path} HTTP/1.1\r\nHost: gateway\r\n${token}Content-Length: 1000\r\n\r\n{`
+      );
+      await readHeaders(socket);
+      socket.destroy();
+    };
+    try {
+      await leave("/nowhere");
+      await waitFor(() => bodies.stopped.length === 1, "the end of the body's limit");
+      assert.equal(bodies.started.length, 1);
+
+      await leave("/upload", "Authorization: Bearer evermatter-upload-page:ab.cd\r\n");
+      await waitFor(() => sends.stopped.length === 1, "the end of the answered send's limit");
+      assert.equal(sends.started.length, 1);
+      assert.equal(bodies.stopped.length, 2);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  it("adds no listener to a connection with each request", async (t) => {
+    const requestBodyMs = 777_003;
+    const timers = timersOf(t, requestBodyMs);
+    const server = createGatewayServer({
+      requestBodyMs,
+      handleCloudMcp: async () => new Response("read nothing"),
+    });
+    const sockets: Socket[] = [];
+    server.on("connection", (socket) => sockets.push(socket));
+    const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+    const url = await listen(server);
+    const counts = new Set<number>();
+    try {
+      for (let index = 0; index < 40; index += 1) {
+        const path = index % 2 ? "/mcp" : "/nowhere";
+        const request = httpRequest(`${url}${path}`, { agent, method: "POST" });
+        request.end("a body");
+        const [answer] = await once(request, "response");
+        answer.resume();
+        await once(answer, "end");
+        // The agent takes the connection back after this turn.
+        await new Promise((resolve) => setImmediate(resolve));
+        counts.add(sockets[0].listenerCount("close"));
+      }
+      assert.equal(sockets.length, 1);
+      assert.equal(timers.started.length, 40);
+      await waitFor(() => timers.stopped.length === 40, "the end of every limit");
+      assert.ok(Math.max(...counts) - Math.min(...counts) <= 1, [...counts].join(", "));
+    } finally {
+      agent.destroy();
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  it("cancels a reply whose headers it cannot send, so that the reply gives its slot back", async () => {
+    let cancelled = 0;
+    const server = createGatewayServer({
+      handleCloudMcp: async () =>
+        new Response(new ReadableStream({ cancel: () => void (cancelled += 1) }), {
+          // `Headers` takes this value and Node refuses to write it.
+          headers: { "content-type": "text/\u0001" },
+        }),
+    });
+    const baseUrl = await listen(server);
+    try {
+      const response = await fetch(`${baseUrl}/mcp`, { method: "POST", body: "{}" });
+      assert.equal(response.status, 503);
+      assert.equal(cancelled, 1);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
   });
 
   it("serves probes and the Cloud MCP resource with private no-store responses", async () => {
@@ -477,9 +582,39 @@ describe("standalone Exomem gateway adapter", () => {
     });
   });
 
-  it("gives a slow 100 MiB upload the full 900 s instead of Node's 300 s default", () => {
+  it("lets Node end no request before the hour that a send of an upload link has", () => {
     const server = createGatewayServer({ handleCloudMcp: async () => new Response("unreachable") });
-    assert.equal(server.requestTimeout, 900_000);
+    assert.equal(server.requestTimeout, 3_660_000);
+  });
+
+  it("ends a slow body of every other route at the limit that they had from Node", async (t) => {
+    const received = Promise.withResolvers<void>();
+    const server = createGatewayServer({
+      requestBodyMs: 150,
+      handleCloudUpload: async (request) => {
+        received.resolve();
+        await request.arrayBuffer().catch(() => undefined);
+        return new Response("unreachable");
+      },
+    });
+    const { port } = new URL(await listen(server));
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    const unfinished = (path: string) =>
+      `POST ${path} HTTP/1.1\r\nHost: gateway\r\nContent-Length: 10\r\n\r\n{`;
+
+    const upload = await connectedSocket(Number(port));
+    upload.write(unfinished("/upload"));
+    await received.promise;
+    assert.match(await readHeaders(upload), /^HTTP\/1\.1 408 /);
+
+    // This one is answered at once, and its body still does not hold the connection for an hour.
+    const unknownPath = await connectedSocket(Number(port));
+    unknownPath.write(unfinished("/nowhere"));
+    assert.match(await readHeaders(unknownPath), /^HTTP\/1\.1 404 /);
+    if (!unknownPath.destroyed) await once(unknownPath, "close");
   });
 
   it("returns bounded bad-request output when a malformed Host reaches the adapter", async () => {

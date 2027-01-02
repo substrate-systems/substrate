@@ -29,7 +29,7 @@ grants. Never reuse a cell credential as a control-plane secret.
 | `CRON_SECRET`                                                                                                                                                                                                                                                                                                              | Vercel-only bearer for unrelated daily and weekly jobs. Never install it in the K3s scheduler.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `EXOMEM_HOSTED_SCHEDULER_SECRET`                                                                                                                                                                                                                                                                                           | Dedicated active bearer shared only by the two Exomem scheduled routes and the K3s scheduler.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `EXOMEM_HOSTED_SCHEDULER_SECRET_PREVIOUS`                                                                                                                                                                                                                                                                                  | Optional Vercel receiver-only overlap during rotation. Absent in steady state and never installed in K3s.                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `EXOMEM_HOSTED_ALERT_TOKEN_SHA256`                                                                                                                                                                                                                                                                                         | SHA-256 of the scheduler alert receiver capability for `/api/exomem/alerts/[token]`. Unset means the endpoint answers `404`. Only the digest belongs here.                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `EXOMEM_HOSTED_ALERT_TOKEN_SHA256`                                                                                                                                                                                                                                                                                         | SHA-256 of the scheduler alert receiver capability for `/api/exomem/alerts/[token]`. Unset or malformed means the endpoint answers `404` and `/healthz/alarms` answers 503. Only the digest belongs here.                                                                                                                                                                                                                                                                                                                                                                               |
 | `EXOMEM_HOSTED_ALERT_TOKEN_SHA256_PREVIOUS`                                                                                                                                                                                                                                                                                | Optional receiver-only overlap during alert capability rotation. A malformed value is ignored.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `EXOMEM_KEY_WATCHER_ALERT_TOKEN_SHA256`                                                                                                                                                                                                                                                                                    | SHA-256 of the object-store key watcher's own capability. It may report only job `b2-key-watcher`, and the scheduler capability may never report that job. Setting it enables the daily `KEY_WATCHER_STALE` check (`/api/cron/exomem-key-watcher`), which runs daily and fires when the last run is more than a day old.                                                                                                                                                                                                  |
 | `EXOMEM_KEY_WATCHER_ALERT_TOKEN_SHA256_PREVIOUS`                                                                                                                                                                                                                                                                           | Optional overlap during key-watcher capability rotation. A malformed value is ignored.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -77,6 +77,7 @@ grants. Never reuse a cell credential as a control-plane secret.
 | `EXOMEM_CLOUD_UPLOAD_ENABLED`, `EXOMEM_CLOUD_UPLOAD_CELL_IDS`                                                                                                                                                                                                                                                              | Gateway only. `true` plus a JSON array of cell IDs serves Cloud upload handoffs for exactly those cells, signed with `EXOMEM_CLOUD_ARTIFACT_SIGNING_KEY`. Each selected cell needs the matching public key; see Exomem's `cloud-upload-handoff` runbook. The ingress must route `POST /upload` to the gateway. Anything else is off, the rollback. Artifact transport alone never enables uploads.                                                                                                                                                                                      |
 | `EXOMEM_CLOUD_UPLOAD_ALL_CELLS` | Gateway only. Exactly `true`, with uploads enabled, selects every cell for upload and download handoffs; the cell ID list is not consulted but must still be a valid JSON array (the chart always renders it, `[]` when empty). Any other value is off. Set it only after the Exomem chart renders it (`cloudGateway.uploadAllCells`) and the canary has run a full upload and download. |
 | `EXOMEM_CLOUD_UPLOAD_SESSIONS_ENABLED` | Gateway only. `true` serves resumable uploads when the gateway has an artifact signing key and upload cells. Route `/upload/sessions` and its child paths to the gateway. Follow Exomem's `cloud-upload-handoff` runbook to enable sessions on each cell and to roll back. |
+| `EVERMATTER_CLOUD_UPLOAD_PAGE_PASS` | Gateway only. `all` or a JSON array of cell IDs: the cells that get a pass for upload links, which an assistant gives to a person who has a file on their phone. The cell must also be selected for uploads. Unset is off. A value that cannot be read is off too and is logged by name only (`exomem_cloud_upload_page_pass_invalid`, on the 1st, 2nd, 4th, 8th... read). Set it only when the edge routes `/upload/send` and `/upload/send/status` to the gateway. The rollback is to remove it or to set `off`: no new link is made, and a link that is out still works until it ends. A new `EXOMEM_CLOUD_ARTIFACT_SIGNING_KEY` ends every open link at once. |
 | `EXOMEM_CLOUD_SOURCE_CONNECTION_CELL_IDS`, `EXOMEM_CLOUD_SOURCE_CONNECTION_ALL_CELLS` | Web app only. Home offers to connect ListenBrainz to the people on the cells in the first, a JSON array of cell IDs, or to everyone when the second is exactly `true`. Both unset is off, the default and the rollback. A list that is not a JSON array of cell IDs is off and logs `exomem_source_connection_cells_invalid`. Home needs `EXOMEM_CLOUD_HOME_CHANNEL_ENABLED` too. Turn it on only for cells that the artifact broker serves for ListenBrainz and whose collections are in the store: leave out a vault that still keeps them as files. Off hides the form; a live connection stays live, and its owner still sees it and can end it. To stop every fetch at once, use the broker's switch. After a rollback of the web app, the older version's account deletion leaves the person's rows in `exomem_source_connections` and `exomem_destination_switches`: delete them by hand. |
 | `EXOMEM_CLOUD_SOUNDIIZ_CELL_IDS`, `EXOMEM_CLOUD_SOUNDIIZ_ALL_CELLS` | Web app and gateway, with the same value on both. They read like the two above. For the cells they name, Home offers the switch "Send playlists to Soundiiz", and the gateway signs a playlist for Soundiiz only while the person has the switch on. Both unset is off, the default and the rollback: the gateway signs no playlist and the cell says that it is not available. The gateway also needs the artifact signing key and the cell in its artifact cells. Run the grants script after migration 0127 and before you set it on the gateway: without the grant, the gateway cannot read the switch and refuses every playlist. An older gateway signs playlists without reading the switch. So put this gateway live before the artifact broker serves Soundiiz to any cell, and take Soundiiz out of the broker before you roll the gateway back. |
 | `EXOMEM_STATUS_PAGE_URL`                                                                                                                                                                                                                                                                                                   | Optional, on the web app and the gateway. The https address of the public status page. The web app's "Status page" links, service-notice emails and the assistant's sentence point to it, and use `https://status.substratesystems.io` when it is unset. A value that is not https or is over 200 characters is ignored, with one `exomem_status_page_url_rejected` warning per process. See "Service notices" below.                                                                                                                                                                   |
@@ -540,6 +541,8 @@ endpoint's `400` or `401`. Every value lives in
 | `oauthTokenFamily`              | live refresh tokens presented for one token family | 200 in 10 minutes                  |
 | `oauthRevokeIp`                 | every revocation request, before the body is read  | 6,000 a minute per network address |
 | `mcpIdentity` (gateway)         | every call of one tenant and client                | 300 a minute                       |
+| `uploadPagePass` (gateway)      | sends and status reads by one pass, counted first  | 20 a minute                        |
+| `uploadPageLogin` (gateway)     | sends and status reads of one login's upload links | 60 a minute                        |
 | `signInCodeFailureAccount`      | wrong codes for one owner's account                | 20 a day                           |
 | `signInCodeFailureEmail`        | wrong codes for one new person's email address     | 20 a day                           |
 | `signInCodeFailureNetwork`      | wrong sign-in codes from one network address       | 50 an hour                         |
@@ -1802,6 +1805,53 @@ Public health readers certify the latest completed proof, rather than a respondi
 | Control `/healthz/email`  | A canary start accepted and delivered, and no stalled or failed queued email | Each 30 minutes              | 3,600 seconds     |
 | Gateway `/healthz/canary` | One synthetic cell's mutable-page write/read                                 | Platform CronJob each minute | 180 seconds       |
 
+Control `/healthz/alarms` holds no proof. It says whether an alarm is active, for a watcher outside the cluster:
+
+| Answer                              | Meaning                                                                                                                                                     |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 200 `{"ok":true}`                   | No alarm is active, and no alarm email is overdue.                                                                                                            |
+| 503 `{"ok":false,"since":"<time>"}` | An alarm is active, an alarm email waited an hour, or one for a report of the last day was given up. The newest began at that time; a later time than before is a new alarm. |
+| 503 `{"ok":false}`                  | The alarms cannot be read, or the receiver's token digest is missing or malformed.                                                                          |
+
+It is public because its watcher holds no credential, and it names no alarm. Anyone who polls it learns when an alarm
+begins and ends. Its limits:
+
+- A 200 does not prove that the senders work. A sender whose reports do not arrive is silent here. The daily
+  `KEY_WATCHER_STALE` check covers the key watcher; nothing here covers the cluster's own sender.
+- Alarms such as `backup-stale` and `cell-disk-low` cover all cells with one name, so a second cell that joins one
+  adds no new time.
+- The key watcher reports "ended" once per UTC day. When an alarm of that watcher ends later on the same day, it stays
+  active here until the first run of the next day, and when it starts again on that day, the time does not change.
+- When the report that an alarm ended never arrives, the alarm stays active here, and the next start of that same alarm
+  does not move `since`.
+- `CELL_DELETION_PENDING` and `CELL_DELETION_HIDDEN` do not count: every deletion raises them, and they ask for nothing.
+
+This query lists what the page counts, the newest first. Its first row holds the page's `since`. A row with
+`email_late` is a report whose email did not go out, also the report that an alarm ended; see `last_error_code` there.
+
+```sql
+WITH ended AS (
+  SELECT job, alert, max(received_at) AS at
+  FROM exomem_hosted_alert_transitions WHERE NOT active GROUP BY job, alert
+)
+SELECT job, alert, min(received_at) AS since, false AS email_late
+FROM exomem_hosted_alert_transitions LEFT JOIN ended USING (job, alert)
+WHERE active AND (ended.at IS NULL OR received_at > ended.at)
+  AND NOT (job = 'b2-key-watcher'
+           AND split_part(alert, ':', 1) IN ('CELL_DELETION_PENDING', 'CELL_DELETION_HIDDEN'))
+GROUP BY job, alert
+UNION ALL
+SELECT job, alert, received_at, true FROM exomem_hosted_alert_transitions
+WHERE (notification_state = 'pending' AND received_at < now() - interval '1 hour')
+   OR (notification_state = 'failed' AND received_at > now() - interval '1 day')
+ORDER BY since DESC;
+```
+
+Follow the alarm's own runbook. An alarm that lasts hides no later one, because only the newest start counts. Some
+alarms have no sender that ends them. Leave such an alarm until its cause is gone, and then end it with one report to
+`/api/exomem/alerts/<that job's alert capability>`. The body holds `"schema_version":1`, the same `job` and `alert`,
+`"active":false`, and as `transition_id` 64 new random lowercase hexadecimal digits, which the `X-Exomem-Alert-Transition` header repeats.
+
 The email proof starts a sign-in the way a person does, and checks that the
 email arrives. Every 30 minutes it requests a start for
 `EXOMEM_HEALTH_START_CANARY_EMAIL` through the same server function the start
@@ -1956,14 +2006,18 @@ RATE_LIMITED` with `Retry-After: 1` and a `message`, which says that the call di
 not run and can be sent again. A `429` without a `message` is a rate limit.
 Import recipient requests have three seconds for their whole answer.
 
+Eight calls of a customer can wait. When 32 calls of the process wait, only a
+customer with no waiting call can join them, with one call. At most 64 calls wait.
 A freed slot goes to the waiting customer with the fewest running calls. Two
 customers with eight long calls each can still fill the default of 16. Others are
 then refused after the wait.
 
 The server has 64 places for requests whose customer it does not know yet. A
 request gives its place back when it has a slot or starts to wait for one. When
-its caller leaves, it keeps the place until its login lookup has ended. The server
-answers `503` with `Retry-After: 1` when no place is free, and during a drain. A
+its caller leaves, it keeps the place until its login lookup has ended. The gateway
+ends each query of its shared database pool after ten seconds, so a lookup that
+never ends keeps no place. Its caller gets `503`. The server answers `503` with
+`Retry-After: 1` when no place is free, and during a drain. A
 `503` with no body and no `Retry-After` is for a request that waited behind an
 earlier reply on its connection, or for an error in the gateway.
 
@@ -1986,13 +2040,15 @@ starts them again.
   slots stayed taken.
 - `refused.pool`: the slots of the whole process stayed taken.
 - `refused.tenant_waiting`: eight calls of the customer already waited.
-- `refused.process_waiting`: 32 calls of the process already waited.
+- `refused.process_waiting`: 32 calls of the process already waited, and one of
+  them was this customer's. Or 64 calls already waited.
 - `refused.places`: the server had no free place.
 - `waited`: how many calls waited for a slot, answered or not.
 - `started_after_wait`: how many of them then got a slot.
 
-The counts leave out ticket downloads, upload sessions, the gateway hold and the
-`503` answers of a drain.
+The counts leave out ticket downloads, upload sessions, upload links, the gateway
+hold and the `503` answers of a drain. Only `refused.places` also counts a request
+of an upload link that found no free place in the server.
 
 `EXOMEM_GATEWAY_MAX_INFLIGHT` sets the number of slots per process, from 16 to 64.
 The default is 16. Any other value stops the gateway at start. Raise it when
@@ -2007,6 +2063,23 @@ variable.
 Known gap: an MCP reply that its client does not read keeps its slot until the
 connection closes. Eight of them take all of a customer's slots. The gateway does
 not check for unsent bytes yet.
+
+### Upload links
+
+The page of an upload link uses none of these slots. One process runs 64 sends and
+32 status reads at once, and one customer has four of each. One link has at most
+two of the sends, and so do all links of one call together. A send ends after 60
+seconds without a byte, or after an hour. Without a place, a send answers `busy`
+and a read `unknown`, both with `503`.
+
+- `exomem_cloud_gateway_upload_page_sends_full`: a send was refused because all 64
+  places were taken (logged on the 1st, 2nd, 4th, 8th... refusal). `cells` names the
+  cells that had two or more sends running. To stop new sends from one of them, end the
+  login that made the links. Its running sends end within the hour, or with a restart.
+- `exomem_cloud_gateway_upload_page_failed`: a request failed before the cell was
+  asked. `code` is the database's error code, when there is one.
+- `exomem_cloud_gateway_upload_page_pass_unsigned`: an app's call went to its cell
+  without a pass, so the assistant could make no link in that call.
 
 ## The gateway hold
 

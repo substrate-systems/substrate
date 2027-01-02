@@ -43,6 +43,7 @@ classes:
   product:
     - "src/*"
     - "migrations/*"
+    - "contracts/upload-page-v1.json" # the gateway bundle includes it
     - "content/*"
     - "public/*"
     - "ops/*" # the hosted scheduler's cron jobs

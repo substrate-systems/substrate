@@ -45,3 +45,48 @@ Existing direct gateway and cell liveness and readiness probes SHALL retain thei
 #### Scenario: Synthetic memory fails while the gateway responds
 - **WHEN** the synthetic memory check fails
 - **THEN** public memory health returns 503 while direct gateway liveness continues to return its existing response
+
+### Requirement: A public reader tells whether an alarm is active and since when
+
+The control plane SHALL serve a public GET reader for its alarms. It holds no proof of a component and so has no freshness limit. The one-second limit and the rules against caching, sends and writes of the other public readers apply to it.
+It SHALL return 200 with `{"ok":true}` only when no alarm is active, no alarm email is overdue and the alarm receiver is configured. Otherwise it SHALL return 503 with `{"ok":false}`.
+
+#### Scenario: An alarm ends
+
+- **WHEN** the newest report of the only active alarm says inactive and its emails went out
+- **THEN** the reader returns 200
+
+#### Scenario: A cell is deleted
+
+- **WHEN** the key watcher reports a pending or hidden deletion, which asks nobody to act
+- **THEN** the reader does not count it as an alarm
+
+### Requirement: The alarm reader says when the newest alarm began
+
+While an alarm is active or an alarm email is overdue, and the reader can tell, it SHALL add `since`, the time at which the newest of them began. It SHALL name no alarm.
+
+#### Scenario: A second alarm joins one that lasts
+
+- **WHEN** one alarm is active and another becomes active
+- **THEN** the reader keeps returning 503 and its `since` is later than before
+
+#### Scenario: An active alarm is reported again
+
+- **WHEN** a sender repeats the report of an alarm that is already active
+- **THEN** `since` does not change
+
+### Requirement: The alarm reader never calls unreadable alarms healthy
+
+The alarm reader SHALL return 503 without `since` when the database does not answer within one second or when the alarm receiver's own token digest is missing or malformed, also while an alarm is active.
+It reads only what the receiver stored. A sender that cannot deliver its reports stays unnoticed here, and the runbook SHALL say so.
+An alarm email SHALL count as overdue when it has waited for an hour, or when it was given up and its report arrived within the last day.
+
+#### Scenario: The receiver refuses alarms
+
+- **WHEN** the receiver's token digest is malformed, so that it refuses every cluster alarm
+- **THEN** the reader returns 503 without `since`, which a watcher can tell from an active alarm
+
+#### Scenario: An alarm email cannot be delivered
+
+- **WHEN** no alarm is active but the email of a report from an hour ago was given up
+- **THEN** the reader returns 503

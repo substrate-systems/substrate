@@ -18,7 +18,7 @@ import { testUpstream } from "./upstream-fixture";
 const RESOURCE = "https://cloud.example.test/mcp/v1";
 const BEARER = "a".repeat(43);
 
-type Caller = { tenant?: string; app?: string; signal?: AbortSignal };
+type Caller = { tenant?: string; app?: string; signal?: AbortSignal; body?: string };
 type Reply = ReadableStreamDefaultController<Uint8Array>;
 
 /**
@@ -241,19 +241,51 @@ describe("a call that waits for a slot", () => {
     assert.equal((await cell.call({ tenant: "tenant-b" })).status, 200);
   });
 
-  it("refuses at once when 32 calls wait in the process", async () => {
+  it("refuses a waiting customer at once when 32 calls wait, and lets others join up to 64", async () => {
     const cell = slowCell();
-    const tenants = ["tenant-a", "tenant-b", "tenant-c", "tenant-d"];
     const send = (tenant: string, count: number) =>
       Array.from({ length: count }, (_, i) => cell.call({ tenant, app: `app-${i % 4}` }));
     const open = collect([...send("tenant-a", 8), ...send("tenant-b", 8)]);
     await settle();
     assert.ok(open.statuses().every((status) => status === 200));
-    const waiting = collect(tenants.flatMap((tenant) => send(tenant, 8)));
+    const waiting = collect([
+      ...["tenant-a", "tenant-b", "tenant-c"].flatMap((tenant) => send(tenant, 8)),
+      ...send("tenant-d", 7),
+      ...send("tenant-e", 1),
+    ]);
     await settle();
-    assert.ok(waiting.statuses().every((status) => status === undefined));
-    await assertRefusedForNow(await cell.call({ tenant: "tenant-e" }));
+    await assertRefusedForNow(await cell.call({ tenant: "tenant-d" }));
     assert.deepEqual(cloudCallCounts().refused, refusals({ process_waiting: 1 }));
+
+    const further = collect(
+      Array.from({ length: 32 }, (_, index) => cell.call({ tenant: `further-${index}` }))
+    );
+    await settle();
+    for (const { statuses } of [waiting, further]) {
+      assert.ok(statuses().every((status) => status === undefined));
+    }
+    await assertRefusedForNow(await cell.call({ tenant: "further-0" }));
+    await assertRefusedForNow(await cell.call({ tenant: "one-too-many" }));
+    assert.deepEqual(cloudCallCounts().refused, refusals({ process_waiting: 3 }));
+  });
+
+  it("serves a customer with nothing running before those who filled the line", async () => {
+    const cell = slowCell();
+    const send = (tenant: string, count: number) =>
+      Array.from({ length: count }, (_, i) => cell.call({ tenant, app: `app-${i % 4}` }));
+    const full = ["tenant-a", "tenant-b", "tenant-c", "tenant-d"];
+    const calls = collect([...send("tenant-a", 8), ...send("tenant-b", 8)]);
+    await settle();
+    calls.statuses().forEach((status) => assert.equal(status, 200));
+    full.forEach((tenant) => void send(tenant, 8));
+    await settle();
+    const late = collect([cell.call({ tenant: "tenant-e" })]);
+    await settle();
+    assert.deepEqual(late.statuses(), [undefined], "the call waits instead of being refused");
+    // The two customers without a running call that came first have their turn before it.
+    for (const reply of cell.replies.slice(0, 3)) reply.close();
+    await settle();
+    assert.deepEqual(late.statuses(), [200]);
   });
 
   it("lets customers take turns, so a long line of one never holds up the other", async () => {
@@ -534,11 +566,11 @@ describe("the server's places", () => {
     const address = server.address();
     assert.ok(address && typeof address !== "string");
     const baseUrl = `http://127.0.0.1:${address.port}`;
-    const call = ({ tenant = "tenant-a", app = "app-1", signal }: Caller = {}) =>
+    const call = ({ tenant = "tenant-a", app = "app-1", signal, body = "{}" }: Caller = {}) =>
       fetch(`${baseUrl}/mcp`, {
         method: "POST",
         headers: { authorization: `Bearer ${BEARER}`, caller: `${tenant}/${app}` },
-        body: "{}",
+        body,
         signal,
       });
     try {
@@ -677,6 +709,30 @@ describe("the server's places", () => {
       cell.replies[0].close();
       assert.equal((await next).status, 200);
       assert.equal(cell.reached.length, 5, "the cell never saw the leaver's call");
+    });
+  });
+
+  it("sends the cell no call with a large body whose client left while it waited", async () => {
+    const cell = slowCell(true);
+    await gateway(cell, {}, async (call) => {
+      const body = JSON.stringify({ text: "x".repeat(700_000) });
+      // `fetch` closes the connection of an answer that nobody refers to, and a slot would be free.
+      const open: Response[] = [];
+      for (let index = 0; index < 4; index += 1) open.push(await call({ body }));
+      const abort = new AbortController();
+      const leaver = assert.rejects(call({ signal: abort.signal, body }));
+      await waitFor(() => cloudCallCounts().waited === 1, "the leaver to wait");
+      // The client has sent everything by now, and Node has stopped reading.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      abort.abort();
+      await leaver;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const next = call({ body });
+      await waitFor(() => cloudCallCounts().waited === 2, "the next call to wait");
+      cell.replies[0].close();
+      assert.equal((await next).status, 200);
+      assert.equal(cell.reached.length, 5, "the cell never saw the leaver's call");
+      for (const answer of open) assert.equal(answer.status, 200);
     });
   });
 

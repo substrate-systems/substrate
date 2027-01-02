@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  newestActiveAlarm,
   proveControlRoundTrip,
   readHealthProof,
   saveHealthProof,
@@ -38,13 +39,34 @@ export async function functionalHealthResponse(component: HealthComponent): Prom
   } catch {
     /* Missing configuration or unreadable evidence cannot certify an operation. */
   }
+  return healthResponse(ok);
+}
+
+function healthResponse(ok: boolean, since?: Date): Response {
   return Response.json(
-    { ok },
+    { ok, ...(since ? { since: since.toISOString() } : {}) },
     {
       status: ok ? 200 : 503,
       headers: { "cache-control": "no-store, max-age=0" },
     }
   );
+}
+
+/** Whether an alarm is active, for a watcher outside the cluster, and since when the newest one is.
+ *
+ * A later `since` than before is a new alarm. An answer without `since` means that the alarms could not be read, or that
+ * the receiver refuses every cluster alarm because its token digest is missing or malformed.
+ */
+export async function alarmHealthResponse(): Promise<Response> {
+  try {
+    if (!/^[0-9a-f]{64}$/.test(process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256 ?? "")) {
+      throw new Error("ALARM_RECEIVER_OFF");
+    }
+    const since = await newestActiveAlarm();
+    return since ? healthResponse(false, since) : healthResponse(true);
+  } catch {
+    return healthResponse(false);
+  }
 }
 
 export async function runFunctionalHealthCheck(
