@@ -16,10 +16,14 @@ const MOST_EMPTY_CELLS = 20_000;
 /** The parser compares such signs with one another, so a few times more of them take minutes. */
 const MOST_SIGNS = 15_000;
 
-/** Null for a text that is better shown as it is written than drawn: too much, or an error. */
-/** A line of this many signs for a quote or a list takes the parser longer with every sign. */
-const DEEP_LINE = /^[ \t]*(?:(?:>|(?:[-+*]|\d{1,9}[.)])[ \t])[ \t]*){101}/m;
+/**
+ * A line of this many signs for a quote or a list takes the parser longer with every sign. A line
+ * of nothing but "-" or "*" is a rule across the page, which costs nothing.
+ */
+const DEEP_LINE =
+  /^(?![ \t]*(?:-[- \t]*|\*[* \t]*)$)[ \t]*(?:(?:>|(?:[-+*]|\d{1,9}[.)])[ \t])[ \t]*){101}/m;
 
+/** Null for a text that is better shown as it is written than drawn: too much, or an error. */
 export function drawable(body: string, parse: (body: string) => Root): Root | null {
   let cells = 0;
   const fits = (node: Root | RootContent, depth = 0): boolean => {

@@ -155,6 +155,12 @@ it("reads a page of nothing but such signs quickly", () => {
   assert.ok(performance.now() - start < 20_000);
 });
 
+// Catches a page that lost its look to a long line across it, as some editors draw one.
+it("draws a page with a long rule", () => {
+  for (const rule of ["- ".repeat(300), "* ".repeat(300).trim()])
+    assert.match(draw(`**Kites**\n\n${rule}\n\nfly`), /<strong>Kites<\/strong>[^]*<hr/);
+});
+
 // Catches a page whose one line ended the viewer, which has to name the page before it draws it.
 it("names a page that is too deep to draw without an error", () => {
   const deep = `${">".repeat(20_000)} fly`;
