@@ -69,7 +69,13 @@ before(() => {
     },
   });
   mock.module(`${lib}/billing-account`, {
-    namedExports: { ownerBillingSummary: async () => ({ checkoutAvailable: true }) },
+    namedExports: {
+      ownerBillingSummary: async () => ({
+        checkoutAvailable: false,
+        placeReleased: false,
+        confirmingTransactionId: "txn_paid",
+      }),
+    },
   });
   mock.module(`${lib}/cloud-status`, {
     namedExports: {
@@ -82,6 +88,7 @@ before(() => {
       connectorSettingsUrl: () => ({ value: null }),
       loadConsentView: async () => ({
         step: "signin",
+        signedInEmail: SESSION.email,
         app: {},
         connectorSettingsUrl: { value: null },
       }),
@@ -127,4 +134,14 @@ it("offers a passkey on the trial address of the setup page and of an app's wind
     // The mark stays in the address: nothing that the pages hand on carries it.
     assert.doesNotMatch(JSON.stringify([app.props, setup.props]), /trial/);
   }
+});
+
+it("tells the checkout of both pages about a payment that our records do not have yet", async () => {
+  const { default: AuthorizePage } = await import("../../authorize/page");
+  const { default: SetupPage } = await import("../../setup/page");
+  const searchParams = Promise.resolve({});
+  const app = await AuthorizePage({ searchParams });
+  const setup = await SetupPage({ searchParams });
+  for (const facts of [app.props.request.account, setup.props.facts])
+    assert.equal(facts.confirmingTransactionId, "txn_paid");
 });

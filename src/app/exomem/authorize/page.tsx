@@ -38,6 +38,7 @@ const NOT_SIGNED_IN: AccountFacts = {
   friendOffer: null,
   checkoutAvailable: false,
   placeReleased: false,
+  confirmingTransactionId: null,
 };
 
 // The consent view does not carry these yet (its fields say `not_computed`); the
@@ -60,6 +61,7 @@ async function accountFacts(sessionCookie: string | undefined): Promise<AccountF
       friendOffer: account.plan.friendPrice,
       checkoutAvailable: billing.checkoutAvailable,
       placeReleased: billing.placeReleased,
+      confirmingTransactionId: billing.confirmingTransactionId,
     };
   } catch {
     // A storage failure is a visible unknown, never a guessed date.
@@ -71,6 +73,7 @@ async function accountFacts(sessionCookie: string | undefined): Promise<AccountF
       friendOffer: null,
       checkoutAvailable: false,
       placeReleased: false,
+      confirmingTransactionId: null,
     };
   }
 }

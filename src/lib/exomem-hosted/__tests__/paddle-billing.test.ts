@@ -549,6 +549,51 @@ describe("Exomem Paddle billing adapters", () => {
     assert.deepEqual(methods, ["GET"]);
   });
 
+  it("confirms a paid transaction without a subscription yet, and never lets a cancel act on it", async () => {
+    const transactionId = "txn_01kxatbjfrehbp0sxbjefcacqs";
+    const input = {
+      userId: "user-internal",
+      tenantId: "tenant-internal",
+      transactionId,
+      environment: "sandbox" as const,
+    };
+    const conflict = (error: unknown) =>
+      error instanceof ExomemBillingError && error.code === "EXOMEM_BILLING_STATE_CONFLICT";
+    for (const [status, subscription, confirms] of [
+      ["paid", { subscription_id: null }, true],
+      ["paid", {}, true],
+      ["completed", { subscription_id: null }, true],
+      ["paid", { subscription_id: "sub_not_strict" }, false],
+      ["billed", { subscription_id: null }, false],
+      ["past_due", { subscription_id: null }, false],
+      ["something_new", { subscription_id: null }, false],
+    ] as const) {
+      const dependencies = {
+        config: loadExomemPaddleConfig(configEnv()),
+        transport: async (_path: string, init?: RequestInit) => {
+          assert.equal(init?.method, "GET");
+          return Response.json({
+            data: {
+              id: transactionId,
+              status,
+              ...subscription,
+              custom_data: {
+                product_key: "exomem-hosted",
+                user_id: "user-internal",
+                tenant_id: "tenant-internal",
+              },
+            },
+          });
+        },
+      };
+      const asked = resumeExomemCheckout(input, dependencies);
+      if (confirms) assert.deepEqual(await asked, { state: "confirming" });
+      else await assert.rejects(asked, conflict, status);
+      // The expiry, the sweep and the deletion read any other answer as "nothing was paid".
+      await assert.rejects(cancelExomemCheckoutTransaction(input, dependencies), conflict, status);
+    }
+  });
+
   it("rejects a completed transaction without a strict Paddle subscription ID", async () => {
     const transactionId = "txn_01kxatbjfrehbp0sxbjefcacqs";
     await assert.rejects(

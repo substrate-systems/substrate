@@ -1907,7 +1907,7 @@ describe("Exomem friend invitations PostgreSQL integration", { skip: !databaseUr
 
     assert.deepEqual(
       await resumeReturnedOwnerCheckout(owner.userId, owner.tenantId, checkout.transactionId),
-      { state: "settled" }
+      { state: "confirming" }
     );
     const entitlement = await pool!.query(
       "SELECT source_state, provider_subscription_ref FROM exomem_entitlements WHERE tenant_id = $1",

@@ -77,6 +77,8 @@ export type SetupFacts = {
   checkoutAvailable: boolean;
   /** The unpaid place was released, so checkout can start only after a new invitation. */
   placeReleased: boolean;
+  /** A payment that our records do not have yet; the checkout asks the server about it. */
+  confirmingTransactionId: string | null;
   /** A returning paid account resumes setup without another checkout. */
   paidPlan?: boolean;
   returnedTransactionId?: string;

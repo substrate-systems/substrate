@@ -67,6 +67,7 @@ async function setupFacts(
     exportOffered: cloudExportsEnabled(),
     checkoutAvailable: billing.checkoutAvailable,
     placeReleased: billing.placeReleased,
+    confirmingTransactionId: billing.confirmingTransactionId,
     paidPlan: account.plan.source === "paddle",
     returnedTransactionId,
   };

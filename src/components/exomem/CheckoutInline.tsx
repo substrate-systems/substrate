@@ -119,7 +119,12 @@ function subscribeCompact(notify: () => void) {
   return () => media.removeEventListener("change", notify);
 }
 
-type Purchase = { checkoutAvailable: boolean; placeReleased: boolean };
+type Purchase = {
+  checkoutAvailable: boolean;
+  placeReleased: boolean;
+  /** A payment that our records do not have yet; the page asks the server about it. */
+  confirmingTransactionId: string | null;
+};
 
 type CheckoutInlineProps = {
   email: string;
@@ -149,7 +154,11 @@ export function CheckoutInline(props: CheckoutInlineProps) {
       ? {
           returnedTransactionId: undefined,
           paidOnArrival: false,
-          purchase: { checkoutAvailable: true, placeReleased: false },
+          purchase: {
+            checkoutAvailable: true,
+            placeReleased: false,
+            confirmingTransactionId: null,
+          },
         }
       : {};
   return (
@@ -184,12 +193,15 @@ function CheckoutAttempt({
   const id = useId();
   const frameTarget = `evermatter-checkout-${id.replaceAll(":", "")}`;
   // The first render decides: after the payment the server sells this account nothing more.
-  const [refused] = useState(
-    !purchase.checkoutAvailable && !returnedTransactionId && !paidOnArrival
+  const [unconfirmed] = useState(
+    returnedTransactionId || paidOnArrival ? null : purchase.confirmingTransactionId
+  );
+  const [refused, setRefused] = useState(
+    !purchase.checkoutAvailable && !returnedTransactionId && !paidOnArrival && !unconfirmed
   );
   const [checkout, setCheckout] = useState<InlineCheckoutState>({
-    transactionId: null,
-    phase: paidOnArrival ? "confirming" : refused ? "unavailable" : "loading",
+    transactionId: unconfirmed,
+    phase: paidOnArrival || unconfirmed ? "confirming" : refused ? "unavailable" : "loading",
     data: null,
   });
   const [loadStep, setLoadStep] = useState<LoadStep>("server");
@@ -207,7 +219,7 @@ function CheckoutAttempt({
   const [checkFailed, setCheckFailed] = useState(false);
   const [checksAgain, setChecksAgain] = useState(0);
   // What the server sells this account after a cancelled payment.
-  const [offer, setOffer] = useState(purchase);
+  const [offer, setOffer] = useState<Omit<Purchase, "confirmingTransactionId">>(purchase);
   const [sessionRejected, setSessionRejected] = useState(false);
   const accountRejected = !tenantId || sessionRejected;
   const [nextPayment, setNextPayment] = useState<string | null>(null);
@@ -235,6 +247,10 @@ function CheckoutAttempt({
       placeReleased: result.placeReleased === true,
     });
     setCheckout({ transactionId, phase: "cancelled", data: null });
+  }, []);
+  const showConfirming = useCallback((transactionId: string) => {
+    setReturnFailed(false);
+    setCheckout((state) => ({ ...state, transactionId, phase: "confirming" }));
   }, []);
   const showSettled = useCallback((transactionId: string, result: Record<string, unknown>) => {
     setReturnFailed(false);
@@ -275,7 +291,7 @@ function CheckoutAttempt({
   }, [tenantId, paid, accountRejected]);
 
   useEffect(() => {
-    if (paidOnArrival || refused || accountRejected || !tenantId) return;
+    if (paidOnArrival || unconfirmed || refused || accountRejected || !tenantId) return;
     let current = true;
     let expired = false;
     let validated = false;
@@ -308,7 +324,12 @@ function CheckoutAttempt({
         // A late answer still counts when it says what became of the returned payment.
         const settled = result.state === "settled" && !!returnedTransactionId;
         const cancelled = result.state === "cancelled" && !!returnedTransactionId;
-        if (!current || (expired && !settled && !cancelled)) return;
+        const confirmingId =
+          result.state !== "confirming"
+            ? null
+            : (returnedTransactionId ??
+              (typeof result.transactionId === "string" ? result.transactionId : null));
+        if (!current || (expired && !settled && !cancelled && !confirmingId)) return;
         if (cancelled && returnedTransactionId) {
           window.clearTimeout(deadline);
           showCancelled(returnedTransactionId, result);
@@ -323,6 +344,11 @@ function CheckoutAttempt({
         if (settled && returnedTransactionId) {
           window.clearTimeout(deadline);
           showSettled(returnedTransactionId, result);
+          return;
+        }
+        if (confirmingId) {
+          window.clearTimeout(deadline);
+          showConfirming(confirmingId);
           return;
         }
         const transactionId =
@@ -388,10 +414,12 @@ function CheckoutAttempt({
     tenantId,
     frameTarget,
     paidOnArrival,
+    unconfirmed,
     refused,
     returnedTransactionId,
     accountRejected,
     showCancelled,
+    showConfirming,
     showSettled,
   ]);
 
@@ -405,7 +433,7 @@ function CheckoutAttempt({
     !cancelled
       ? checkout.transactionId
       : null;
-  /** Shows a payment that was made or cancelled; false leaves the page as it is. */
+  /** Shows a payment that was made, is being confirmed or was cancelled; false leaves the page as it is. */
   const showOutcome = useCallback(async (): Promise<boolean> => {
     if (!openTransaction || !tenantId || accountRejected) return false;
     try {
@@ -417,6 +445,10 @@ function CheckoutAttempt({
         showCancelled(openTransaction, result);
         return true;
       }
+      if (result.state === "confirming") {
+        showConfirming(openTransaction);
+        return true;
+      }
       if (result.state !== "settled") return false;
       showSettled(openTransaction, result);
       return true;
@@ -424,7 +456,7 @@ function CheckoutAttempt({
       // Unknown is not unpaid: the page keeps what it shows.
       return false;
     }
-  }, [openTransaction, tenantId, accountRejected, showCancelled, showSettled]);
+  }, [openTransaction, tenantId, accountRejected, showCancelled, showConfirming, showSettled]);
   const startOver = async () => {
     setStartingOver(true);
     // A server that does not answer must not hold the button.
@@ -473,6 +505,12 @@ function CheckoutAttempt({
           return;
         }
         if (!current) return;
+        // Our records named this payment, but Paddle says that nobody has paid it.
+        if (unconfirmed && settlement?.state === "open") {
+          setRefused(true);
+          setCheckout({ transactionId: null, phase: "unavailable", data: null });
+          return;
+        }
         setCheckFailed(false);
         if (transactionId && settlement?.state === "settled")
           showSettled(transactionId, settlement);
@@ -527,6 +565,7 @@ function CheckoutAttempt({
     tenantId,
     accountRejected,
     checksAgain,
+    unconfirmed,
     showCancelled,
     showSettled,
   ]);

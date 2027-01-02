@@ -112,7 +112,11 @@ type Timer = { run: () => void; ms: number; cleared: boolean };
 async function withCheckout(
   returnedTransactionId: string | undefined,
   check: (page: { timers: Timer[]; text: () => string }) => Promise<void>,
-  purchase = { checkoutAvailable: true, placeReleased: false }
+  sold: {
+    checkoutAvailable: boolean;
+    placeReleased: boolean;
+    confirmingTransactionId?: string;
+  } = { checkoutAvailable: true, placeReleased: false }
 ) {
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
     url: `http://localhost/exomem/setup${returnedTransactionId ? `?_ptxn=${returnedTransactionId}` : ""}`,
@@ -147,7 +151,7 @@ async function withCheckout(
           onReady: () => {},
           exportOffered: true,
           returnedTransactionId,
-          purchase,
+          purchase: { confirmingTransactionId: null, ...sold },
           supportReference: "EX-1234",
         })
       )
@@ -524,6 +528,102 @@ it("offers to check again while the server fails to confirm, and claims nothing"
     assert.match(text(), /You’re subscribed/);
     assert.doesNotMatch(text(), /Check again/);
   }));
+
+const notFailed = /couldn’t|can’t|don’t pay again|support/;
+const paidNotStored = {
+  checkoutAvailable: false,
+  placeReleased: false,
+  confirmingTransactionId: "txn_paid",
+};
+const pressable = () =>
+  shownButtons()
+    .filter((button) => !button.disabled)
+    .map((button) => button.textContent);
+function assertConfirming(text: string) {
+  assert.match(text, /Confirming your payment/);
+  assert.doesNotMatch(text, notPaidYet);
+  assert.doesNotMatch(text, notFailed);
+  // The next step is shown, but nothing can be pressed: no checkout and no retry.
+  assert.deepEqual(pressable(), []);
+}
+
+it("confirms a payment that Paddle has and our records do not, on a return and on a new visit", async () => {
+  const confirming = { success: true, state: "confirming" };
+  for (const [returned, answer] of [
+    ["txn_paid", confirming],
+    [undefined, { ...confirming, transactionId: "txn_paid" }],
+  ] as const)
+    await withCheckout(returned, async ({ timers, text }) => {
+      await act(async () => answerCheck(answer));
+      assertConfirming(text());
+      assert.equal(running(timers).length, 0);
+      // It goes on asking about that payment, and never for a new one.
+      await act(async () => answerCheck(confirming));
+      assertConfirming(text());
+      await act(async () => void running(timers, 2_000).at(-1)!.run());
+      assert.deepEqual(checksAsked.slice(1), [
+        { tenantId: "tenant-1", transactionId: "txn_paid" },
+        { tenantId: "tenant-1", transactionId: "txn_paid" },
+      ]);
+      // After 30 seconds the reader can ask as well.
+      await act(async () => running(timers, 30_000).at(-1)!.run());
+      assert.match(text(), /Still confirming your payment/);
+      assert.deepEqual(pressable(), ["Check again"]);
+      await act(async () => answerCheck({ state: "settled" }));
+      assert.match(text(), /You’re subscribed/);
+    });
+});
+
+it("confirms a payment whose check outlasts the deadline, and one made on its own page", async () => {
+  await withCheckout("txn_paid", async ({ timers, text }) => {
+    await act(async () => running(timers)[0].run());
+    await act(async () => answerCheck({ state: "confirming" }));
+    assertConfirming(text());
+  });
+  await withCheckout(undefined, async ({ timers, text }) => {
+    await act(async () => answerCheck(opened));
+    await act(async () => running(timers, 10_000)[0].run());
+    await act(async () => running(timers, 60_000)[0].run());
+    await act(async () => void window.dispatchEvent(new window.Event("focus")));
+    await act(async () => answerCheck({ state: "confirming" }));
+    assertConfirming(text());
+  });
+});
+
+it("confirms the payment that our records still await, and lets the server decide", async () => {
+  await withCheckout(
+    undefined,
+    async ({ text }) => {
+      assertConfirming(text());
+      assert.deepEqual(checksAsked, [{ tenantId: "tenant-1", transactionId: "txn_paid" }]);
+      await refuseCheck(503);
+      assert.match(text(), /We couldn’t check your payment just now/);
+      await act(async () =>
+        shownButtons()
+          .find((button) => button.textContent === "Check again")!
+          .click()
+      );
+      await act(async () => answerCheck({ state: "settled" }));
+      assert.match(text(), /You’re subscribed/);
+    },
+    paidNotStored
+  );
+  // Neither an unpaid nor a cancelled payment stays "being confirmed".
+  for (const [answer, says] of [
+    [{ ...opened, state: "open" }, /We can’t open a payment for this account/],
+    [{ ...cancelled, checkoutAvailable: false }, /This payment was cancelled/],
+  ] as const)
+    await withCheckout(
+      undefined,
+      async ({ text }) => {
+        await act(async () => answerCheck(answer));
+        assert.match(text(), says);
+        assert.doesNotMatch(text(), /onfirming|subscribed|Paid/);
+        assert.equal(checksAsked.length, 1);
+      },
+      paidNotStored
+    );
+});
 
 it("reads an answer that it does not know as neither paid nor cancelled", () =>
   withCheckout("txn_returned", async ({ text }) => {

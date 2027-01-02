@@ -56,6 +56,7 @@ describe("owner Exomem billing account", () => {
       state: "provisioning",
       checkoutAvailable: true,
       placeReleased: false,
+      confirmingTransactionId: null,
       portalAvailable: false,
     });
   });
@@ -73,6 +74,7 @@ describe("owner Exomem billing account", () => {
         state: "active",
         checkoutAvailable: false,
         placeReleased: false,
+        confirmingTransactionId: null,
         portalAvailable: false,
       }
     );
@@ -245,8 +247,11 @@ describe("owner Exomem billing account", () => {
       );
   });
 
-  it("settles a resubscription's completed checkout, also when its recovery must wait", async () => {
-    for (const recoverResubscription of [async () => "resumed" as const, notCalled])
+  it("settles a resubscription's completed checkout, and confirms it while its recovery must wait", async () => {
+    for (const [recoverResubscription, state] of [
+      [async () => "resumed" as const, "settled"],
+      [notCalled, "confirming"],
+    ] as const)
       assert.deepEqual(
         await resumeReturnedOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, transactionRef, {
           load: async () => ended(5),
@@ -257,8 +262,56 @@ describe("owner Exomem billing account", () => {
           }),
           recoverResubscription,
         }),
-        { state: "settled" }
+        { state }
       );
+  });
+
+  it("confirms a payment whose subscription Paddle has not created yet, and sells nothing more", async () => {
+    const first = { ...ACCOUNT, transactionRef, providerEnvironment: "sandbox" as const };
+    for (const account of [first, ended(5)]) {
+      const dependencies = {
+        load: async () => account,
+        resume: async () => ({ state: "confirming" as const }),
+        promoteSubscription: notCalled,
+        recoverResubscription: notCalled,
+        clearTransaction: notCalled,
+        checkout: notCalled,
+      };
+      assert.deepEqual(
+        await resumeReturnedOwnerCheckout(
+          ACCOUNT.userId,
+          ACCOUNT.tenantId,
+          transactionRef,
+          dependencies
+        ),
+        { state: "confirming" }
+      );
+      assert.deepEqual(await startOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, dependencies), {
+        state: "confirming",
+        transactionId: transactionRef,
+      });
+    }
+  });
+
+  it("names the bound payment while its customer is known and our records still await it", () => {
+    const promoted = {
+      ...ACCOUNT,
+      sourceState: "checkout_pending",
+      providerEnvironment: "sandbox" as const,
+      customerRef: `ctm_${"c".repeat(26)}`,
+      transactionRef,
+    };
+    assert.equal(billingSummary(promoted).confirmingTransactionId, transactionRef);
+    assert.equal(billingSummary(promoted).checkoutAvailable, false);
+    for (const other of [
+      ACCOUNT,
+      // Nobody has paid this one, as far as our records can tell.
+      { ...promoted, customerRef: null },
+      { ...promoted, sourceState: "active" },
+      { ...promoted, deleting: true },
+      ended(5),
+    ])
+      assert.equal(billingSummary(other).confirmingTransactionId, null, JSON.stringify(other));
   });
 
   it("answers neither paid nor cancelled while the returned payment is unknown", async () => {
@@ -546,8 +599,8 @@ describe("owner Exomem billing account", () => {
     const customerRef = `ctm_${"c".repeat(26)}`;
     const calls: Array<{ operation: string; input: unknown }> = [];
 
-    await assert.rejects(
-      startOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, {
+    assert.deepEqual(
+      await startOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, {
         load: async () => ({ ...ACCOUNT, transactionRef, providerEnvironment: "sandbox" }),
         resume: async (input) => {
           calls.push({ operation: "resume", input });
@@ -568,8 +621,7 @@ describe("owner Exomem billing account", () => {
           throw new Error("must not create a transaction after Paddle completed checkout");
         },
       }),
-      (error) =>
-        error instanceof ExomemHostedError && error.code === "EXOMEM_BILLING_STATE_CONFLICT"
+      { state: "confirming", transactionId: transactionRef }
     );
 
     assert.deepEqual(calls, [

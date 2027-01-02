@@ -669,7 +669,7 @@ Before any account can enrol, a release SHALL refuse an account with a factor or
 
 ### Requirement: The switch can name single accounts
 
-`EXOMEM_SIGN_IN_FACTORS` MAY hold tenant IDs, separated by commas. It SHALL then be on for those accounts alone, and every other account SHALL be answered as while it is `off`. A value that is neither `on` nor a tenant ID SHALL name no account.
+`EXOMEM_SIGN_IN_FACTORS` MAY hold tenant IDs, separated by commas. It SHALL then be on for those accounts alone, and every other account SHALL be answered as while it is `off`, with one exception: `/api/exomem/access/passkey` answers its passkey with `FACTOR_REFUSED` instead of 404. A value that is neither `on` nor a tenant ID SHALL name no account.
 
 #### Scenario: The switch names one account
 

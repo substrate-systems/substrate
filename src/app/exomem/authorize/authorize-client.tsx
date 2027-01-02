@@ -55,6 +55,8 @@ export type AccountFacts = {
   checkoutAvailable: boolean;
   /** The unpaid place was released, so checkout can start only after a new invitation. */
   placeReleased: boolean;
+  /** A payment that our records do not have yet; the checkout asks the server about it. */
+  confirmingTransactionId: string | null;
 };
 
 export type RequestApp = RequestOrigin & {
