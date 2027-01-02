@@ -190,7 +190,9 @@ export const shownTitle = (title: string | null) =>
 
 /** An excerpt as one plain line, without the title that stands above it. */
 export function plainExcerpt(excerpt: string | null, title: string | null): string | null {
+  // One line on the page shows far less than this.
   let text = (excerpt ?? "")
+    .slice(0, 2_000)
     .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
     .replace(/^\s*#+\s*/, "")
     .trim();
@@ -208,6 +210,12 @@ export function plainExcerpt(excerpt: string | null, title: string | null): stri
     // The name of the first section says less than its words.
     .replace(/^#+\s+[\p{Lu}][\w ]{2,22}?\s+(?=[\p{Lu}"“])/u, "")
     .replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]?\]?/g, "$1")
+    // What an assistant writes around a line: "- [open_question] Which wax? #wick ^wax".
+    .replace(
+      /(^|\s)- \[(?!x\])(\p{L}[\p{L}\p{N}_ ,-]*)\]\s+((?:(?!\s- \[)[^])*)/giu,
+      (_all, before: string, label: string, line: string) =>
+        `${before}${label.replaceAll("_", " ")}: ${line.replace(/(?:\s#\p{L}[\p{L}\p{N}_/-]*)*(?:\s\^[A-Za-z][A-Za-z0-9-]{2,})?\s*$/u, "")}`
+    )
     .replace(/[*`>#]+/g, "")
     .replace(/\s+/g, " ")
     .replace(/^- /, "")

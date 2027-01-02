@@ -26,7 +26,7 @@ export default function OnePage({ id }: { id: string }) {
   const { clock } = useHome();
   const router = useRouter();
   const ref = pageRef(id);
-  const read = useLibraryRead<LibraryPage>("page", ref ? { ref } : null);
+  const read = useLibraryRead<LibraryPage | null>("page", ref ? { ref } : null);
   const open = useCallback(
     (to: string) => {
       const href = pageHref(to);
@@ -35,7 +35,15 @@ export default function OnePage({ id }: { id: string }) {
     [router]
   );
   const through = [{ href: libraryHref(), title: "Library" }];
-  if (read.state !== "live")
+  const note = read.state === "live" ? read.value : undefined;
+  if (!ref || note === null)
+    return (
+      <>
+        <PageHead page="library" title="Page" through={through} />
+        <p className={styles.empty}>This page could not be found in your memory.</p>
+      </>
+    );
+  if (!note)
     return (
       <>
         <PageHead page="library" title="Page" through={through} />
@@ -55,7 +63,6 @@ export default function OnePage({ id }: { id: string }) {
         )}
       </>
     );
-  const note = read.value;
   const kind = (note.type === "entity" && note.kind) || note.type;
   const title = shownTitle(note.title);
   const day = changedOn(note.updated, clock);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { renderToString } from "react-dom/server";
-import { NoteMarkdown } from "../note-markdown";
+import { describeNote, NoteMarkdown } from "../note-markdown";
 
 const draw = (body: string, everyWord = true) =>
   renderToString(
@@ -96,4 +96,71 @@ it("shows a text as it is written where drawing it would end the page", () => {
 
 it("still leaves the marks of a program out of a note", () => {
   assert.doesNotMatch(draw("A kite.\n\n<!-- mark -->", false), /mark/);
+});
+
+// Catches a page that an assistant wrote and that showed its labels, tags and anchors as they are.
+it("shows an assistant's notation as a person reads it", () => {
+  const plain = (body: string) => read(body, false).replace(/\s+/g, " ").trim();
+  assert.equal(
+    plain(
+      "- [constraint] Keep the line **short** #kites #north-beach ^short-line\n" +
+        "- [constraint, rule] Never near [[People/Ada Example|Ada]] #kites (said in June) ^ada\n" +
+        "- [open_question] Which tail does [[Kites/Red kite.md]] need?"
+    ),
+    "Constraint Keep the line short Constraint, rule Never near Ada (said in June) " +
+      "Open question Which tail does Red kite need?"
+  );
+  const page = draw("- [fact] One\n- [fact] Two\n- [risk] Three", false);
+  assert.equal(page.match(/<b data-again/g)?.length, 1, "a repeated label is only read aloud");
+  assert.equal(plain("## Decision ^fly-early\n\nFly early."), "Decision Fly early.");
+  assert.equal(
+    plain("- derived_from [[Notes/Wind]]\n- supports [[Tides]]"),
+    "Derived from Wind Supports Tides"
+  );
+});
+
+it("leaves a person's own signs alone", () => {
+  const plain = (body: string) => read(body, false).replace(/\s+/g, " ").trim();
+  for (const text of [
+    "We won #1 and wrote it under #kites",
+    "Write `[[Kite]]` and `#kites ^one`",
+    "See [the tides](https://example.com) at ten",
+  ])
+    assert.equal(plain(text), text.replace(/`|\(http[^)]*\)|\[(?=the)|(?<=tides)\]/g, ""));
+  assert.match(plain("- [x] Buy string #shop"), /Buy string #shop$/);
+  assert.match(plain("- [Tides](https://example.com) at ten"), /^Tides at ten$/);
+  assert.equal(plain("- Track #1\n- Song #2"), "Track #1 Song #2");
+  // A label or a name that a person wrote keeps every word.
+  assert.equal(
+    plain("- [Mon, Wed, Fri] water the tomatoes\n- [Mon, Tue] rest"),
+    "Mon, Wed, Fri water the tomatoes Mon, Tue rest"
+  );
+  assert.equal(
+    plain("- [area] 20 m ^2\n- [pH] 7\n- [T-shirt] red"),
+    "Area 20 m ^2 pH 7 T-shirt red"
+  );
+  assert.equal(plain("## Bake at 200 ^C"), "Bake at 200 ^C");
+  assert.equal(
+    plain("[[Track #1]], [[C# in depth]], [[C#]] and [[Notes/Wax.md#Drying]]"),
+    "Track #1, C# in depth, C# and Wax"
+  );
+});
+
+it("reads a page of nothing but such signs quickly", () => {
+  const start = performance.now();
+  for (const sign of ["[[a", " #a", " ^a", "[", " (", " "])
+    draw(`- [fact] ${sign.repeat(100_000)} x`, false);
+  draw(`[[a${"#".repeat(160_000)}\u2028b]]`, false);
+  assert.ok(performance.now() - start < 20_000);
+});
+
+// Catches a page whose one line ended the viewer, which has to name the page before it draws it.
+it("names a page that is too deep to draw without an error", () => {
+  const deep = `${">".repeat(20_000)} fly`;
+  assert.deepEqual(describeNote(deep), { heading: null, summary: null });
+  assert.match(read(deep, false), /fly/);
+  assert.deepEqual(describeNote("# Kites\n\nNear [[Places/Pier]]."), {
+    heading: "Kites",
+    summary: "Near Pier.",
+  });
 });

@@ -12,6 +12,7 @@ import { exomemErrors } from "./errors";
 import { revokeEveryGrant } from "./grant-revocation";
 import { emitAccessEvent } from "./http";
 import { EXOMEM_RATE_LIMITS, giveBackExomemRateLimit, takeExomemRateLimit } from "./rate-limit";
+import { forgetOtherBrowsers, type SigningInBrowser } from "./recorded-browsers";
 import { countPendingTry, SIGN_IN_PENDING_MAX_TRIES, takeOwnerCodeBudgets } from "./second-step";
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
 import { checkCeremonyChallenge, consumeChallengeDigest, mintCeremonyChallenge } from "./sign-in-challenge";
@@ -55,10 +56,11 @@ export async function recoveryChallenge(pendingDigest: Buffer): Promise<Recovery
 
 /**
  * Everything a recovery ends, in the caller's transaction after the tenant lock: passkeys, the
- * authenticator app, owner sessions, pending sign-ins, recovery sessions, pending email changes and
- * every grant. Service credentials stay; the shared tenant predicate refuses them until a factor.
+ * authenticator app, owner sessions, pending sign-ins, recovery sessions, pending email changes,
+ * every grant and every other recorded browser. Service credentials stay; the shared tenant
+ * predicate refuses them until a factor.
  */
-async function applyRecovery(tx: ExomemSql, tenantId: string): Promise<void> {
+async function applyRecovery(tx: ExomemSql, tenantId: string, browser: SigningInBrowser): Promise<void> {
   await tx`
     /* exomem:recovery-revoke-passkeys */
     UPDATE exomem_passkeys SET revoked_at = now(), revoked_cause = 'recovery'
@@ -80,6 +82,7 @@ async function applyRecovery(tx: ExomemSql, tenantId: string): Promise<void> {
   await tx`/* exomem:recovery-drop-pending */ DELETE FROM exomem_sign_in_pending WHERE tenant_id = ${tenantId}::uuid`;
   await tx`/* exomem:recovery-drop-email-change */ DELETE FROM exomem_email_changes WHERE tenant_id = ${tenantId}::uuid`;
   await revokeEveryGrant(tx, tenantId);
+  await forgetOtherBrowsers(tx, tenantId, browser);
   await tx`
     /* exomem:recovery-set-pending-enrolment */
     UPDATE exomem_tenants SET factors_pending_since = now(), recovered_at = now() WHERE id = ${tenantId}::uuid
@@ -95,10 +98,10 @@ export type RecoveryOutcome = { tenantId: string; recovery: SessionMaterial & { 
  */
 export async function recoverWithCode(
   pendingDigest: Buffer,
-  input: { signatures: readonly CodeKeySignature[]; deviceCookie: string | null; network: string }
+  input: { signatures: readonly CodeKeySignature[]; browser: SigningInBrowser; network: string }
 ): Promise<RecoveryOutcome> {
   const pending = await countPendingTry(pendingDigest);
-  const giveBack = await takeOwnerCodeBudgets({ tenantId: pending.tenant_id, deviceCookie: input.deviceCookie, network: input.network });
+  const giveBack = await takeOwnerCodeBudgets({ tenantId: pending.tenant_id, deviceCookie: input.browser.deviceCookie, network: input.network });
   if (!giveBack) {
     // The pending sign-in still has tries left; the spent budget is a wait, not a new sign-in.
     emitAccessEvent({ event: "access.recovery.refused", outcome: "denied", tenantId: pending.tenant_id, stage: "budget" });
@@ -133,7 +136,7 @@ export async function recoverWithCode(
     if (!challenge) return null;
     const key = await verifyCodeKeySignatures(tx, { tenantId: tenant.id, challenge, signatures: input.signatures });
     if (!key) return null;
-    await applyRecovery(tx, tenant.id);
+    await applyRecovery(tx, tenant.id, input.browser);
     const inserted = await tx`
       /* exomem:recovery-session */
       INSERT INTO exomem_recovery_sessions (tenant_id, session_digest, csrf_digest, auth_methods, expires_at)

@@ -12,6 +12,7 @@ import {
   liveOAuthContinuationForNonce,
   oauthConsentPathForNonce,
 } from "./oauth-continuity";
+import { applyRecordedBrowserCookie, signingInBrowser } from "./recorded-browsers";
 import type { SecondStepCompleted, AdmitWithFactorCheck } from "./second-step";
 import { openInvitationSecondStep } from "./second-step";
 import { generateExternalToken, tokenDigest } from "./security";
@@ -106,7 +107,7 @@ export function browserAdmission(
       inviteDigest,
       oauth: live,
       // The second step records no window preferences: the account already has them.
-      options: { monthlyUpdateEmail: false, ownerFactorCheck },
+      options: { monthlyUpdateEmail: false, ownerFactorCheck, browser: signingInBrowser(request) },
     });
     return admitted ? { ...admitted, expired: formNonce !== null && !live } : null;
   };
@@ -141,6 +142,7 @@ export async function secondStepCompleted(
       : (completed as Extract<typeof completed, { kind: "session" }>).session,
     request
   );
+  applyRecordedBrowserCookie(response, request);
   clearPendingCookie(response);
   clearRecoveryCookies(response);
   applySignInDeviceCookie(response, completed.tenantId);
@@ -168,6 +170,7 @@ export async function recoveryFinished(
     { status: 200, headers: NO_STORE }
   );
   await applySessionCookies(response, ownerSession, request);
+  applyRecordedBrowserCookie(response, request);
   clearRecoveryCookies(response);
   return response;
 }

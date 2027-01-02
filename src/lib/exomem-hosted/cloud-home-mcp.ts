@@ -16,8 +16,7 @@
  * Browser callers never choose a tool, tenant, gateway or cell.
  */
 
-import { randomInt, randomUUID } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
+import { randomUUID } from "node:crypto";
 import { createParser } from "eventsource-parser";
 import { z } from "zod";
 import {
@@ -32,6 +31,7 @@ import {
   HomePasteWarnings,
   type HomePasteOutcome,
 } from "../exomem/cloud-home-paste-contract";
+import { HOME_CALL_MS, HOME_LIBRARY_MS, HOME_SAVE_MS } from "../exomem/gateway-wait";
 import { loadExomemCloudResource, type EnvironmentSource } from "./cloud-config";
 import {
   isReleaseVersion,
@@ -61,16 +61,9 @@ import {
 } from "./sessions";
 
 const CLOUD_HOME_TOKEN_TTL_SECONDS = 120;
-const CELL_CALL_TIMEOUT_MS = 5_000;
-// About three seconds in all, which outlasts the few reads that Home sends together.
-const TURN_WAITS_MS = [200, 300, 400, 500, 600, 700];
-// A Source save answers after its files commit, which takes longer than a read on a large vault.
-// Only the paste save waits this long; a slower answer is still "unknown" and is never retried.
-const CELL_SAVE_TIMEOUT_MS = 15_000;
 const MAX_CELL_ANSWER_BYTES = 256 * 1024;
 type CallLimits = { timeoutMs: number; maxBytes?: number };
-/** A person waits for a list or a search of their own memory, and a large one takes longer. */
-export const LIBRARY_LIMITS: CallLimits = { timeoutMs: 12_000, maxBytes: 1024 * 1024 };
+export const LIBRARY_LIMITS: CallLimits = { timeoutMs: HOME_LIBRARY_MS, maxBytes: 1024 * 1024 };
 // MCP 2026-07-28 carries the protocol metadata in each request, so a stateless
 // call needs no `initialize` round trip first.
 const MCP_PROTOCOL_VERSION = "2026-07-28";
@@ -637,26 +630,12 @@ async function readCellAnswer(
   return answer;
 }
 
-/**
- * The gateway serves only a few calls of one app at a time and refuses the next with 429 before it
- * reaches the cell, so the same call, a write too, goes out again until it gets its turn.
- */
-async function inTurn(send: () => Promise<Response>): Promise<Response> {
-  for (const wait of TURN_WAITS_MS) {
-    const response = await send();
-    if (response.status !== 429) return response;
-    await response.body?.cancel();
-    await delay(wait + randomInt(100));
-  }
-  return send();
-}
-
 /** One stateless `tools/call` through the gateway, read through a schema. */
 async function callHomeTool(
   principal: CloudHomePrincipal,
   call: HomeToolCall | CloudViewerToolCall,
   dependencies: CloudHomeDependencies,
-  { timeoutMs, maxBytes: room }: CallLimits = { timeoutMs: CELL_CALL_TIMEOUT_MS }
+  { timeoutMs, maxBytes: room }: CallLimits = { timeoutMs: HOME_CALL_MS }
 ): Promise<CellAnswer> {
   const { mcpUrl, acceptedResources } = loadExomemCloudResource(dependencies.env);
   const minted = await mintHomeAccessToken(principal, mcpUrl, acceptedResources);
@@ -668,37 +647,35 @@ async function callHomeTool(
   const requestId = randomUUID();
   let response: Response;
   try {
-    response = await inTurn(() =>
-      (dependencies.fetchCell ?? fetch)(mcpUrl, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${token.reveal()}`,
-          "content-type": "application/json",
-          // A Streamable HTTP server refuses a POST that does not accept both answer formats (406).
-          accept: "application/json, text/event-stream",
-          "mcp-protocol-version": MCP_PROTOCOL_VERSION,
-          "mcp-method": "tools/call",
-          "mcp-name": call.name,
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: requestId,
-          method: "tools/call",
-          params: {
-            name: call.name,
-            arguments: call.arguments,
-            _meta: {
-              "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
-              "io.modelcontextprotocol/clientCapabilities": {},
-              "io.modelcontextprotocol/clientInfo": HOME_CLIENT_INFO,
-            },
+    response = await (dependencies.fetchCell ?? fetch)(mcpUrl, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token.reveal()}`,
+        "content-type": "application/json",
+        // A Streamable HTTP server refuses a POST that does not accept both answer formats (406).
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": MCP_PROTOCOL_VERSION,
+        "mcp-method": "tools/call",
+        "mcp-name": call.name,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: requestId,
+        method: "tools/call",
+        params: {
+          name: call.name,
+          arguments: call.arguments,
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
+            "io.modelcontextprotocol/clientCapabilities": {},
+            "io.modelcontextprotocol/clientInfo": HOME_CLIENT_INFO,
           },
-        }),
-        signal: AbortSignal.timeout(timeoutMs),
-        // The bearer goes to the configured gateway and nowhere a redirect points.
-        redirect: "error",
-      })
-    );
+        },
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+      // The bearer goes to the configured gateway and nowhere a redirect points.
+      redirect: "error",
+    });
   } catch {
     logUnavailable(call.name, "CELL_UNREACHABLE", "transport");
     return { kind: "unavailable", view: unavailable("CELL_UNREACHABLE") };
@@ -712,6 +689,8 @@ async function callHomeTool(
       (call.name === "read_page" ||
       call.name === "query_records" ||
       call.name === "query_plan_items" ||
+      // The notes of twenty releases, each of them several times in one answer.
+      (call.name === "read_instructions" && call.arguments.section === "whats_new") ||
       (call.name === "inspect_memory" && call.arguments.operation === "graph.map")
         ? 1024 * 1024
         : MAX_CELL_ANSWER_BYTES);
@@ -789,7 +768,7 @@ export async function startSourceRefresh(
         },
       },
       dependencies,
-      { timeoutMs: CELL_SAVE_TIMEOUT_MS }
+      { timeoutMs: HOME_SAVE_MS }
     );
   } catch {
     // The connection is made by now, so a failure here only means that the fetch has not started.
@@ -1326,7 +1305,7 @@ export async function handleCloudHomePasteRequest(
         },
       },
       dependencies,
-      { timeoutMs: CELL_SAVE_TIMEOUT_MS }
+      { timeoutMs: HOME_SAVE_MS }
     );
     return respond(pasteOutcome(answer));
   } catch (error) {

@@ -2,6 +2,10 @@ import { NextResponse } from "next/server";
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { exomemErrors } from "@/lib/exomem-hosted/errors";
 import { signInWithPasskey } from "@/lib/exomem-hosted/passkeys";
+import {
+  applyRecordedBrowserCookie,
+  signingInBrowser,
+} from "@/lib/exomem-hosted/recorded-browsers";
 import { destinationFor } from "@/lib/exomem-hosted/second-step-routes";
 import { applySessionCookies, clearMagicLinkChallengeCookie } from "@/lib/exomem-hosted/sessions";
 import { applySignInDeviceCookie } from "@/lib/exomem-hosted/sign-in-device";
@@ -31,7 +35,8 @@ export async function POST(request: Request): Promise<NextResponse> {
     const formNonce = stringField(body, "formNonce", { optional: true });
     const session = await signInWithPasskey(
       credentialField<AuthenticationResponseJSON>(body),
-      settings
+      settings,
+      signingInBrowser(request)
     );
     const signInReturn = pendingSignInReturn(request);
     const response = json(
@@ -43,6 +48,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     );
     signInReturn.clear(response);
     await applySessionCookies(response, session, request);
+    applyRecordedBrowserCookie(response, request);
     clearMagicLinkChallengeCookie(response, request);
     applySignInDeviceCookie(response, session.tenantId);
     return response;

@@ -4,11 +4,13 @@ import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it, mock } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { generateIdentity, identityToRecipient } from "age-encryption";
 import { Pool, type PoolClient } from "pg";
 import { applyMigrations } from "../../../../scripts/migrate";
 import { randomCloudCellId } from "../cloud-admission";
 import { cloudExportReply, cloudProtectedExportLink } from "../../exomem/cloud-export-contract";
+import { GATEWAY_WAIT_MS, HOME_CALL_MS, HOME_LIBRARY_MS } from "../../exomem/gateway-wait";
 import {
   handleCloudExportLinkRequest,
   handleCloudExportsRequest,
@@ -1080,6 +1082,32 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.equal(minted.rows[0].tokens, 0);
     });
 
+    it("reports a level as set when the change waited nearly the gateway's whole wait", async (t) => {
+      const alice = await owner();
+      // A tenth of the real times.
+      const limit = AbortSignal.timeout.bind(AbortSignal);
+      t.mock.method(AbortSignal, "timeout", (ms: number) => limit(ms / 10));
+      const stored = { coding: "off", conversation: "balanced" };
+      const cell = fakeCell((call) => {
+        const change = call.arguments.change as { involvement: string } | undefined;
+        if (change) stored.conversation = change.involvement;
+        return memorySettings(stored);
+      });
+      const waiting = (async (url: string, init: RequestInit) => {
+        if (String(init.body).includes('"change"')) {
+          await delay((GATEWAY_WAIT_MS - 200) / 10, undefined, { signal: init.signal! });
+        }
+        return cell.fetchCell(url, init);
+      }) as typeof fetch;
+      const answer = await putLevel(alice, waiting, {
+        context: "conversation",
+        level: "light",
+        expected_revision: "coding=off;conversation=balanced",
+      });
+      assert.equal(stored.conversation, "light");
+      assert.equal(answer.status, 200);
+    });
+
     it("writes a level over the levels it read, and answers a stale revision with the current levels", async () => {
       const alice = await owner();
       const stored = { coding: "off", conversation: "balanced" };
@@ -1407,6 +1435,23 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.equal(cell.calls.length, 1);
       assert.equal(cell.calls[0]!.tool, "read_instructions");
       assert.deepEqual(cell.calls[0]!.arguments, { profile: "compact", section: "whats_new" });
+    });
+
+    it("still shows What's new when the notes of all releases are long together", async () => {
+      const alice = await owner();
+      const text = "A sentence about one change. ".repeat(6);
+      const cell = whatsNewCell(
+        "1.20.0",
+        Array.from({ length: 20 }, (_, release) => ({
+          version: `1.${20 - release}.0`,
+          released_on: "2099-01-01",
+          notes: Array<string>(50).fill(text),
+          items: Array(50).fill({ title: "One change", text, group: "find" }),
+        }))
+      );
+      const view = await getWhatsNew(alice, cell.fetchCell);
+      assert.equal(view.state, "live");
+      assert.equal((view.releases as unknown[]).length, 20);
     });
 
     it("shows an owner with no dismissal only releases dated after the day the cell was created", async () => {
@@ -2198,7 +2243,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         return Math.max(...waits);
       };
       await read(alice, "list", { of: "collections" }, { collections: [] });
-      assert.equal(longest(), 12_000);
+      assert.equal(longest(), HOME_LIBRARY_MS);
       for (const [handle, operation, path, body] of [
         [handleCloudLibraryRequest, "pages", "library/pages", { view: { of: "newest" } }],
         [
@@ -2216,7 +2261,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
             env: { ...env, EXOMEM_CLOUD_VIEWER_ENABLED: "true" },
           }
         );
-        assert.equal(longest(), operation === "pages" ? 12_000 : 5_000, operation);
+        assert.equal(longest(), operation === "pages" ? HOME_LIBRARY_MS : HOME_CALL_MS, operation);
       }
     });
 
@@ -2616,63 +2661,28 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       return { status: response.status, body: await json(response), calls: cell.calls, response };
     };
     const noPages = { result: { hits: [] } };
-    /** The gateway before the cell: it refuses a call while it already serves `limit` of them. */
-    const gateway = (cell: ReturnType<typeof fakeCell>, limit: number) => {
-      let serving = 0;
+
+    it("shows a read that the gateway refuses once as unavailable, and sends it once", async () => {
+      const alice = await owner();
+      const cell = fakeCell(() => noPages);
       let refused = 0;
-      const fetchCell = (async (...call: Parameters<typeof fetch>) => {
-        if (serving >= limit) {
-          refused += 1;
-          return Response.json({ error: "RATE_LIMITED" }, { status: 429 });
-        }
-        serving += 1;
-        try {
-          await new Promise((done) => setTimeout(done, 300));
-          return await cell.fetchCell(...call);
-        } finally {
-          serving -= 1;
-        }
-      }) as typeof fetch;
-      return { fetchCell, refused: () => refused };
-    };
-
-    it("answers every read that Home sends together, though the gateway serves four at a time", async () => {
-      const alice = await owner();
-      const cell = fakeCell(() => noPages);
-      const busy = gateway(cell, 4);
-      const answers = await Promise.all(
-        Array.from({ length: 9 }, () =>
-          handleCloudLibraryRequest(
-            browserRequest(alice, "POST", "/api/exomem/cloud/library/pages", {
-              view: { of: "newest" },
-            }),
-            "pages",
-            { fetchCell: busy.fetchCell, env: libraryEnv }
-          )
-        )
-      );
-      assert.deepEqual(
-        answers.map((answer) => answer.status),
-        Array.from({ length: 9 }, () => 200)
-      );
-      assert.ok(busy.refused() > 0);
-      assert.equal(cell.calls.length, 9);
-    });
-
-    it("gives up on a gateway that keeps refusing, and never reaches the cell", async () => {
-      const alice = await owner();
-      const cell = fakeCell(() => noPages);
-      const full = gateway(cell, 0);
       const answer = await handleCloudLibraryRequest(
         browserRequest(alice, "POST", "/api/exomem/cloud/library/pages", {
           view: { of: "newest" },
         }),
         "pages",
-        { fetchCell: full.fetchCell, env: libraryEnv }
+        {
+          fetchCell: (async (...call: Parameters<typeof fetch>) => {
+            if (refused) return cell.fetchCell(...call);
+            refused += 1;
+            return Response.json({ error: "RATE_LIMITED" }, { status: 429 });
+          }) as typeof fetch,
+          env: libraryEnv,
+        }
       );
       assert.equal(answer.status, 503);
       assert.deepEqual(await json(answer), { tenantId: alice.tenantId, state: "unavailable" });
-      assert.equal(full.refused(), 7);
+      assert.equal(refused, 1);
       assert.equal(cell.calls.length, 0);
     });
 
@@ -2880,6 +2890,11 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
     it("opens one page with what it is, and no vault path", async () => {
       const alice = await owner();
       const body = { ref: "abcdefg.hjkm" };
+      for (const code of ["REFERENCE_NOT_FOUND", "NOT_FOUND"]) {
+        const gone = await read(alice, "page", body, { error: { code } });
+        assert.deepEqual([gone.status, gone.body.state, gone.body.value], [200, "live", null]);
+      }
+      assert.equal((await read(alice, "page", body, { error: { code: "BUSY" } })).status, 503);
       const page = await read(alice, "page", body, {
         path: "Private/path.md",
         title: "Ada Example",

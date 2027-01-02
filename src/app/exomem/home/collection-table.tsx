@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import type { RowsPage } from "./collection-reads";
 import { type Show, useCollectionRead } from "./collection-state";
 import { Drop } from "./collection-tools";
@@ -66,6 +66,30 @@ export function TablePlaceholder({ first }: { first?: boolean }) {
 
 /** As many as one question to the memory names, the one of the name among them. */
 const MOST_COLUMNS = 63;
+
+const headWord = (field: Field) =>
+  field.unit ? `${fieldWord(field.name)}, ${field.unit}` : fieldWord(field.name);
+
+/** The room that a column needs: a day, a time and a number need the same in every row. */
+const roomOf = (field: Field, place: number, phone: boolean): number => {
+  if (place === 0) return 96;
+  if (!isDate(field) && !isNumber(field)) return phone ? 72 : 80;
+  const least = phone ? 88 : field.type === "datetime" ? 148 : isDate(field) ? 106 : 88;
+  // Its head, with the sign of the order, in letters of 8 pixels.
+  return Math.max(least, Math.min(phone ? 110 : 150, (headWord(field).length + 2) * 8));
+};
+const ROOM_BETWEEN = 18;
+const roomOfAll = (columns: Field[]) =>
+  columns.reduce((all, field, place) => all + roomOf(field, place, false) + ROOM_BETWEEN, 0);
+const widths = (columns: Field[], phone = false) =>
+  columns
+    .map((field, place) => {
+      const room = `${roomOf(field, place, phone)}px`;
+      if (place > 0 && (isDate(field) || isNumber(field))) return room;
+      const short = field.type === "enum" || field.type === "boolean";
+      return `minmax(${room}, ${place === 0 ? 2.2 : short ? 1.25 : 1.5}fr)`;
+    })
+    .join(" ");
 
 function Columns({ of, about, view, show }: Omit<TableProps, "id" | "heading">) {
   const [name, ...rest] = columnsOf(about, of, view.columns);
@@ -172,18 +196,29 @@ export function RowsTable({ of, id, about, view, show, heading }: TableProps) {
       </div>
       {/* The heads stay while the rows load, and with them the place of the keyboard. */}
       {(loading || (page && page.rows.length > 0)) && (
-        <table className={styles.table}>
-          <thead>
-            <tr>
+        // The rows are grids, which not every browser still reads out as a table by itself.
+        <table
+          role="table"
+          className={styles.table}
+          style={
+            {
+              "--all": widths(columns),
+              "--four": widths(columns.slice(0, 4)),
+              "--three": widths(columns.slice(0, 3), true),
+              "--least": `${roomOfAll(columns)}px`,
+            } as CSSProperties
+          }
+        >
+          <thead role="rowgroup">
+            <tr role="row">
               {columns.map((field) => {
                 const sorted = order?.field === field.name;
                 const plain = field.type === "array" || field.type === "object";
-                const face = field.unit
-                  ? `${fieldWord(field.name)}, ${field.unit}`
-                  : fieldWord(field.name);
+                const face = headWord(field);
                 return (
                   <th
                     key={field.name}
+                    role="columnheader"
                     scope="col"
                     data-right={isNumber(field) || isDate(field) ? "" : undefined}
                     aria-sort={sorted ? (order.descending ? "descending" : "ascending") : undefined}
@@ -214,7 +249,7 @@ export function RowsTable({ of, id, about, view, show, heading }: TableProps) {
             </tr>
           </thead>
           {page && !loading && (
-            <tbody>
+            <tbody role="rowgroup">
               {page.rows.map((row, place) => (
                 <TableRow
                   key={row.id ?? place}
@@ -341,7 +376,7 @@ function TableRow({
   open: () => void;
 }) {
   return (
-    <tr>
+    <tr role="row">
       {columns.map((field, place) => {
         const word = valueWord(
           valueIn(row, field.name),
@@ -353,7 +388,7 @@ function TableRow({
         );
         const right = isNumber(field) || isDate(field) ? "" : undefined;
         return place === 0 ? (
-          <th key={field.name} scope="row" data-right={right}>
+          <th key={field.name} role="rowheader" scope="row" data-right={right}>
             {href ? (
               <Link href={href} prefetch={false} onClick={open}>
                 {word || "Without a name"}
@@ -363,7 +398,7 @@ function TableRow({
             )}
           </th>
         ) : (
-          <td key={field.name} data-right={right} title={word || undefined}>
+          <td key={field.name} role="cell" data-right={right} title={word || undefined}>
             {word}
           </td>
         );

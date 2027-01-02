@@ -6,11 +6,12 @@ import { unified } from "unified";
 import remarkRehype from "remark-rehype";
 import rehypeReact from "rehype-react";
 import { toString } from "mdast-util-to-string";
-import { drawable, leadsTo, parseEveryWord, parseExomemMarkdown } from "@/lib/exomem/markdown";
+import { drawable, leadsTo, parseEveryWord, parseKeptPage } from "@/lib/exomem/markdown";
 
 /** The note's own heading and first prose paragraph supply its reader and preview. */
 export function describeNote(body: string) {
-  const tree = parseExomemMarkdown(body);
+  const tree = drawable(body, parseKeptPage);
+  if (!tree) return { heading: null, summary: null };
   const heading = tree.children.find((node) => node.type === "heading" && node.depth === 1);
   const paragraph = tree.children.find((node) => node.type === "paragraph");
   return {
@@ -51,7 +52,7 @@ export function NoteMarkdown({
     function Image({ alt }: { alt?: string }) {
       return alt ? <span>{alt}</span> : null;
     }
-    const tree = drawable(body, everyWord ? parseEveryWord : parseExomemMarkdown);
+    const tree = drawable(body, everyWord ? parseEveryWord : parseKeptPage);
     if (!tree) return <p style={{ whiteSpace: "pre-wrap" }}>{body}</p>;
     const first = tree.children[0];
     if (first?.type === "heading" && first.depth === 1 && toString(first).trim() === title.trim())

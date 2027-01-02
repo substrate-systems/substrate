@@ -500,6 +500,15 @@ export async function home(
     await until(() => button(label), `the "${label}" button`);
     await act(async () => button(label)!.click());
   };
+  /** The second press of a double click, which the browser counts in the event. */
+  const pressAgain = async (label: string) => {
+    const event = new dom.window.MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      detail: 2,
+    });
+    await act(async () => void button(label)!.dispatchEvent(event));
+  };
   const type = async (label: string, value: string) => {
     const field = [...dom.window.document.querySelectorAll("label")].find(
       (element) => element.textContent === label
@@ -541,6 +550,7 @@ export async function home(
     button,
     until,
     click,
+    pressAgain,
     showSection,
     type,
     submit,

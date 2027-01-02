@@ -21,7 +21,7 @@ import {
   rotateOAuthRefreshTokenAtomic,
 } from "../oauth-store";
 import { findCloudOAuthAccessToken } from "../cloud-oauth";
-import { findExomemSessionByDigest, rotateExomemSessionAtomic } from "../db";
+import { findExomemSessionByDigest } from "../db";
 import {
   authenticateMarketplaceReviewerCredential,
   generateMarketplaceReviewerCredential,
@@ -346,27 +346,12 @@ describe("Cloud reviewer PostgreSQL authority", { skip: !databaseUrl }, () => {
     assert.equal(credential.rows[0].candidate_id, null);
   });
 
-  it("preserves reviewer identity and expiry when a browser session is rotated", async () => {
+  it("binds a pending authorization to the reviewer who signed in", async () => {
     const fixture = await reviewerFixture();
     // The consent page must receive the actual transaction binding, not lose
     // it between PostgreSQL and the pending-authorization result.
     const pending = await findPendingOAuthAuthorization(fixture.transactionDigest);
     assert.equal(pending?.reviewerCredentialId, fixture.credentialId);
-    const digest = randomBytes(32);
-    assert.ok(
-      await rotateExomemSessionAtomic({
-        sessionId: fixture.sessionId,
-        sessionDigest: digest,
-        csrfDigest: randomBytes(32),
-        expiresAt: new Date(Date.now() + 86_400_000),
-      })
-    );
-    const session = await pool.query(
-      "SELECT reviewer_credential_id, expires_at FROM exomem_sessions WHERE session_digest = $1",
-      [digest]
-    );
-    assert.equal(session.rows[0].reviewer_credential_id, fixture.credentialId);
-    assert.ok(session.rows[0].expires_at.getTime() <= fixture.expiresAt.getTime());
   });
 
   it("refuses a refresh whose reviewer identity differs despite NULL candidate lineage", async () => {

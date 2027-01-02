@@ -147,6 +147,7 @@ async function scrubCloudTenant(proof: BillingDeletionTarget): Promise<boolean> 
           factor_recommendation_dismissed_at = NULL,
           recovered_at = NULL,
           recovery_acknowledged_at = NULL,
+          device_cookie_counts_until = NULL,
           updated_at = now()
       WHERE id = ${tenantId}::uuid
       RETURNING deleted_at::text AS deleted_at
@@ -307,6 +308,7 @@ async function scrubCloudTenant(proof: BillingDeletionTarget): Promise<boolean> 
     // Deleting the owner and recovery sessions also deletes their email checks (ON DELETE CASCADE).
     await tx`DELETE FROM exomem_sessions WHERE tenant_id = ${tenantId}::uuid`;
     await tx`DELETE FROM exomem_recovery_sessions WHERE tenant_id = ${tenantId}::uuid`;
+    await tx`DELETE FROM exomem_recorded_browsers WHERE tenant_id = ${tenantId}::uuid`;
     await tx`DELETE FROM exomem_sign_in_pending WHERE tenant_id = ${tenantId}::uuid`;
     await tx`DELETE FROM exomem_passkeys WHERE tenant_id = ${tenantId}::uuid`;
     await tx`DELETE FROM exomem_totp_authenticators WHERE tenant_id = ${tenantId}::uuid`;

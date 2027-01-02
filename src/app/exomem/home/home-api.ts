@@ -21,6 +21,7 @@ import {
   SourceConnectionOutcome,
   SourceConnectionView,
 } from "@/lib/exomem/cloud-source-connection-contract";
+import { BROWSER_CONNECT_MS } from "@/lib/exomem/gateway-wait";
 import { isExomemMoney } from "@/lib/exomem/money";
 import {
   isTenantLockNoticeChange,
@@ -680,7 +681,7 @@ export async function changeSourceConnection(
     change,
     ownerCsrf,
     // Outlasts the route's own limit, so its answer arrives first.
-    AbortSignal.timeout(35_000)
+    AbortSignal.timeout(BROWSER_CONNECT_MS)
   );
   if (status === 429) return { state: "rate_limited" };
   const outcome = SourceConnectionOutcome.safeParse(body);
@@ -818,4 +819,10 @@ export async function signOut(): Promise<boolean> {
     if (error instanceof SignedOutError) return true;
     throw error;
   }
+}
+
+/** Ends every sign-in of the account. With a session that ended already it throws, and ends none. */
+export async function signOutEverywhere(): Promise<boolean> {
+  const { status } = await send("POST", "/api/evermatter/access/sign-out-everywhere", {});
+  return status >= 200 && status < 300;
 }

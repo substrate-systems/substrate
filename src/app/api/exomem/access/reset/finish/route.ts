@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { keysSideRecords } from "@/lib/exomem-hosted/ceremony-proof";
 import { exomemErrors } from "@/lib/exomem-hosted/errors";
+import {
+  applyRecordedBrowserCookie,
+  signingInBrowser,
+} from "@/lib/exomem-hosted/recorded-browsers";
 import { finishSignInReset } from "@/lib/exomem-hosted/sign-in-reset";
 import { destinationFor } from "@/lib/exomem-hosted/second-step-routes";
 import { applySessionCookies } from "@/lib/exomem-hosted/sessions";
@@ -27,6 +31,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     if (!digest) throw exomemErrors.secondStepInvalid();
     const finished = await finishSignInReset({
       pendingDigest: digest,
+      browser: signingInBrowser(request),
       settings: signInFactorSettings(),
       records: keysSideRecords,
     });
@@ -37,6 +42,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       { status: 200, headers: NO_STORE }
     );
     await applySessionCookies(response, finished, request);
+    applyRecordedBrowserCookie(response, request);
     clearPendingCookie(response);
     applySignInDeviceCookie(response, finished.tenantId);
     return response;

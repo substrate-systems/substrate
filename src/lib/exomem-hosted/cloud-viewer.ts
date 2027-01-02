@@ -263,6 +263,9 @@ function logRead(surface: string, operation: string, outcome: string, started: n
   });
 }
 
+/** The server's words for a topic that it does not have, and for a page. */
+const NOT_THERE: ReadonlySet<string> = new Set(["NOT_FOUND", "REFERENCE_NOT_FOUND"]);
+
 /**
  * One server-selected read for the signed-in owner. The body's schema is strict, so no browser
  * field can select a tool, and the session alone supplies the tenant.
@@ -319,7 +322,7 @@ export async function handleOwnedRead<Body extends OwnedBody>(
         logRead(read.surface, read.operation, refused, started);
         return respond({ tenantId: session.tenantId, state: "live", value: { refused } });
       }
-      const absent = answer.code === "NOT_FOUND" ? read.absent?.(parsed.data) : undefined;
+      const absent = NOT_THERE.has(answer.code) ? read.absent?.(parsed.data) : undefined;
       if (absent !== undefined) {
         logRead(read.surface, read.operation, "absent", started);
         return respond({ tenantId: session.tenantId, state: "live", value: absent });

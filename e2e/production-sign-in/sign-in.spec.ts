@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext, type Cookie, type Page } from "@playwright/test";
 import { codeCopy, failureCopy, sentCopy, startCopy } from "../../src/app/exomem/_journey/copy";
 import { exemptFromBotCheck } from "./bot-check";
-import { inboxSettings, waitForCode } from "./inbox";
+import { inboxSettings, newBrowserEmails, waitForCode, waitForNewBrowserEmail } from "./inbox";
 
 // Sign-in at the live site, as a person does it: ask for a code, read it from the email, type it.
 // What each case proves:
@@ -10,9 +10,15 @@ import { inboxSettings, waitForCode } from "./inbox";
 // - the server's bot check: a start request without a Turnstile token or the proof secret is
 //   refused, so the server still enforces the check (it sends no email);
 // - the emailed code: a wrong code is refused, the right code reaches Home, the same code cannot
-//   sign in again, and signing out ends the run's session.
+//   sign in again, and signing out ends the run's session;
+// - the email about a new browser: it reaches the address after the sign-in.
 // The coded sign-in skips the bot check through the site's proof exemption (bot-check.ts). One run
-// sends one email and spends two refused tries, far inside the address's limits.
+// sends two emails and spends two refused tries, far inside the address's limits.
+
+/** The site sends the email about a new browser at once only below this number in 24 hours. */
+const NEW_BROWSER_EMAILS_A_DAY = 3;
+/** A job sends that email, usually within about a minute. A late job is no failure. */
+const NEW_BROWSER_EMAIL_MS = 5 * 60_000;
 
 test("an old sign-in link shows that links no longer work", async ({ page }) => {
   // Sign-in emails sent before the move to codes carried a token in the link's fragment.
@@ -73,6 +79,8 @@ test.describe.serial("sign-in with an emailed code", () => {
   let askingWindow: Cookie[];
   /** The origin of the page that signed in, which the browser's cookies belong to. */
   let signInOrigin: string;
+  /** Just before the right code was typed. */
+  let signedInAt: Date;
 
   test.beforeAll(async ({ browser }) => {
     const { address } = inboxSettings();
@@ -106,6 +114,7 @@ test.describe.serial("sign-in with an emailed code", () => {
   test("the right code signs in and reaches Home", async () => {
     askingWindow = await context.cookies();
     signInOrigin = new URL(page.url()).origin;
+    signedInAt = new Date(Date.now() - 1_000);
     await page.getByLabel(codeCopy.label).fill(code);
     await expect(page).toHaveURL(/\/home$/, { timeout: 30_000 });
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -142,5 +151,16 @@ test.describe.serial("sign-in with an emailed code", () => {
   test("signing out ends the run's session", async () => {
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page.getByRole("dialog", { name: "Signed out" })).toBeVisible();
+  });
+
+  // Last, because in a serial group a failure skips the cases after it.
+  test("the owner hears of the new browser", async () => {
+    test.setTimeout(NEW_BROWSER_EMAIL_MS + 60_000);
+    const before = (await newBrowserEmails()).filter((receivedAt) => receivedAt < signedInAt);
+    test.skip(
+      before.length >= NEW_BROWSER_EMAILS_A_DAY,
+      "Earlier runs today used up the limit, so this sign-in's email comes later."
+    );
+    await waitForNewBrowserEmail(signedInAt, NEW_BROWSER_EMAIL_MS);
   });
 });

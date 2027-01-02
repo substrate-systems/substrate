@@ -91,6 +91,23 @@ export function signInDeviceCookieWellFormed(cookie: string | null): boolean {
   return readSignInDeviceCookie(cookie) !== null;
 }
 
+/** The cookie's parts when it is a live device cookie for `tenantId`: shape, dates and MAC. */
+function verifiedSignInDevice(
+  cookie: string | null,
+  tenantId: string,
+  input: { now?: Date; key?: Buffer }
+): { issuedAt: number; nonce: string } | null {
+  const parts = readSignInDeviceCookie(cookie, input.now);
+  if (!parts) return null;
+  const expected = mac(
+    tenantId,
+    parts.issuedAt,
+    parts.nonce,
+    input.key ?? controlPlaneKeyFromEnv()
+  );
+  return constantTimeSecretEqual(expected, parts.tag) ? parts : null;
+}
+
 /**
  * The browser's own budget key when `cookie` is a live device cookie for `tenantId`, else null. A
  * missing, malformed, forged, expired or other account's cookie all answer null, the same as no
@@ -101,16 +118,22 @@ export function knownSignInDevice(
   tenantId: string,
   input: { now?: Date; key?: Buffer } = {}
 ): string | null {
-  const parts = readSignInDeviceCookie(cookie, input.now);
-  if (!parts) return null;
-  const expected = mac(
-    tenantId,
-    parts.issuedAt,
-    parts.nonce,
-    input.key ?? controlPlaneKeyFromEnv()
-  );
-  if (!constantTimeSecretEqual(expected, parts.tag)) return null;
-  return `${tenantId} ${parts.nonce}`;
+  const device = verifiedSignInDevice(cookie, tenantId, input);
+  return device && `${tenantId} ${device.nonce}`;
+}
+
+/**
+ * When the sign-in to `tenantId` that set this cookie happened, or null for a cookie that
+ * `knownSignInDevice` refuses. Only the check for browsers from before the release of
+ * `email-owner-on-new-browser` reads it, so it can go 400 days after that release.
+ */
+export function signInDeviceIssuedAt(
+  cookie: string | null,
+  tenantId: string,
+  input: { now?: Date; key?: Buffer } = {}
+): Date | null {
+  const device = verifiedSignInDevice(cookie, tenantId, input);
+  return device && new Date(device.issuedAt * 1000);
 }
 
 export function signInDeviceCookieFromRequest(request: Request): string | null {

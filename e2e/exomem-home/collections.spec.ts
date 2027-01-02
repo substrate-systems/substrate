@@ -210,6 +210,14 @@ test("a table sorts, pages and filters in the memory, and the view has an addres
     "descending"
   );
   await expect(rows.nth(1)).toContainText("Kite 41");
+  // A day at the right of its column ran into the word at the left of the next one.
+  const gaps = await rows.nth(1).evaluate((row) => {
+    const cells = [...row.children].map((cell) => cell.getBoundingClientRect());
+    const shown = cells.filter(({ width }) => width > 0);
+    return shown.slice(1).map(({ left }, place) => left - shown[place].right);
+  });
+  expect(gaps.length).toBeGreaterThan(1);
+  expect(Math.min(...gaps)).toBeGreaterThanOrEqual(12);
   await shot(page, "table");
 
   await page.getByRole("button", { name: "Name", exact: true }).click();
@@ -219,9 +227,10 @@ test("a table sorts, pages and filters in the memory, and the view has an addres
   await expect(page.getByText("26 to 50 of 64")).toBeVisible();
 
   const find = page.getByRole("searchbox", { name: "Find by name" });
-  await find.fill("kite 6");
-  await find.press("Enter");
+  // Nobody has to press Enter, and the field keeps the keyboard for the next letter.
+  await find.pressSequentially("kite 6");
   await expect(page.getByText("5 items").first()).toBeVisible();
+  await expect(find).toBeFocused();
   await expect(page.getByRole("button", { name: /Remove the filter: Name has/ })).toBeVisible();
   await expect(page).toHaveURL(/#.*kite/);
   await page.reload();
@@ -295,9 +304,9 @@ test("a chart gives the memory's numbers, and a bar leads to its rows", async ({
   await page.getByRole("button", { name: "Bars", exact: true }).click();
   await page.getByRole("button", { name: /^Feb 2025: 4\./ }).click();
   await expect(page.getByText("4 items").first()).toBeVisible();
-  await expect(page.getByText("1 February 2025 to 28 February 2025")).toBeVisible();
+  await expect(page.getByRole("button", { name: "February 2025", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Later" }).click();
-  await expect(page.getByText("1 March 2025 to 31 March 2025")).toBeVisible();
+  await expect(page.getByRole("button", { name: "March 2025", exact: true })).toBeVisible();
 });
 
 test("a collection in files says what it cannot count", async ({ page }) => {

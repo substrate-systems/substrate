@@ -3,6 +3,7 @@
 // is the site's sign-in proof secret (bot-check.ts).
 
 import { signInCodeSubject } from "../../src/lib/email-templates/exomem-access";
+import { NEW_BROWSER_SUBJECT } from "../../src/lib/email-templates/exomem-new-browser";
 import { EXOMEM_SENDER } from "../../src/lib/exomem-hosted/mail-sender";
 
 export type InboxMessage = {
@@ -39,14 +40,18 @@ async function listMessages(): Promise<InboxMessage[]> {
 
 /**
  * The code in the first email that the site's sender sent at or after `since`, waiting up to
- * `timeoutMs`. Mail from any other sender is ignored; a site email without a code fails at once.
+ * `timeoutMs`. Mail from any other sender is ignored, and so is the email about an earlier sign-in
+ * from a new browser. Any other site email without a code fails at once.
  */
 export async function waitForCode(since: Date, timeoutMs = 120_000): Promise<string> {
   const { sender } = inboxSettings();
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const fresh = (await listMessages()).filter(
-      (message) => message.from.toLowerCase() === sender && new Date(message.receivedAt) >= since
+      (message) =>
+        message.from.toLowerCase() === sender &&
+        message.subject !== NEW_BROWSER_SUBJECT &&
+        new Date(message.receivedAt) >= since
     );
     // The list is newest first; the oldest fresh message answers this request.
     const message = fresh.at(-1);
@@ -61,4 +66,27 @@ export async function waitForCode(since: Date, timeoutMs = 120_000): Promise<str
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
   throw new Error(`No email from ${sender} reached the test inbox within ${timeoutMs / 1000} s.`);
+}
+
+/** When each email about a sign-in from a new browser came. The inbox keeps an email for a day. */
+export async function newBrowserEmails(): Promise<Date[]> {
+  const { sender } = inboxSettings();
+  return (await listMessages())
+    .filter(
+      (message) => message.from.toLowerCase() === sender && message.subject === NEW_BROWSER_SUBJECT
+    )
+    .map((message) => new Date(message.receivedAt));
+}
+
+/** Waits up to `timeoutMs` for the email about a sign-in from a new browser at `since`. */
+export async function waitForNewBrowserEmail(since: Date, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if ((await newBrowserEmails()).some((receivedAt) => receivedAt >= since)) return;
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+  }
+  throw new Error(
+    `The email about the new browser did not reach the test inbox within ${timeoutMs / 1000} s. ` +
+      "Read the log for access.recorded_browser.failed, and check the email delivery job."
+  );
 }

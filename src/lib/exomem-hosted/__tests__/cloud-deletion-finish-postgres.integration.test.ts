@@ -1527,13 +1527,18 @@ describe("Exomem Cloud deletion finish PostgreSQL integration", { skip: !databas
     await assertFinishedReceipt(tenant, { sourceState: "complimentary_active" });
   });
 
-  it("deletes the account's passkeys, authenticator app, code keys, second steps and recovery sessions", async () => {
+  it("deletes the account's passkeys, authenticator app, code keys, second steps, recovery sessions and recorded browsers", async () => {
     await resetFleet();
     const tenant = await admitCloudTenant({ source: "complimentary" });
     const id = tenant.tenantId;
     await pool!.query(
       `UPDATE exomem_tenants SET webauthn_user_handle = $2, factor_recommendation_dismissed_at = now(),
-         recovered_at = now(), recovery_acknowledged_at = now() WHERE id = $1`,
+         recovered_at = now(), recovery_acknowledged_at = now(), device_cookie_counts_until = now()
+       WHERE id = $1`,
+      [id, randomBytes(32)]
+    );
+    await pool!.query(
+      "INSERT INTO exomem_recorded_browsers (tenant_id, browser_digest) VALUES ($1, $2)",
       [id, randomBytes(32)]
     );
     await pool!.query(
@@ -1582,11 +1587,12 @@ describe("Exomem Cloud deletion finish PostgreSQL integration", { skip: !databas
     await assertFinishedReceipt(tenant, { sourceState: "complimentary_active" });
     const handle = await pool!.query(
       `SELECT webauthn_user_handle, factors_pending_since, factor_recommendation_dismissed_at, recovered_at,
-              recovery_acknowledged_at
+              recovery_acknowledged_at, device_cookie_counts_until
        FROM exomem_tenants WHERE id = $1`,
       [id]
     );
     assert.deepEqual(handle.rows[0], {
+      device_cookie_counts_until: null,
       webauthn_user_handle: null,
       factors_pending_since: null,
       factor_recommendation_dismissed_at: null,

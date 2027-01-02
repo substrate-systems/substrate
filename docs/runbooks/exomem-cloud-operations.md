@@ -1223,8 +1223,9 @@ each day and the address's start budget each hour. That holds out every
 browser without a valid device cookie for the account: one that never signed
 in, such as a new phone or a newly added assistant's sign-in window, one that
 signed out or signed in to another account since, and one last signed in more
-than 400 days ago. Each of the stranger's requests emails the owner a code the
-owner did not ask for. Nothing automatic can tell the owner from the stranger, so the
+than 400 days ago. "Sign out everywhere" keeps that cookie in the browser that
+asks, so the owner can sign in there again. Each of the stranger's requests
+emails the owner a code the owner did not ask for. Nothing automatic can tell the owner from the stranger, so the
 person asks for the unlock. After codes from two of their emails were refused,
 the code step links them to support.
 
@@ -1447,6 +1448,60 @@ The #414 release changes the email of an account without a factor with the
 session alone. Later builds ask such an account for a code from its current
 address first.
 
+### Sign-ins from a new browser
+
+Each owner sign-in looks for the browser among the account's recorded browsers
+(`recorded-browsers.ts`, table `exomem_recorded_browsers`). A browser that is
+not among them is recorded, and the owner gets the email `new_browser_sign_in`.
+The OpenSpec change `email-owner-on-new-browser` holds the design.
+
+- An account gets at most three of these emails in 24 hours at one address. The
+  next new browser queues one further email, due when the limit allows it. It
+  speaks for every other new browser until then.
+- An error in this check never stops a sign-in. It logs
+  `access.recorded_browser.failed`, and the browser's next sign-in tries again.
+  The event's `reason` is PostgreSQL's SQLSTATE or the name of another error.
+- "Sign out everywhere" in Home's settings ends every owner session, every app
+  approval and emailed code not yet used, second steps in progress and a pending
+  change of the address. Connected apps stay. It forgets every other recorded
+  browser and gives the asking one a new token. An email that waits for the
+  limit still goes out.
+- A person who reports such a sign-in as not theirs follows the email's steps in
+  their order: mailbox, "Sign out everywhere", then apps. If they cannot sign in
+  any more, read the account's sign-in reset and address-change emails first.
+
+The daily production proof signs in with a new browser and waits up to five
+minutes for this email. When only that case fails, look for the event above, then
+at the email delivery job. After three runs in 24 hours the limit holds the email
+back, so the proof skips the case.
+
+To see what one account got, without the browser or the address:
+
+```sql
+SELECT state, due_at, updated_at
+FROM exomem_email_outbox
+WHERE tenant_id = $1 AND kind = 'new_browser_sign_in'
+ORDER BY due_at DESC;
+```
+
+Migration 0130 runs before the code. To roll back, deploy the version before:
+sign-ins work as before, and the rows and cookies stay unused. That version
+fails an email of this kind that is still queued.
+
+If that version stays, empty the table. It neither deletes the rows with an
+account nor removes them after 400 days, and the privacy page promises both:
+
+```sql
+DELETE FROM exomem_recorded_browsers;
+```
+
+When the release comes back after that, a browser sends one email at its next
+sign-in, unless it still holds a sign-in device cookie from before migration 0130.
+
+Until 400 days after the release, a browser that signed in before it proves that
+with its sign-in device cookie and is recorded without an email. After that,
+remove the rule and the column `exomem_tenants.device_cookie_counts_until`.
+
 ### Historical invitation cutover
 
 The retired self-serve route returns `410`. The one-time revocation of its
@@ -1553,7 +1608,7 @@ Threat model:
 - `TEST_INBOX_TOKEN` is the bigger secret. With it alone, a person can read every code that the
   test address receives, ask for a code in their own browser and sign in to the test tenant.
   Keep the test tenant free of data. Each run opens one session and ends it by signing out, and
-  spends two code failures; it stores nothing in the tenant.
+  spends two code failures. It stores nothing in the tenant except the record of its new browser.
 - `SIGN_IN_PROOF_SECRET` alone lets a caller send start requests for the test addresses without
   the bot check, within the per-address limits. The mail goes only to the test inbox.
 - The workflow passes each secret only to the step that checks for it and the step that runs the
@@ -1892,6 +1947,67 @@ The application preserves paid allowance through later subscription events.
 This flow does not buy storage automatically, reduce a volume or remove an add-on.
 Those actions remain outside this capability.
 
+## Gateway slots
+
+One gateway process serves a limited number of calls at once. A customer has
+eight slots, and each of their apps has four. A call that finds no free slot
+waits. Ten seconds after it arrived, a call without a slot receives `429
+RATE_LIMITED` with `Retry-After: 1` and a `message`, which says that the call did
+not run and can be sent again. A `429` without a `message` is a rate limit.
+Import recipient requests have three seconds for their whole answer.
+
+A freed slot goes to the waiting customer with the fewest running calls. Two
+customers with eight long calls each can still fill the default of 16. Others are
+then refused after the wait.
+
+The server has 64 places for requests whose customer it does not know yet. A
+request gives its place back when it has a slot or starts to wait for one. When
+its caller leaves, it keeps the place until its login lookup has ended. The server
+answers `503` with `Retry-After: 1` when no place is free, and during a drain. A
+`503` with no body and no `Retry-After` is for a request that waited behind an
+earlier reply on its connection, or for an error in the gateway.
+
+After the 25 seconds of a drain, the gateway closes every connection, also of
+calls that wait or run. The limits hold in each process. During a release two
+processes run side by side for a moment, and each has its own slots and counts.
+
+To see whether and why calls were refused, read the readiness answer. No public
+route leads to it, so forward a local port to the gateway:
+
+```bash
+kubectl -n <namespace> port-forward deploy/exomem-cloud-gateway 8080:8080
+curl -s http://127.0.0.1:8080/readyz
+```
+
+`calls` in the answer has these counts since the time in `since`. A restart
+starts them again.
+
+- `refused.app` and `refused.tenant`: the app's four or the customer's eight
+  slots stayed taken.
+- `refused.pool`: the slots of the whole process stayed taken.
+- `refused.tenant_waiting`: eight calls of the customer already waited.
+- `refused.process_waiting`: 32 calls of the process already waited.
+- `refused.places`: the server had no free place.
+- `waited`: how many calls waited for a slot, answered or not.
+- `started_after_wait`: how many of them then got a slot.
+
+The counts leave out ticket downloads, upload sessions, the gateway hold and the
+`503` answers of a drain.
+
+`EXOMEM_GATEWAY_MAX_INFLIGHT` sets the number of slots per process, from 16 to 64.
+The default is 16. Any other value stops the gateway at start. Raise it when
+`pool` grows. Eight times the number of customer servers leaves slots for every
+customer, for up to eight servers. When `places` grows, look for slow login lookups: this
+setting does not change the places. At 64, the gateway keeps at most 64 bodies of
+running calls in memory, and those of the waiting and held calls, which
+`EXOMEM_CLOUD_HOLD_MAX` bounds together. Each is at most 1 MiB. Watch its memory
+after the change. The platform chart does not render this variable yet, so the change starts there. To undo it, remove the
+variable.
+
+Known gap: an MCP reply that its client does not read keeps its slot until the
+connection closes. Eight of them take all of a customer's slots. The gateway does
+not check for unsent bytes yet.
+
 ## The gateway hold
 
 When a cell refuses connections, for example during its upgrade, the gateway
@@ -1906,8 +2022,9 @@ CELL_NOT_READY` with `Retry-After: EXOMEM_CLOUD_HOLD_RETRY_AFTER_SECONDS`.
   again after the cell could read it.
 - A held request counts against `EXOMEM_CLOUD_HOLD_MAX` and
   `EXOMEM_CLOUD_HOLD_MAX_PER_TENANT`, not against the in-flight caps. When the
-  cell accepts, the request needs a free in-flight slot, or it gets `429
-RATE_LIMITED`.
+  cell accepts, the request waits for a free slot and keeps its place among the
+  held requests until it has one. Its waits before and after the hold last ten
+  seconds together at most (see "Gateway slots").
 - `EXOMEM_CLOUD_CONNECT_TIMEOUT_MS` bounds each connection attempt to a cell.
 - A cell that sends no response headers within
   `EXOMEM_CLOUD_UPSTREAM_TIMEOUT_SECONDS` gets `504 CELL_TIMEOUT`.

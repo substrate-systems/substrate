@@ -8,7 +8,7 @@ import { HOME_TENANT_LOCK_ANCHOR, HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/hom
 import { cardCopy } from "../_factors/copy";
 import { SIGN_IN_ANCHOR } from "../_factors/home-factors";
 import { lockCopy } from "../_lock/copy";
-import { PlanAndStorage, YourData } from "./home-account";
+import { PlanAndStorage, SignOutEverywhere, YourData } from "./home-account";
 import { PaneSection, Section } from "./home-chrome";
 import { HomeConnectedServices } from "./home-connected-services";
 import { type HomeFacts, useHomeFacts } from "./home-facts";
@@ -103,6 +103,8 @@ function Account() {
     lockNoticeDismissed,
     lockRevision,
     monthlyUpdateSaved,
+    onSignOutEverywhere,
+    refreshAccount,
     refreshStatus,
     shownEmail,
     signedOut,
@@ -147,6 +149,14 @@ function Account() {
       )}
       {staying && account?.monthlyUpdateEmail && (
         <MonthlyUpdateEmail view={account.monthlyUpdateEmail} onSaved={monthlyUpdateSaved} />
+      )}
+      {/* A reviewer's sessions belong to the review, not to one person's browsers. */}
+      {staying && account?.kind === "owner" && (
+        <SignOutEverywhere
+          email={shownEmail}
+          onAsk={refreshAccount}
+          onSignOut={onSignOutEverywhere}
+        />
       )}
     </Section>
   );

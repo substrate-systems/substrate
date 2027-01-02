@@ -36,10 +36,13 @@ export function useCollectionView() {
     () => ""
   );
   const view = useMemo(() => readView(hash), [hash]);
-  const show = useCallback((next: Partial<CollectionView>) => {
+  const show = useCallback((next: Partial<CollectionView>, instead = false) => {
     const words = writeView({ ...readView(behindHash()), ...next });
     if (words === behindHash()) return;
-    window.history.pushState(null, "", words ? `#${words}` : window.location.pathname);
+    const to = words ? `#${words}` : window.location.pathname;
+    // A phrase that grows while it is typed is one step for Back.
+    if (instead) window.history.replaceState(null, "", to);
+    else window.history.pushState(null, "", to);
     // The browser says nothing of a change that a page makes itself.
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   }, []);

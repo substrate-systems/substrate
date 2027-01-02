@@ -289,9 +289,7 @@ export function Chosen({
 }
 
 type Saving =
-  | { state: "ready" }
-  | { state: "reading"; read: number }
-  | { state: "failed"; why: string };
+  { state: "ready" } | { state: "reading"; read: number } | { state: "failed"; why: string };
 
 /** Enough for the most rows with long texts; past it the file would take many minutes. */
 const MOST_ANSWERS = 400;
@@ -518,11 +516,13 @@ export function DaysTool({
     days?.from || days?.to
       ? days.from === days.to
         ? wholeDay(days.from!)
-        : days.from && days.to
-          ? `${wholeDay(days.from)} to ${wholeDay(days.to)}`
-          : days.from
-            ? `From ${wholeDay(days.from)}`
-            : `Up to ${wholeDay(days.to!)}`
+        : whole === "month" || whole === "year"
+          ? stepWord(days.from!, whole, "long")
+          : days.from && days.to
+            ? `${wholeDay(days.from)} to ${wholeDay(days.to)}`
+            : days.from
+              ? `From ${wholeDay(days.from)}`
+              : `Up to ${wholeDay(days.to!)}`
       : "All dates";
   const arrow = (back: boolean) => (
     <button

@@ -15,6 +15,7 @@ import {
   oauthConsentPath,
   type OAuthContinuation,
 } from "./oauth-continuity";
+import type { SigningInBrowser } from "./recorded-browsers";
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
 
 /** The journey's "Add Exomem to your assistant" step, where a paid start continues. */
@@ -44,7 +45,7 @@ export async function admitInviteForBrowser(input: {
     transactionDigest: Buffer;
     continuation: OAuthContinuation;
   } | null;
-  options: CloudInviteRedemptionOptions;
+  options: CloudInviteRedemptionOptions & { browser: SigningInBrowser };
 }): Promise<AdmittedInvite | null> {
   const { inviteDigest, oauth, options } = input;
   if (oauth) {

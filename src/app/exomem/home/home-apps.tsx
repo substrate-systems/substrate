@@ -151,7 +151,11 @@ function Connected({ app, facts, onGone }: { app: HomeApp; facts: HomeFacts; onG
           variant={asking ? "primary" : "secondary"}
           working={step === "working"}
           aria-label={`Disconnect ${app.displayName}${asking ? " now" : ""}`}
-          onClick={() => (asking ? void disconnect() : setStep("confirm"))}
+          onClick={(event) => {
+            if (!asking) setStep("confirm");
+            // The second press of a double click answers no question.
+            else if (event.detail < 2) void disconnect();
+          }}
         >
           Disconnect
         </Button>

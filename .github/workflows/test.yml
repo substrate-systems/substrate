@@ -53,6 +53,7 @@ jobs:
           src/lib/exomem-hosted/__tests__/sign-in-factor-flows-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/new-person-code.integration.test.ts
           src/lib/exomem-hosted/__tests__/sign-in-reset-postgres.integration.test.ts
+          src/lib/exomem-hosted/__tests__/recorded-browsers-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/alert-receiver-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/access-recovery.test.ts
       - name: Hosted Backup version-commit and lifecycle PostgreSQL authority, shared driver

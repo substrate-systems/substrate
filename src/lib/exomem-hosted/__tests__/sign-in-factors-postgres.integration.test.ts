@@ -10,13 +10,13 @@ import {
   claimMagicLinkDelivery,
   createMagicAccessToken,
   markMagicLinkDeliverySent,
-  rotateExomemSessionAtomic,
   type ExomemSql,
 } from "../db";
 import { requestExomemEmailChange } from "../email-change";
 import { generateExternalToken, signInCodeForTokenDigest, tokenDigest } from "../security";
 import { pruneExpiredSignInFactorState } from "../sign-in-factor-retention";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
+import { testBrowser } from "./signing-in-browser";
 
 // Migration 0112's guarantee against real PostgreSQL: an account that holds a passkey or an
 // authenticator app, or is pending enrolment, gets no owner session from the emailed code alone,
@@ -111,10 +111,6 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
   }
 
   const refusedByTrigger = { code: "23514", constraint: "exomem_sessions_second_factor" };
-  const signInUnavailable = {
-    code: "SIGN_IN_UNAVAILABLE",
-    message: "Sign-in for this account is unavailable for now.",
-  };
 
   it("refuses an owner session from the emailed code alone for an account with a passkey, and allows one that names the passkey", async () => {
     await addPasskey();
@@ -272,6 +268,7 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
       code: signInCodeForTokenDigest(linkDigest),
       browserChallenge: challenge,
       network: randomUUID(),
+      browser: testBrowser(),
       formNonce: "app-form-nonce",
     });
     assert.ok(outcome.ok && outcome.kind === "second_step");
@@ -303,51 +300,7 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
     assert.equal(changes.rows[0]!.n, 0);
   });
 
-  it("rotates a passkey session with how it authenticated, and refuses to rotate a session from before the first factor", async () => {
-    const before = await insertSession(pool, []);
-    await addPasskey();
-    const passkeySession = await insertSession(pool, ["email_code", "passkey"]);
-    await pool.query(
-      `UPDATE exomem_sessions
-       SET authenticated_at = now() - interval '5 minutes', factor_checked_at = now(),
-           factor_check_misses = 2, sign_in_check_used_at = now()
-       WHERE id = $1`,
-      [passkeySession.rows[0]!.id]
-    );
-
-    const rotated = await rotateExomemSessionAtomic({
-      sessionId: passkeySession.rows[0]!.id,
-      sessionDigest: randomBytes(32),
-      csrfDigest: randomBytes(32),
-      expiresAt: new Date(Date.now() + 60 * 60_000),
-    });
-    assert.ok(rotated);
-    const pair = await pool.query(
-      `SELECT authenticated_at, auth_methods, factor_checked_at, factor_check_misses, sign_in_check_used_at
-       FROM exomem_sessions WHERE id = ANY($1::uuid[]) ORDER BY created_at, id`,
-      [[passkeySession.rows[0]!.id, rotated.sessionId]]
-    );
-    assert.equal(pair.rows.length, 2);
-    assert.deepEqual(pair.rows[0], pair.rows[1]);
-    assert.deepEqual(pair.rows[1]!.auth_methods, ["email_code", "passkey"]);
-    assert.equal(pair.rows[1]!.factor_check_misses, 2);
-
-    await assert.rejects(
-      rotateExomemSessionAtomic({
-        sessionId: before.rows[0]!.id,
-        sessionDigest: randomBytes(32),
-        csrfDigest: randomBytes(32),
-        expiresAt: new Date(Date.now() + 60 * 60_000),
-      }),
-      signInUnavailable
-    );
-    const kept = await pool.query("SELECT revoked_at FROM exomem_sessions WHERE id = $1", [
-      before.rows[0]!.id,
-    ]);
-    assert.equal(kept.rows[0]!.revoked_at, null, "a refused rotation revokes nothing");
-  });
-
-  it("prunes expired challenges, second steps, email checks, recovery sessions and unconfirmed apps, and keeps live ones", async () => {
+  it("prunes expired challenges, second steps, email checks, recovery sessions, unconfirmed apps and recorded browsers, and keeps live ones", async () => {
     const session = await insertSession(pool, []);
     // An account holds one active app row, so the live unconfirmed app belongs to a second account.
     const otherUser = randomUUID();
@@ -385,6 +338,11 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
          VALUES ($1, '{"sealed":"opaque"}'::jsonb, ${window[0]}, ${window[1]})`,
         [expired ? TENANT : otherTenant]
       );
+      await pool.query(
+        `INSERT INTO exomem_recorded_browsers (tenant_id, browser_digest, last_signed_in_at)
+         VALUES ($1, $2, now() - $3 * interval '1 day')`,
+        [TENANT, randomBytes(32), expired ? 401 : 399]
+      );
     }
 
     assert.deepEqual(await pruneExpiredSignInFactorState(), {
@@ -393,6 +351,7 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
       emailChecks: 1,
       recoverySessions: 1,
       unconfirmedApps: 1,
+      recordedBrowsers: 1,
     });
     const left = await pool.query(
       `SELECT
@@ -401,12 +360,13 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
          (SELECT count(*)::int FROM exomem_session_email_checks WHERE expires_at > now()) AS checks,
          (SELECT count(*)::int FROM exomem_recovery_sessions WHERE expires_at > now()) AS recovery,
          (SELECT count(*)::int FROM exomem_totp_authenticators WHERE expires_at > now()) AS apps,
+         (SELECT count(*)::int FROM exomem_recorded_browsers) AS browsers,
          (SELECT count(*)::int FROM exomem_sign_in_used_challenges) +
          (SELECT count(*)::int FROM exomem_sign_in_pending) +
          (SELECT count(*)::int FROM exomem_session_email_checks) +
          (SELECT count(*)::int FROM exomem_recovery_sessions) +
          (SELECT count(*)::int FROM exomem_totp_authenticators) AS total`
     );
-    assert.deepEqual(left.rows[0], { challenges: 1, pending: 1, checks: 1, recovery: 1, apps: 1, total: 5 });
+    assert.deepEqual(left.rows[0], { challenges: 1, pending: 1, checks: 1, recovery: 1, apps: 1, browsers: 1, total: 5 });
   });
 });

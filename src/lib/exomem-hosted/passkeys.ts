@@ -24,6 +24,7 @@ import { insertCodeKey } from "./code-keys";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { exomemErrors, ExomemHostedError } from "./errors";
 import { emitAccessEvent } from "./http";
+import { recordBrowserSignIn, type SigningInBrowser } from "./recorded-browsers";
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
 import {
   checkCeremonyChallenge,
@@ -537,7 +538,8 @@ export async function withPasskeyAssertion<T>(
  */
 export async function signInWithPasskey(
   response: AuthenticationResponseJSON,
-  settings: SignInFactorSettings
+  settings: SignInFactorSettings,
+  browser: SigningInBrowser
 ): Promise<SessionMaterial & { sessionId: string; tenantId: string; userId: string }> {
   const material = mintSessionMaterial();
   const row = await withPasskeyAssertion(
@@ -553,6 +555,7 @@ export async function signInWithPasskey(
         )
         RETURNING id, tenant_id, user_id
       `;
+      await recordBrowserSignIn(tx, { tenantId: passkey.tenant_id, browser });
       return inserted.rows[0] as { id: string; tenant_id: string; user_id: string };
     }
   );

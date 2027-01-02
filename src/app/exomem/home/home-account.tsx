@@ -1,12 +1,13 @@
 "use client";
 
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/exomem/Button";
 import { Collapse } from "@/components/exomem/Transitions";
 import { productHref } from "@/lib/exomem/product-href";
 import { HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/home-anchors";
 import type { ExportView, PlanView, StorageFigureView, StorageView } from "./home-view";
 import { Section } from "./home-chrome";
+import { HomeLink } from "./home-frame";
 import { Row, RowButton, RowLink } from "./home-rows";
 import styles from "./home.module.css";
 
@@ -235,5 +236,89 @@ export function YourData({
         />
       )}
     </Section>
+  );
+}
+
+/** Ends every sign-in of the account, this browser's too: the second press does it. */
+export function SignOutEverywhere({
+  email,
+  onAsk,
+  onSignOut,
+}: {
+  /** Where the next sign-in code goes. An address that the person does not know stops them here. */
+  email: string | null;
+  /** Reads the address again, which another browser can have changed since this page opened. */
+  onAsk: () => void;
+  onSignOut: () => Promise<boolean>;
+}) {
+  const [step, setStep] = useState<"rest" | "confirm" | "working" | "failed">("rest");
+  const press = useRef<HTMLButtonElement>(null);
+  const asking = step !== "rest";
+
+  async function signOut() {
+    setStep("working");
+    // Home then leaves for the sign-in page, and the row goes on working until it does.
+    if (!(await onSignOut())) setStep("failed");
+  }
+
+  return (
+    <div className={`${styles.row} ${styles.rowWraps}`}>
+      {/* The button keeps its name, so the question and a failure are read out from here. */}
+      <span className={styles.rowText} aria-live="polite">
+        <span className={styles.rowTitle}>{asking ? "Sign out everywhere?" : "Your browsers"}</span>
+        <span className={styles.rowMeta}>
+          {step === "failed" ? (
+            "That didn’t finish. Try again in a minute."
+          ) : asking ? (
+            <>
+              You’ll need to sign in again.
+              {email && (
+                <>
+                  {" "}
+                  Codes go to <strong>{email}</strong>.
+                </>
+              )}{" "}
+              Your apps stay connected. If somebody else got in, disconnect every app under{" "}
+              <HomeLink to="apps" className={styles.inlineButton}>
+                Apps
+              </HomeLink>
+              , then connect yours again. A stranger’s app can look the same as yours.
+            </>
+          ) : (
+            "Signs out this browser too"
+          )}
+        </span>
+      </span>
+      <span className={styles.rowActions}>
+        {asking && (
+          <Button
+            size="row"
+            disabled={step === "working"}
+            onClick={() => {
+              setStep("rest");
+              press.current?.focus({ preventScroll: true });
+            }}
+          >
+            Cancel
+          </Button>
+        )}
+        <Button
+          ref={press}
+          size="row"
+          variant={asking ? "primary" : "secondary"}
+          working={step === "working"}
+          onClick={(event) => {
+            if (!asking) {
+              setStep("confirm");
+              onAsk();
+            }
+            // The second press of a double click answers no question.
+            else if (event.detail < 2) void signOut();
+          }}
+        >
+          {step === "working" ? "Signing out…" : "Sign out everywhere"}
+        </Button>
+      </span>
+    </div>
   );
 }

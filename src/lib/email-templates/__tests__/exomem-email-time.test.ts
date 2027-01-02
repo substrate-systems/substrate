@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   emailDate,
   emailDateTime,
+  emailDateTimeWithOffset,
   emailDuration,
   emailSameDay,
   emailTimeSpan,
@@ -31,6 +32,17 @@ describe("time limits in Exomem emails", () => {
       emailDateTime(new Date("2026-10-25T02:30:00.000Z"), "Europe/Berlin"),
       "25 October, 03:30"
     );
+  });
+
+  it("names the offset of the zone at that moment, or UTC when the zone is unknown", () => {
+    for (const [instant, zone, expected] of [
+      ["2026-10-14T06:20:00.000Z", "Europe/Tallinn", "14 October, 09:20 (GMT+3)"],
+      ["2026-12-14T07:20:00.000Z", "Europe/Tallinn", "14 December, 09:20 (GMT+2)"],
+      ["2026-10-14T18:30:00.000Z", "Asia/Kolkata", "15 October, 00:00 (GMT+5:30)"],
+      ["2026-10-14T06:20:00.000Z", null, "14 October, 06:20 (UTC)"],
+    ] as const) {
+      assert.equal(emailDateTimeWithOffset(new Date(instant), zone), expected);
+    }
   });
 
   it("labels a time UTC when the reader's zone is unknown", () => {

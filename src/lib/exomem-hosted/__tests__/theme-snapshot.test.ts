@@ -15,7 +15,6 @@ before(() =>
     namedExports: {
       findExomemSessionByDigest: () => lookup(),
       revokeExomemSession: async () => {},
-      rotateExomemSessionAtomic: async () => null,
     },
   })
 );

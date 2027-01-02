@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it, mock } from "node:test";
+import type { SigningInBrowser } from "@/lib/exomem-hosted/recorded-browsers";
 
 // The routes that finish the second step and start a recovery (tasks 3.2 and 5.5). The library
 // calls are mocked: the PostgreSQL suites prove what they store. These cases prove the answer a
@@ -28,19 +29,20 @@ let completion: { kind: "session"; formNonce: string | null } | { kind: "invitat
   kind: "session",
   formNonce: null,
 };
-let stepCalls: { route: "app" | "passkey"; deviceCookie?: string | null }[] = [];
-let recoveryCalls: { deviceCookie: string | null; signatures?: { codeKeyId: string; signature: Buffer }[] }[] = [];
+let stepCalls: { route: "app" | "passkey"; browser?: SigningInBrowser }[] = [];
+let recoveryCalls: { browser: SigningInBrowser; signatures?: { codeKeyId: string; signature: Buffer }[] }[] = [];
 let admissions: { oauth: unknown }[] = [];
 
 before(() => {
   const completeWith = (route: "app" | "passkey") =>
     async (
       _digest: Buffer,
-      input: { deviceCookie?: string | null },
+      input: { browser?: SigningInBrowser },
       _settings: unknown,
-      admit: (input: { inviteDigest: Buffer; formNonce: string | null; ownerFactorCheck: unknown }) => Promise<unknown>
+      admit: (input: { inviteDigest: Buffer; formNonce: string | null; ownerFactorCheck: unknown }) => Promise<unknown>,
+      browser?: SigningInBrowser
     ) => {
-      stepCalls.push({ route, deviceCookie: input?.deviceCookie });
+      stepCalls.push({ route, browser: browser ?? input.browser });
       if (completion.kind === "invitation") {
         const admitted = await admit({ inviteDigest: Buffer.alloc(32, 0x61), formNonce: completion.formNonce, ownerFactorCheck: async () => "totp" });
         return { kind: "invitation", tenantId: TENANT, admitted, formNonce: completion.formNonce };
@@ -57,8 +59,8 @@ before(() => {
   mock.module("@/lib/exomem-hosted/recovery", {
     namedExports: {
       recoveryChallenge: async () => ({ tenantId: TENANT, challenge: "ab".repeat(32), codeKeys: [{ id: KEY_A, version: 1 }] }),
-      recoverWithCode: async (_digest: Buffer, input: { deviceCookie: string | null; signatures: { codeKeyId: string; signature: Buffer }[] }) => {
-        recoveryCalls.push({ deviceCookie: input.deviceCookie, signatures: input.signatures });
+      recoverWithCode: async (_digest: Buffer, input: { browser: SigningInBrowser; signatures: { codeKeyId: string; signature: Buffer }[] }) => {
+        recoveryCalls.push({ browser: input.browser, signatures: input.signatures });
         return {
           tenantId: TENANT,
           recovery: { ...SESSION, recoverySessionId: "018f2d91-7c42-7000-8000-000000000063" },
@@ -142,7 +144,12 @@ describe("second-step and recovery routes", () => {
       assert.equal(cookies.get("evermatter_sign_in_pending")?.cleared, true);
       // The app's request stays open: the consent page that the window returns to answers it.
       assert.equal(cookies.has("evermatter_oauth_tx"), false);
-      if (route === "app") assert.equal(stepCalls[0]!.deviceCookie, "known-browser");
+      assert.equal(stepCalls[0]!.browser?.deviceCookie, "known-browser");
+      // The browser keeps the token that the account recorded.
+      assert.equal(
+        cookies.get("evermatter_recorded_browser")?.value,
+        stepCalls[0]!.browser?.token
+      );
     });
 
     it(`admits an invitation through the app's live request with the ${route}, and ends that request's cookie`, async () => {
@@ -200,7 +207,7 @@ describe("second-step and recovery routes", () => {
     // cleared too, so a dead owner cookie cannot shadow the recovery session it was left beside.
     assert.equal(cookies.get("evermatter_session")?.cleared, true);
     assert.equal(cookies.get("evermatter_csrf")?.cleared, true);
-    assert.equal(recoveryCalls[0]!.deviceCookie, "known-browser");
+    assert.equal(recoveryCalls[0]!.browser.deviceCookie, "known-browser");
   });
   it("answers the recovery challenge with the account's tenant ID, which the page binds each code key to", async () => {
     const { POST } = await import("../recovery/challenge/route");
