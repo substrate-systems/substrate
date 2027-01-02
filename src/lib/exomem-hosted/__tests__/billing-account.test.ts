@@ -8,6 +8,7 @@ import {
   type OwnerBillingAccount,
 } from "../billing-account";
 import { ExomemHostedError } from "../errors";
+import { ExomemBillingError } from "../paddle-billing";
 
 const ACCOUNT: OwnerBillingAccount = {
   userId: "018f2d91-7c42-7000-8000-0000000000a1",
@@ -196,7 +197,7 @@ describe("owner Exomem billing account", () => {
     assert.match(result.checkoutUrl, new RegExp(transactionRef));
   });
 
-  it("settles a canceled returned checkout after compare-clearing its exact binding", async () => {
+  it("reports a canceled returned checkout as cancelled after compare-clearing its exact binding", async () => {
     const transactionRef = `txn_${"a".repeat(26)}`;
     const calls: Array<{ operation: string; input: unknown }> = [];
 
@@ -217,7 +218,7 @@ describe("owner Exomem billing account", () => {
       }
     );
 
-    assert.deepEqual(result, { state: "settled" });
+    assert.deepEqual(result, { state: "cancelled", checkoutAvailable: true });
     assert.deepEqual(calls, [
       {
         operation: "resume",
@@ -238,6 +239,75 @@ describe("owner Exomem billing account", () => {
         },
       },
     ]);
+  });
+
+  const transactionRef = `txn_${"a".repeat(26)}`;
+  /** An owner whose subscription ended, back at the checkout they opened to subscribe again. */
+  const ended = (endedDaysAgo: number): OwnerBillingAccount => ({
+    ...ACCOUNT,
+    sourceState: "cancelled",
+    providerEnvironment: "sandbox",
+    customerRef: `ctm_${"c".repeat(26)}`,
+    subscriptionRef: `sub_${"b".repeat(26)}`,
+    transactionRef,
+    sourceOccurredAt: new Date(Date.now() - endedDaysAgo * 86_400_000),
+  });
+  const notCalled = async () => {
+    throw new Error("must not be called");
+  };
+
+  it("reports a resubscription's canceled checkout as cancelled, and sells a new one only in the kept window", async () => {
+    for (const [endedDaysAgo, checkoutAvailable] of [
+      [5, true],
+      [400, false],
+    ] as const)
+      assert.deepEqual(
+        await resumeReturnedOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, transactionRef, {
+          load: async () => ended(endedDaysAgo),
+          resume: async () => ({ state: "canceled" }),
+          clearTransaction: notCalled,
+          recoverResubscription: notCalled,
+        }),
+        { state: "cancelled", checkoutAvailable }
+      );
+  });
+
+  it("settles a resubscription's completed checkout, also when its recovery must wait", async () => {
+    for (const recoverResubscription of [async () => "resumed" as const, notCalled])
+      assert.deepEqual(
+        await resumeReturnedOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, transactionRef, {
+          load: async () => ended(5),
+          resume: async () => ({
+            state: "completed",
+            customerId: `ctm_${"c".repeat(26)}`,
+            subscriptionId: `sub_${"d".repeat(26)}`,
+          }),
+          recoverResubscription,
+        }),
+        { state: "settled" }
+      );
+  });
+
+  it("answers neither paid nor cancelled while the returned payment is unknown", async () => {
+    const first = { ...ACCOUNT, transactionRef, providerEnvironment: "sandbox" as const };
+    const unknown = async () => {
+      throw new ExomemBillingError("EXOMEM_BILLING_STATE_CONFLICT", 409);
+    };
+    for (const dependencies of [
+      { load: async () => first, resume: unknown },
+      { load: async () => ended(5), resume: unknown },
+      // Paddle says cancelled, but the account moved on meanwhile.
+      {
+        load: async () => first,
+        resume: async () => ({ state: "canceled" as const }),
+        clearTransaction: async () => false,
+      },
+    ])
+      await assert.rejects(
+        resumeReturnedOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, transactionRef, dependencies),
+        (error) =>
+          error instanceof ExomemHostedError && error.code === "EXOMEM_BILLING_STATE_CONFLICT"
+      );
   });
 
   it("settles a completed returned checkout after promoting and reconciling it", async () => {

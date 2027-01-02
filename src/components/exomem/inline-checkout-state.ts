@@ -11,6 +11,7 @@ export type InlineCheckoutPhase =
   | "slow"
   | "failed"
   | "unavailable"
+  | "cancelled"
   | "confirming"
   | "ready_to_connect";
 export type InlineCheckoutState = {
@@ -37,6 +38,7 @@ export function reduceCheckoutEvent(
   if (
     !state.transactionId ||
     event.data?.transaction_id !== state.transactionId ||
+    state.phase === "cancelled" ||
     state.phase === "confirming" ||
     state.phase === "ready_to_connect"
   )

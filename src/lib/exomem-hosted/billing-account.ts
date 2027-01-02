@@ -256,7 +256,9 @@ type BoundCheckoutRecovery =
 
 export type ReturnedOwnerCheckoutResult =
   | { state: "open"; checkoutUrl: string }
-  | { state: "settled" };
+  | { state: "settled" }
+  /** Paddle cancelled the transaction, so it took no payment and never will. */
+  | { state: "cancelled"; checkoutAvailable: boolean };
 
 async function reconcileRecoveredSubscription(input: RecoveredSubscriptionInput): Promise<void> {
   const config = loadExomemPaddleConfig();
@@ -546,6 +548,11 @@ function recoverResubscription(
   });
 }
 
+/**
+ * What became of the checkout an owner returns to. `settled` is a payment and
+ * `cancelled` is none; anything Paddle does not say plainly throws, so the page
+ * never reports an unknown payment as either.
+ */
 export async function resumeReturnedOwnerCheckout(
   userId: string,
   tenantId: string,
@@ -563,6 +570,10 @@ export async function resumeReturnedOwnerCheckout(
   ) {
     throw exomemErrors.entitlementDenied();
   }
+  const cancelled = () => ({
+    state: "cancelled" as const,
+    checkoutAvailable: billingSummary(account).checkoutAvailable,
+  });
   try {
     if (account.customerRef) {
       // A resubscription. Paddle's subscription event normally binds the
@@ -577,7 +588,8 @@ export async function resumeReturnedOwnerCheckout(
       if (transaction.state === "open") {
         return { state: "open", checkoutUrl: transaction.checkoutUrl };
       }
-      if (transaction.state === "completed" && account.sourceState === "cancelled") {
+      if (transaction.state === "canceled") return cancelled();
+      if (account.sourceState === "cancelled") {
         try {
           await recoverResubscription(account, transaction, dependencies);
         } catch {
@@ -589,9 +601,8 @@ export async function resumeReturnedOwnerCheckout(
       return { state: "settled" };
     }
     const recovery = await recoverBoundCheckout(userId, tenantId, account, dependencies);
-    return recovery.state === "open"
-      ? { state: "open", checkoutUrl: recovery.checkoutUrl }
-      : { state: "settled" };
+    if (recovery.state === "open") return { state: "open", checkoutUrl: recovery.checkoutUrl };
+    return recovery.state === "canceled" ? cancelled() : { state: "settled" };
   } catch (error) {
     throw safeBillingError(error);
   }
