@@ -90,6 +90,8 @@ type ResumeCheckoutInput = CheckoutInput & {
 export type ExomemCheckoutState =
   | { state: "open"; checkoutUrl: string; priceId: string; discountId: string | null }
   | { state: "canceled" }
+  /** Paddle has the money and has not created the subscription yet, a normal step. */
+  | { state: "confirming" }
   | { state: "completed"; customerId: string | null; subscriptionId: string };
 
 type InspectedExomemCheckoutState =
@@ -832,6 +834,10 @@ async function inspectExomemCheckout(
   if (["completed", "billed", "paid", "past_due"].includes(String(data.status))) {
     const subscriptionId = safePaddleId(data.subscription_id, "sub");
     const customerId = data.customer_id ? safePaddleId(data.customer_id, "ctm") : null;
+    // `billed` and `past_due` are invoices: without a subscription they prove no payment.
+    if (data.subscription_id == null && ["paid", "completed"].includes(String(data.status))) {
+      return { state: "confirming" };
+    }
     if (!subscriptionId || (data.customer_id && !customerId)) {
       throw new ExomemBillingError("EXOMEM_BILLING_STATE_CONFLICT", 409);
     }
@@ -854,10 +860,14 @@ export async function resumeExomemCheckout(
 export async function cancelExomemCheckoutTransaction(
   input: ResumeCheckoutInput,
   dependencies: BillingDependencies = {}
-): Promise<Exclude<ExomemCheckoutState, { state: "open" }> | { state: "canceled" }> {
+): Promise<Exclude<ExomemCheckoutState, { state: "open" | "confirming" }>> {
   const inspection = await inspectExomemCheckout(input, dependencies, {
     purpose: "transaction",
   });
+  // Paid, with a subscription still to come: nothing may be released, cleared or deleted on this.
+  if (inspection.state === "confirming") {
+    throw new ExomemBillingError("EXOMEM_BILLING_STATE_CONFLICT", 409);
+  }
   if (inspection.state !== "open") return inspection;
   const payload = await safePaddleJson(
     dependencies.transport ?? paddleFetch,

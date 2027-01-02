@@ -17,7 +17,11 @@ export const metadata: Metadata = {
   referrer: "no-referrer",
 };
 
-export default async function SignInPage() {
+export default async function SignInPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ passkey?: string | string[] }>;
+}) {
   const cookieStore = await cookies();
   const value = renamedValue(SESSION_COOKIE, (name) => cookieStore.get(name)?.value) ?? undefined;
   const digest = value ? tokenDigest(value) : null;
@@ -34,7 +38,7 @@ export default async function SignInPage() {
       existingSessionDestination={existingSessionDestination}
       reviewerEnabled={marketplaceReviewerAccessEnabled()}
       statusPageUrl={statusPageUrl()}
-      passkeys={passkeyAvailability()}
+      passkeys={passkeyAvailability((await searchParams).passkey === "trial")}
     />
   );
 }

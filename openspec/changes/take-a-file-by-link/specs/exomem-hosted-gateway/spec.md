@@ -57,7 +57,7 @@ It SHALL run no script and load nothing but its own.
 - **WHEN** the picked file is larger than the last `max_bytes` that an answer gave
 - **THEN** the page sends nothing and shows the contract's text with that limit
 
-### Requirement: The page speaks only of its own file
+### Requirement: After a send the page speaks only of its own file
 
 Once a tab has sent a file, the page SHALL say that a file arrived or is saved only when the answer to that send is `saved` or `held`.
 When that send or a later read is answered `arriving` or `saving`, the page SHALL show the sentence of `unknown`.

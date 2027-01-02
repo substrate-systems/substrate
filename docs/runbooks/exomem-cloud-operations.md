@@ -1304,7 +1304,11 @@ second step. The OpenSpec change `add-sign-in-passkeys` holds the design.
 Settings, read in `sign-in-factor-settings.ts`:
 
 - `EXOMEM_SIGN_IN_FACTORS`: `on` offers passkey sign-in, the recommendation
-  on Home and the first factor. Any other value is `off`. An account that
+  on Home and the first factor. Tenant IDs separated by commas turn it on for
+  those accounts alone. A passkey then signs in on its own only where the
+  page's address carries `passkey=trial`: `/exomem/sign-in?passkey=trial`, and
+  the same mark on `/exomem/setup` and on `/exomem/authorize` in an app's
+  window. Any other value is `off`, and nothing logs it. An account that
   already holds a factor, or waits for one after a recovery, keeps every rule
   whatever the switch says.
 - `EXOMEM_PASSKEY_RP_ID`: `evermatter.ai` in production. Never change it: a
@@ -1416,8 +1420,8 @@ code, a factor check on Home, or waiting for the window to expire.
 1. Make a seed key: `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.
 2. Store it in BWS as `k1:<key>` under the production binding for `EXOMEM_TOTP_SEED_KEYS`.
 3. Set `EXOMEM_PASSKEY_RP_ID=evermatter.ai` and `EXOMEM_TOTP_SEED_KEYS` on the web app.
-4. Set `EXOMEM_SIGN_IN_FACTORS=on` only after sign-in serves from `evermatter.ai` and the real-device checks of the change pass.
-5. Redeploy, then add a passkey and an authenticator app to the test account. Home lists both.
+4. Set `EXOMEM_SIGN_IN_FACTORS` to the test account's tenant ID for the real-device checks. Set it to `on` only after sign-in serves from `evermatter.ai` and the real-device checks of the change pass.
+5. Redeploy, then add a passkey and an authenticator app to the test account. Home lists both. If Home offers the test account no passkey, the setting does not name it: a mistyped ID names nobody and logs nothing. Compare the setting with the account's tenant ID.
 
 To stop new enrolments, set `EXOMEM_SIGN_IN_FACTORS=off` and redeploy.
 Accounts that hold a factor keep their second step.

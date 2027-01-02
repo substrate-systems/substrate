@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { exomemErrors } from "@/lib/exomem-hosted/errors";
 import { passkeyRegistrationOptions } from "@/lib/exomem-hosted/passkeys";
-import { signInFactorSettings } from "@/lib/exomem-hosted/sign-in-factor-settings";
+import { signInFactorSettingsFor } from "@/lib/exomem-hosted/sign-in-factor-settings";
 import { resolveFactorActor } from "@/lib/exomem-hosted/sign-in-factor-cookies";
 import { factorRoute, json, readFactorBody } from "@/lib/exomem-hosted/sign-in-factor-routes";
 
@@ -17,6 +17,6 @@ export async function POST(request: Request): Promise<NextResponse> {
     const actor = await resolveFactorActor(request, { mutation: true });
     const { kind } = await readFactorBody(request, ["kind"]);
     if (kind !== "passkey" && kind !== "security_key") throw exomemErrors.invalidRequest();
-    return json({ options: await passkeyRegistrationOptions(actor, kind, signInFactorSettings()) }, requestId);
+    return json({ options: await passkeyRegistrationOptions(actor, kind, signInFactorSettingsFor(actor.tenantId)) }, requestId);
   });
 }

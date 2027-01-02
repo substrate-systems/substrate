@@ -7,7 +7,7 @@ const TRANSACTION_ID = `txn_${"a".repeat(26)}`;
 let startCalls = 0;
 let reviewerCredentialKind: string | null = null;
 let returnedTransaction: string | null = null;
-let returnedResult: { state: "open"; checkoutUrl: string } | { state: "settled" };
+let returnedResult: import("@/lib/exomem-hosted/billing-account").ReturnedOwnerCheckoutResult;
 let sessionTenantId = TENANT_ID;
 let rateLimitAllowed = true;
 let rateLimitKeys: string[] = [];
@@ -252,6 +252,27 @@ describe("POST /api/exomem/billing/checkout", () => {
       success: true,
       state: "settled",
       redirectUrl: "/exomem/home",
+    });
+  });
+
+  it("gives a cancelled Paddle return no destination, so no page takes it for a payment", async () => {
+    returnedResult = { state: "cancelled", checkoutAvailable: true, placeReleased: false };
+    const { NextRequest } = await import("next/server");
+    const { POST } = await import("../route");
+    const response = await POST(
+      new NextRequest("https://substratesystems.io/api/exomem/billing/checkout", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ transactionId: TRANSACTION_ID }),
+      })
+    );
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      success: true,
+      state: "cancelled",
+      checkoutAvailable: true,
+      placeReleased: false,
     });
   });
 

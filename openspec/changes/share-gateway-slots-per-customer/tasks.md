@@ -26,6 +26,8 @@
 - [ ] 4.5 Render `EXOMEM_GATEWAY_MAX_INFLIGHT` from the platform chart, in the platform chart's next change.
 - [ ] 4.6 One day after the release, the operator reads the counts on the running gateway. When `pool` is not zero, the number of calls per process goes up to eight times the number of customer servers, at most 64.
 - [x] 4.7 Let a customer with no waiting call join a full line, up to 64 waiting calls, and test that it starts before those who filled the line.
+- [x] 4.8 Read the login of an MCP call again after a wait for a slot and after a hold, and test that an ended login reaches no cell and keeps no slot.
+- [x] 4.9 Do the same for an upload, a discovery call and an import recipient request after a wait for a slot, and refuse a held call whose memory moved or stopped. Verify in `cloud-wait-login.test.ts`.
 
 ## 5. Let Home wait as long as the gateway does
 

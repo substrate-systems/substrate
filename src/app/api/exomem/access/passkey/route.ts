@@ -30,7 +30,7 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request): Promise<NextResponse> {
   return factorRoute(request, "passkey.sign_in", { sameOrigin: true }, async (requestId) => {
     const settings = signInFactorSettings();
-    if (!settings.factorsOn) throw exomemErrors.notFound();
+    if (!settings.passkeySignIn) throw exomemErrors.notFound();
     const body = await readFactorBody(request, ["response", "formNonce"]);
     const formNonce = stringField(body, "formNonce", { optional: true });
     const session = await signInWithPasskey(

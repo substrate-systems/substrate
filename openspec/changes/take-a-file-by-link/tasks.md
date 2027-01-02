@@ -1,6 +1,6 @@
 ## 1. Contract
 
-- [ ] 1.1 Copy `upload-page-v1.json` after the Evermatter change has merged, and add it to the drift check
+- [ ] 1.1 Copy `upload-page-v1.json` after the Evermatter change has merged, and add it to the drift check; copy it again after the change that answers `used` to every second send
 - [x] 1.2 Test the answers, sentences, times and headers against the copy, with no second list in code
 - [ ] 1.3 Copy the file in `Dockerfile.exomem-gateway`, list it as product in `.github/quality.yml`, and build the gateway's bundle and image in a pull request's checks
 
@@ -27,4 +27,4 @@
 - [ ] 5.1 The chart with the two routes, the setting and the edge's 3,720 seconds is live, with one test cell named
 - [ ] 5.2 Outcome check on the test memory from a phone (design, "Outcome check")
 - [ ] 5.3 The setting says `all`, after the cells answer `used` to a second send while the link's first file is held
-- [ ] 5.4 Evermatter's spec and its page follow D6's rule for a send without an answer, or one line of the contract holds it for both (owner: the Evermatter half)
+- [ ] 5.4 Evermatter's spec and its page follow D6's rule for a send without an answer, or one line of the contract holds it for both, also where that spec says that both pages show the server's text unchanged (owner: the Evermatter half)

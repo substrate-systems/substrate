@@ -72,6 +72,8 @@ async function consent(
               supportReference: unset,
               friendOffer: null,
               checkoutAvailable: false,
+              placeReleased: false,
+              confirmingTransactionId: null,
             },
             priceId: null,
             exportOffered: true,

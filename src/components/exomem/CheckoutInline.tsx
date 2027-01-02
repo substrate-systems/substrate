@@ -119,19 +119,14 @@ function subscribeCompact(notify: () => void) {
   return () => media.removeEventListener("change", notify);
 }
 
-/** The owner transaction stays mounted once, while provider and cell states change around it. */
-export function CheckoutInline({
-  email,
-  tenantId,
-  inviter,
-  onReady,
-  readyEmailAvailable = false,
-  paidOnArrival = false,
-  returnedTransactionId,
-  exportOffered,
-  app,
-  requestFrom,
-}: {
+type Purchase = {
+  checkoutAvailable: boolean;
+  placeReleased: boolean;
+  /** A payment that our records do not have yet; the page asks the server about it. */
+  confirmingTransactionId: string | null;
+};
+
+type CheckoutInlineProps = {
   email: string;
   tenantId: string | null;
   inviter?: string | null;
@@ -141,16 +136,72 @@ export function CheckoutInline({
   readyEmailAvailable?: boolean;
   paidOnArrival?: boolean;
   returnedTransactionId?: string;
+  /** What the server says this account may buy (`OwnerBillingSummary`). */
+  purchase: Purchase;
+  /** "EX-XXXX", quoted to support; null when it is not known. */
+  supportReference: string | null;
   /** The assistant whose live consent flow resumes after payment. */
   app?: string;
   /** Where that assistant's request comes from. */
   requestFrom?: string;
-}) {
+};
+
+/** One checkout at a time. After a cancelled payment, Subscribe opens a new one in its place. */
+export function CheckoutInline(props: CheckoutInlineProps) {
+  const [attempt, setAttempt] = useState(0);
+  const fresh =
+    attempt > 0
+      ? {
+          returnedTransactionId: undefined,
+          paidOnArrival: false,
+          purchase: {
+            checkoutAvailable: true,
+            placeReleased: false,
+            confirmingTransactionId: null,
+          },
+        }
+      : {};
+  return (
+    <CheckoutAttempt
+      key={attempt}
+      {...props}
+      {...fresh}
+      onSubscribe={() => {
+        updateCheckoutReturnQuery(props.returnedTransactionId ?? null, "clear");
+        setAttempt((count) => count + 1);
+      }}
+    />
+  );
+}
+
+/** The owner transaction stays mounted once, while provider and cell states change around it. */
+function CheckoutAttempt({
+  email,
+  tenantId,
+  inviter,
+  onReady,
+  readyEmailAvailable = false,
+  paidOnArrival = false,
+  returnedTransactionId,
+  exportOffered,
+  purchase,
+  supportReference,
+  app,
+  requestFrom,
+  onSubscribe,
+}: CheckoutInlineProps & { onSubscribe: () => void }) {
   const id = useId();
   const frameTarget = `evermatter-checkout-${id.replaceAll(":", "")}`;
+  // The first render decides: after the payment the server sells this account nothing more.
+  const [unconfirmed] = useState(
+    returnedTransactionId || paidOnArrival ? null : purchase.confirmingTransactionId
+  );
+  const [refused, setRefused] = useState(
+    !purchase.checkoutAvailable && !returnedTransactionId && !paidOnArrival && !unconfirmed
+  );
   const [checkout, setCheckout] = useState<InlineCheckoutState>({
-    transactionId: null,
-    phase: paidOnArrival ? "confirming" : "loading",
+    transactionId: unconfirmed,
+    phase: paidOnArrival || unconfirmed ? "confirming" : refused ? "unavailable" : "loading",
     data: null,
   });
   const [loadStep, setLoadStep] = useState<LoadStep>("server");
@@ -159,11 +210,16 @@ export function CheckoutInline({
   const [formOpened, setFormOpened] = useState(false);
   const [startingOver, setStartingOver] = useState(false);
   const [setupSlow, setSetupSlow] = useState(false);
-  // Our server has the payment, so the start-up runs without this page.
+  // Our server has the payment: only now is it paid, and the start-up runs without this page.
   const [settled, setSettled] = useState(paidOnArrival);
   // An assistant's request waits for this page: closing it would lose the request.
   const [assistantWaits, setAssistantWaits] = useState(!!app);
   const [returnFailed, setReturnFailed] = useState(false);
+  // The server did not answer about a payment that Paddle's form completed.
+  const [checkFailed, setCheckFailed] = useState(false);
+  const [checksAgain, setChecksAgain] = useState(0);
+  // What the server sells this account after a cancelled payment.
+  const [offer, setOffer] = useState<Omit<Purchase, "confirmingTransactionId">>(purchase);
   const [sessionRejected, setSessionRejected] = useState(false);
   const accountRejected = !tenantId || sessionRejected;
   const [nextPayment, setNextPayment] = useState<string | null>(null);
@@ -177,8 +233,35 @@ export function CheckoutInline({
   const retryButton = useRef<HTMLButtonElement>(null);
   const paidPanel = useRef<HTMLDivElement>(null);
   const phase = checkout.phase;
-  const paid = phase === "confirming" || phase === "ready_to_connect";
+  const confirming = phase === "confirming" && !settled;
+  const paid = phase === "ready_to_connect" || (phase === "confirming" && settled);
+  const formDone = confirming || paid;
   const paying = phase === "paying" || phase === "slow";
+  const cancelled = phase === "cancelled";
+  const showCancelled = useCallback((transactionId: string, result: Record<string, unknown>) => {
+    forgetReturnedTransaction(transactionId);
+    updateCheckoutReturnQuery(transactionId, "retain");
+    setReturnFailed(false);
+    setOffer({
+      checkoutAvailable: result.checkoutAvailable === true,
+      placeReleased: result.placeReleased === true,
+    });
+    setCheckout({ transactionId, phase: "cancelled", data: null });
+  }, []);
+  const showConfirming = useCallback((transactionId: string) => {
+    setReturnFailed(false);
+    setCheckout((state) => ({ ...state, transactionId, phase: "confirming" }));
+  }, []);
+  const showSettled = useCallback((transactionId: string, result: Record<string, unknown>) => {
+    setReturnFailed(false);
+    setSettled(true);
+    if (settledCheckoutDestination(result, { consentOnly: true })) setAssistantWaits(true);
+    setCheckout((state) =>
+      state.phase === "confirming" || state.phase === "ready_to_connect"
+        ? state
+        : { ...state, transactionId, phase: "confirming" }
+    );
+  }, []);
   useEffect(() => {
     if (accountRejected || !tenantId) return;
     let current = true;
@@ -208,7 +291,7 @@ export function CheckoutInline({
   }, [tenantId, paid, accountRejected]);
 
   useEffect(() => {
-    if (paidOnArrival || accountRejected || !tenantId) return;
+    if (paidOnArrival || unconfirmed || refused || accountRejected || !tenantId) return;
     let current = true;
     let expired = false;
     let validated = false;
@@ -238,9 +321,20 @@ export function CheckoutInline({
           returnedTransactionId ? { tenantId, transactionId: returnedTransactionId } : { tenantId }
         );
         validated = true;
-        // A late answer still counts when it says the returned payment settled.
+        // A late answer still counts when it says what became of the returned payment.
         const settled = result.state === "settled" && !!returnedTransactionId;
-        if (!current || (expired && !settled)) return;
+        const cancelled = result.state === "cancelled" && !!returnedTransactionId;
+        const confirmingId =
+          result.state !== "confirming"
+            ? null
+            : (returnedTransactionId ??
+              (typeof result.transactionId === "string" ? result.transactionId : null));
+        if (!current || (expired && !settled && !cancelled && !confirmingId)) return;
+        if (cancelled && returnedTransactionId) {
+          window.clearTimeout(deadline);
+          showCancelled(returnedTransactionId, result);
+          return;
+        }
         if (returnedTransactionId) {
           forgetReturnedTransaction(returnedTransactionId);
           // Keep the checkout recoverable on reload. The next page load
@@ -249,8 +343,12 @@ export function CheckoutInline({
         }
         if (settled && returnedTransactionId) {
           window.clearTimeout(deadline);
-          setReturnFailed(false);
-          setCheckout({ transactionId: returnedTransactionId, phase: "confirming", data: null });
+          showSettled(returnedTransactionId, result);
+          return;
+        }
+        if (confirmingId) {
+          window.clearTimeout(deadline);
+          showConfirming(confirmingId);
           return;
         }
         const transactionId =
@@ -311,44 +409,65 @@ export function CheckoutInline({
       clearTimers();
       close?.();
     };
-  }, [email, tenantId, frameTarget, paidOnArrival, returnedTransactionId, accountRejected]);
+  }, [
+    email,
+    tenantId,
+    frameTarget,
+    paidOnArrival,
+    unconfirmed,
+    refused,
+    returnedTransactionId,
+    accountRejected,
+    showCancelled,
+    showConfirming,
+    showSettled,
+  ]);
 
   // The payment can also be made on its own page, in another tab. Once that link is offered, this
   // page asks the server when the reader comes back, and before it starts over.
   const openTransaction =
-    checkout.transactionId && (paddleSlow || phase === "unavailable") && !paid && !paying
+    checkout.transactionId &&
+    (paddleSlow || phase === "unavailable") &&
+    !formDone &&
+    !paying &&
+    !cancelled
       ? checkout.transactionId
       : null;
-  const showIfPaid = useCallback(async (): Promise<boolean> => {
+  /** Shows a payment that was made, is being confirmed or was cancelled; false leaves the page as it is. */
+  const showOutcome = useCallback(async (): Promise<boolean> => {
     if (!openTransaction || !tenantId || accountRejected) return false;
     try {
       const result = await postPrivateJson("/api/evermatter/billing/checkout", {
         tenantId,
         transactionId: openTransaction,
       });
+      if (result.state === "cancelled") {
+        showCancelled(openTransaction, result);
+        return true;
+      }
+      if (result.state === "confirming") {
+        showConfirming(openTransaction);
+        return true;
+      }
       if (result.state !== "settled") return false;
-      setCheckout((state) =>
-        state.phase === "confirming" || state.phase === "ready_to_connect"
-          ? state
-          : { ...state, phase: "confirming" }
-      );
+      showSettled(openTransaction, result);
       return true;
     } catch {
       // Unknown is not unpaid: the page keeps what it shows.
       return false;
     }
-  }, [openTransaction, tenantId, accountRejected]);
+  }, [openTransaction, tenantId, accountRejected, showCancelled, showConfirming, showSettled]);
   const startOver = async () => {
     setStartingOver(true);
     // A server that does not answer must not hold the button.
     const reload = window.setTimeout(() => window.location.reload(), PAID_CHECK_MS);
-    if (await showIfPaid()) window.clearTimeout(reload);
+    if (await showOutcome()) window.clearTimeout(reload);
     else window.location.reload();
   };
   useEffect(() => {
     if (!openTransaction) return;
     const onReturn = () => {
-      if (document.visibilityState === "visible") void showIfPaid();
+      if (document.visibilityState === "visible") void showOutcome();
     };
     document.addEventListener("visibilitychange", onReturn);
     // Another window beside this one leaves the page visible; only the focus moves.
@@ -357,7 +476,7 @@ export function CheckoutInline({
       document.removeEventListener("visibilitychange", onReturn);
       window.removeEventListener("focus", onReturn);
     };
-  }, [openTransaction, showIfPaid]);
+  }, [openTransaction, showOutcome]);
 
   useEffect(() => {
     if (phase !== "paying") return;
@@ -381,11 +500,20 @@ export function CheckoutInline({
         const settlement = transactionId
           ? await postPrivateJson("/api/evermatter/billing/checkout", { tenantId, transactionId })
           : null;
-        if (current && settlement?.state === "settled") {
-          setSettled(true);
-          if (settledCheckoutDestination(settlement, { consentOnly: true }))
-            setAssistantWaits(true);
+        if (current && transactionId && settlement?.state === "cancelled") {
+          showCancelled(transactionId, settlement);
+          return;
         }
+        if (!current) return;
+        // Our records named this payment, but Paddle says that nobody has paid it.
+        if (unconfirmed && settlement?.state === "open") {
+          setRefused(true);
+          setCheckout({ transactionId: null, phase: "unavailable", data: null });
+          return;
+        }
+        setCheckFailed(false);
+        if (transactionId && settlement?.state === "settled")
+          showSettled(transactionId, settlement);
         const status =
           !transactionId || settlement?.state === "settled"
             ? await getPrivateJson(
@@ -421,6 +549,7 @@ export function CheckoutInline({
           return;
         }
         // The controller and payment webhook converge independently; a later observation may succeed.
+        if (current) setCheckFailed(true);
       }
       if (current) timer = window.setTimeout(observe, 2000);
     };
@@ -430,20 +559,29 @@ export function CheckoutInline({
       window.clearTimeout(timer);
       window.clearTimeout(slow);
     };
-  }, [phase, checkout.transactionId, tenantId, accountRejected]);
+  }, [
+    phase,
+    checkout.transactionId,
+    tenantId,
+    accountRejected,
+    checksAgain,
+    unconfirmed,
+    showCancelled,
+    showSettled,
+  ]);
 
   useEffect(() => {
-    if (phase === "unavailable" || accountRejected)
+    if (phase === "unavailable" || phase === "cancelled" || accountRejected)
       retryButton.current?.focus({ preventScroll: true });
     if (phase === "ready_to_connect") readyButton.current?.focus({ preventScroll: true });
-    if (paid && compact)
+    if (formDone && compact)
       paidPanel.current?.scrollIntoView({
         block: "nearest",
         behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
           ? "instant"
           : "smooth",
       });
-  }, [phase, paid, compact, accountRejected]);
+  }, [phase, formDone, compact, accountRejected]);
 
   const failureText =
     loadStep === "refused" && paddleError
@@ -475,8 +613,8 @@ export function CheckoutInline({
   // Paddle's form loading, or not loaded at all, draws the amount's place (Checkout-Inline:
   // a still bar once it failed); an amount the page otherwise never got is said so.
   const unreported = (width: number, height = 12) =>
-    phase === "loading" || phase === "unavailable" ? (
-      <Skeleton width={width} height={height} still={phase === "unavailable"} />
+    phase === "loading" || phase === "unavailable" || cancelled ? (
+      <Skeleton width={width} height={height} still={phase !== "loading"} />
     ) : (
       "Not reported"
     );
@@ -488,37 +626,50 @@ export function CheckoutInline({
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       }).format(new Date(nextPayment))
     : null;
+  const askSupport = `To subscribe, write to support${
+    supportReference ? ` and quote ${supportReference}` : ""
+  }.`;
+  const refusal = purchase.placeReleased
+    ? { title: "Your place is no longer held", text: `Nothing was charged. ${askSupport}` }
+    : { title: "We can’t open a payment for this account", text: askSupport };
+  const toSupport = refused || (cancelled && offer.placeReleased);
   const status = accountRejected
     ? "We couldn’t check this checkout with your current sign-in. Sign in again to continue."
-    : phase === "loading"
-      ? paddleSlow
-        ? "Still loading Paddle’s form. This can take a minute."
-        : "Getting the price from Paddle."
-      : phase === "unavailable"
-        ? returnFailed
-          ? "We couldn’t check this checkout. Your payment may have reached Paddle."
-          : "Prices appear when Paddle’s form loads."
-        : phase === "failed"
-          ? "Your payment didn’t finish. Check Paddle’s form and try again."
-          : phase === "slow"
-            ? "Still waiting for your bank. This can take a minute. Keep this tab open."
-            : paying
-              ? `Paying${total ? ` ${total}` : ""} with Paddle. Keep this tab open.`
-              : phase === "ready_to_connect"
-                ? "Paid. Your Evermatter is ready."
-                : paid
-                  ? !settled
-                    ? setupSlow
-                      ? "Still confirming your payment. Keep this page open."
-                      : "Paid. Confirming your payment takes a few seconds."
-                    : setupSlow && readyEmailAvailable
-                      ? `We’ll email ${email} when it’s ready.`
-                      : `Paid. Starting your Evermatter takes a few minutes.${
-                          assistantWaits ? "" : " You can close this page and come back."
-                        }`
-                  : recurring && cadence
-                    ? `Then ${recurring} ${cadence}. ${renewal ? `Next on ${renewal}. ` : ""}Cancel any time.`
-                    : "Paddle shows your next payment before you pay.";
+    : refused
+      ? `${refusal.title}. ${refusal.text}`
+      : phase === "loading"
+        ? paddleSlow
+          ? "Still loading Paddle’s form. This can take a minute."
+          : "Getting the price from Paddle."
+        : phase === "unavailable"
+          ? returnFailed
+            ? "We couldn’t check this checkout. Your payment may have reached Paddle."
+            : "Prices appear when Paddle’s form loads."
+          : cancelled
+            ? "This payment was cancelled. Nothing was charged for it."
+            : phase === "failed"
+              ? "Your payment didn’t finish. Check Paddle’s form and try again."
+              : phase === "slow"
+                ? "Still waiting for your bank. This can take a minute. Keep this tab open."
+                : paying
+                  ? `Paying${total ? ` ${total}` : ""} with Paddle. Keep this tab open.`
+                  : phase === "ready_to_connect"
+                    ? "Paid. Your Evermatter is ready."
+                    : confirming
+                      ? checkFailed
+                        ? "We couldn’t check your payment just now. Paddle may have received it, so don’t pay again."
+                        : setupSlow
+                          ? "Still confirming your payment. Keep this page open."
+                          : "Confirming your payment takes a few seconds."
+                      : paid
+                        ? setupSlow && readyEmailAvailable
+                          ? `We’ll email ${email} when it’s ready.`
+                          : `Paid. Starting your Evermatter takes a few minutes.${
+                              assistantWaits ? "" : " You can close this page and come back."
+                            }`
+                        : recurring && cadence
+                          ? `Then ${recurring} ${cadence}. ${renewal ? `Next on ${renewal}. ` : ""}Cancel any time.`
+                          : "Paddle shows your next payment before you pay.";
   const activity = useMemo(
     () =>
       paying
@@ -534,28 +685,33 @@ export function CheckoutInline({
           : undefined,
     [paying, phase, frameTarget]
   );
-  const progressStep = phase === "ready_to_connect" ? 5 : paid ? 3 : paying ? 1 : 0;
+  const progressStep =
+    phase === "ready_to_connect" ? 5 : paid ? 3 : confirming ? 2 : paying ? 1 : 0;
   const markState =
     phase === "failed"
       ? "failed"
       : phase === "ready_to_connect"
         ? "done"
-        : paying || paid
+        : paying || formDone
           ? "progress"
           : "rest";
 
   return (
     <main className={`${base.page} ${styles.page} brand-evermatter`} data-alive-surface>
       <FlowField
-        kind={paying ? "hold" : paid && !paidOnArrival ? "wave" : "live"}
+        kind={paying || confirming ? "hold" : paid && !paidOnArrival ? "wave" : "live"}
         activity={activity}
       />
       <JourneyHeader signedIn email={email} />
       <section className={styles.content} data-field-content data-field-lines>
         <div className={styles.heading}>
           <h1>
-            <Swap k={paid ? "subscribed" : "subscribe"}>
-              {paid ? "You’re subscribed" : "Subscribe to finish setting up"}
+            <Swap k={paid ? "subscribed" : confirming ? "confirming" : "subscribe"}>
+              {paid
+                ? "You’re subscribed"
+                : confirming
+                  ? "Confirming your payment"
+                  : "Subscribe to finish setting up"}
             </Swap>
           </h1>
           <p>
@@ -568,8 +724,8 @@ export function CheckoutInline({
         <div
           className={styles.panel}
           data-checkout-panel={frameTarget}
-          data-paid={paid || undefined}
-          data-lit={paying || paid ? "" : undefined}
+          data-paid={formDone || undefined}
+          data-lit={paying || formDone ? "" : undefined}
         >
           <div className={styles.summary}>
             <div className={styles.product}>
@@ -597,7 +753,7 @@ export function CheckoutInline({
                   {cadence ??
                     (accountPrice
                       ? "next payment"
-                      : phase === "loading" || phase === "unavailable"
+                      : phase === "loading" || phase === "unavailable" || cancelled
                         ? "a month"
                         : null)}
                 </span>
@@ -620,20 +776,20 @@ export function CheckoutInline({
               </div>
               <div className={styles.due}>
                 <dt>
-                  <Swap k={paid ? "paid" : paying ? "paying" : "due"}>
-                    {paid ? "Paid today" : paying ? "Paying now" : "Due today"}
+                  <Swap k={paid ? "paid" : paying || confirming ? "paying" : "due"}>
+                    {paid ? "Paid today" : paying || confirming ? "Paying now" : "Due today"}
                   </Swap>
                 </dt>
                 <dd>
                   {money(
-                    paid ? data?.totals.total : (data?.totals.balance ?? data?.totals.total),
+                    formDone ? data?.totals.total : (data?.totals.balance ?? data?.totals.total),
                     true
                   ) ?? unreported(104, 20)}
                 </dd>
               </div>
             </dl>
             <div className={styles.statusLine}>
-              {paying || paid ? (
+              {paying || formDone ? (
                 <span
                   className={styles.dot}
                   data-busy={phase === "ready_to_connect" ? undefined : ""}
@@ -647,6 +803,7 @@ export function CheckoutInline({
                     String(accountRejected) +
                     String(settled) +
                     String(setupSlow) +
+                    String(checkFailed) +
                     String(renewal) +
                     String(paddleSlow)
                   }
@@ -661,9 +818,9 @@ export function CheckoutInline({
               show={
                 accountRejected
                   ? "unavailable"
-                  : paid
+                  : formDone
                     ? "paid"
-                    : phase === "unavailable"
+                    : phase === "unavailable" || cancelled
                       ? "unavailable"
                       : phase === "loading"
                         ? "loading"
@@ -671,7 +828,7 @@ export function CheckoutInline({
               }
               panes={{
                 form: (
-                  <Collapse open={!compact || !paid}>
+                  <Collapse open={!compact || !formDone}>
                     <div className={styles.form}>
                       <div className={frameTarget} />
                       <Collapse open={phase === "failed"}>
@@ -696,38 +853,62 @@ export function CheckoutInline({
                     <h2>
                       {accountRejected
                         ? "Sign in again to continue"
-                        : returnFailed
-                          ? "We couldn’t check this checkout"
-                          : LOAD_FAILURE[loadStep].title}
+                        : refused
+                          ? refusal.title
+                          : cancelled
+                            ? "This payment was cancelled"
+                            : returnFailed
+                              ? "We couldn’t check this checkout"
+                              : LOAD_FAILURE[loadStep].title}
                     </h2>
                     <p>
                       {accountRejected
                         ? "This does not change any payment Paddle received. Sign in to the account that opened this checkout."
-                        : returnFailed
-                          ? "Your payment may have reached Paddle. Try again, or check your account."
-                          : loadStep === "server" || formOpened || returnedTransactionId
-                            ? failureText
-                            : `${failureText} You haven’t paid on this page.`}
+                        : refused
+                          ? refusal.text
+                          : cancelled
+                            ? `Nothing was charged for it.${
+                                offer.checkoutAvailable
+                                  ? " You can start a new one."
+                                  : offer.placeReleased
+                                    ? ` Your place is no longer held. ${askSupport}`
+                                    : ""
+                              }`
+                            : returnFailed
+                              ? "Your payment may have reached Paddle. Try again, or check your account."
+                              : loadStep === "server" || formOpened || returnedTransactionId
+                                ? failureText
+                                : `${failureText} You haven’t paid on this page.`}
                     </p>
                     <div className={styles.wide}>
                       <Button
                         ref={retryButton}
                         size="step"
-                        working={startingOver && !accountRejected}
-                        onClick={() =>
-                          accountRejected
-                            ? window.location.assign(appPagePathHere("/exomem/sign-in"))
-                            : void startOver()
-                        }
+                        working={startingOver && !accountRejected && !cancelled}
+                        onClick={() => {
+                          if (accountRejected)
+                            window.location.assign(appPagePathHere("/exomem/sign-in"));
+                          else if (toSupport)
+                            window.location.assign(appPagePathHere("/exomem/support"));
+                          else if (!cancelled) void startOver();
+                          else if (offer.checkoutAvailable) onSubscribe();
+                          else window.location.assign(appPagePathHere("/exomem/home"));
+                        }}
                       >
                         {accountRejected
                           ? "Sign in again"
-                          : startingOver
-                            ? "Checking the payment…"
-                            : "Try again"}
+                          : toSupport
+                            ? "Contact support"
+                            : cancelled
+                              ? offer.checkoutAvailable
+                                ? "Subscribe"
+                                : "Go to Home"
+                              : startingOver
+                                ? "Checking the payment…"
+                                : "Try again"}
                       </Button>
                     </div>
-                    {!accountRejected && !returnFailed ? ownPageLink : null}
+                    {!accountRejected && !returnFailed && !cancelled ? ownPageLink : null}
                     {returnFailed || accountRejected ? (
                       <Button
                         variant="ghost"
@@ -751,7 +932,7 @@ export function CheckoutInline({
                           ? "Your Evermatter is ready"
                           : settled
                             ? "Paid. Starting your Evermatter."
-                            : "Paid. Confirming your payment."}
+                            : "Confirming your payment"}
                       </Swap>
                     </h2>
                     {phase === "confirming" ? (
@@ -781,6 +962,17 @@ export function CheckoutInline({
                     ) : (
                       <p>Now add it to the assistant you use.</p>
                     )}
+                    {confirming && (checkFailed || setupSlow) ? (
+                      <Button
+                        size="step"
+                        onClick={() => {
+                          setCheckFailed(false);
+                          setChecksAgain((count) => count + 1);
+                        }}
+                      >
+                        Check again
+                      </Button>
+                    ) : null}
                     {/* The board keeps the button's place and shows it only once the Exomem is ready. */}
                     <div
                       className={

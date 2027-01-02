@@ -24,7 +24,7 @@ type Reply = ReadableStreamDefaultController<Uint8Array>;
 /**
  * A cell that keeps each reply open until the test ends it, and the callers in the order it met them.
  * Node sends the headers of a reply with its first byte, so a cell behind a real socket sends one.
- * `lookup` is what each login lookup waits for.
+ * `lookup` is what each login lookup waits for; the login has ended when it gives true.
  */
 function slowCell(firstByte = false, lookup: () => Promise<unknown> = async () => undefined) {
   const replies: Reply[] = [];
@@ -39,7 +39,7 @@ function slowCell(firstByte = false, lookup: () => Promise<unknown> = async () =
       cellTokenKey: Buffer.alloc(32, 7),
     },
     findAccessToken: async () => {
-      await lookup();
+      if ((await lookup()) === true) return null;
       return {
         familyId: "family-1",
         grantId: "grant-1",
@@ -169,6 +169,38 @@ describe("a call that waits for a slot", () => {
     const { refused, waited, started_after_wait } = cloudCallCounts();
     assert.deepEqual(refused, refusals());
     assert.deepEqual({ waited, started_after_wait }, { waited: 1, started_after_wait: 1 });
+  });
+
+  it("does not start a call whose login ended while it waited, and gives its slot back", async () => {
+    let ended = false;
+    const cell = slowCell(false, async () => ended);
+    for (let index = 0; index < 4; index += 1) await cell.call();
+    const fifth = collect([cell.call()]);
+    await settle();
+    ended = true;
+    cell.replies[0].close();
+    await settle();
+    assert.deepEqual(fifth.statuses(), [401]);
+    assert.ok(fifth.answers[0]!.headers.get("www-authenticate"));
+    // As for any answer, the slot is free once the answer is sent.
+    await fifth.answers[0]!.text();
+    assert.equal(cell.reached.length, 4, "the cell never met the call");
+    for (const reply of cell.replies.slice(1)) reply.close();
+    await settle();
+    await assertFourSlotsFree({});
+  });
+
+  it("reads the login once for a call that starts at once, and twice for one that waited", async () => {
+    let lookups = 0;
+    const cell = slowCell(false, async () => void (lookups += 1));
+    for (let index = 0; index < 4; index += 1) await cell.call();
+    assert.equal(lookups, 4);
+    const fifth = collect([cell.call()]);
+    await settle();
+    cell.replies[0].close();
+    await settle();
+    assert.deepEqual(fifth.statuses(), [200]);
+    assert.equal(lookups, 6);
   });
 
   it("refuses a call after ten seconds, with the time to try again and the limit it met", async () => {

@@ -10,6 +10,11 @@ import {
   redeemCloudInviteAtomic,
 } from "../cloud-admission";
 import { reconcileCloudCellDesiredState } from "../cloud-lifecycle";
+import {
+  ownerBillingSummary,
+  resumeReturnedOwnerCheckout,
+  startOwnerCheckout,
+} from "../billing-account";
 import { __setExomemSqlForTests, __setExomemTransactionForTests, type ExomemSql } from "../db";
 import {
   createOAuthContinuation,
@@ -1038,6 +1043,108 @@ describe("Exomem Cloud admission PostgreSQL integration", { skip: !databaseUrl }
       assert.equal(cell.rows[0]!.desired_state, "deleted");
     });
   }
+
+  it("takes an owner whose first checkout expired to support, and sells again after a new invitation", async () => {
+    await resetFleet();
+    await configureCapacity(2);
+    const email = `cloud-expired-${randomUUID()}@example.test`;
+    const owner = await redeemCloudInviteAtomic(
+      redemptionInput((await createInvite("paddle", email)).tokenDigest)
+    );
+    assert.ok(owner);
+    const transactionId = `txn_${"e".repeat(26)}`;
+    await pool!.query(
+      `UPDATE exomem_entitlements
+       SET provider_transaction_ref = $2, provider_environment = 'sandbox', source_state = 'checkout_pending'
+       WHERE tenant_id = $1`,
+      [owner!.tenantId, transactionId]
+    );
+    const atPaddle = { resume: async () => ({ state: "canceled" as const }) };
+    const returned = () =>
+      resumeReturnedOwnerCheckout(owner!.userId, owner!.tenantId, transactionId, atPaddle);
+    const subscribe = () =>
+      startOwnerCheckout(owner!.userId, owner!.tenantId, {
+        ...atPaddle,
+        checkout: async () => ({ checkoutUrl: "https://pay.test", transactionId: "txn_new" }),
+      });
+    const bound = async () =>
+      (
+        await pool!.query(
+          "SELECT provider_transaction_ref AS ref FROM exomem_entitlements WHERE tenant_id = $1",
+          [owner!.tenantId]
+        )
+      ).rows[0].ref;
+    const sells = { state: "cancelled", checkoutAvailable: true, placeReleased: false };
+
+    // Cancelled within the seven days: every ask has the same answer, and a new one may open.
+    assert.deepEqual([await returned(), await returned()], [sells, sells]);
+    assert.equal(await bound(), transactionId);
+
+    await pool!.query(
+      "UPDATE exomem_cloud_cells SET created_at = now() - interval '8 days' WHERE cell_id = $1",
+      [owner!.cellId]
+    );
+    const expired = await expireCloudAwaitingCheckoutTenants({
+      config: FAKE_PADDLE_CONFIG,
+      cancelTransaction: async () => ({ state: "canceled" }),
+    });
+    assert.deepEqual(
+      expired.map((o) => o.outcome),
+      ["expired"]
+    );
+    const released = { checkoutAvailable: false, placeReleased: true };
+    assert.deepEqual(await returned(), { state: "cancelled", ...released });
+    const { checkoutAvailable, placeReleased } = await ownerBillingSummary(
+      owner!.userId,
+      owner!.tenantId
+    );
+    assert.deepEqual({ checkoutAvailable, placeReleased }, released);
+    await assert.rejects(subscribe(), { code: "EXOMEM_ENTITLEMENT_DENIED" });
+    assert.equal(await bound(), transactionId, "a refused start changes nothing");
+
+    // What support does for them: a new invitation, once the controller has cleaned up.
+    await pool!.query(
+      "UPDATE exomem_cloud_cells SET observed_state = 'deleted', observed_generation = generation WHERE cell_id = $1",
+      [owner!.cellId]
+    );
+    const again = await redeemCloudInviteAtomic(
+      redemptionInput((await createInvite("paddle", email)).tokenDigest)
+    );
+    assert.equal(again?.tenantId, owner!.tenantId);
+    assert.equal(
+      (await ownerBillingSummary(owner!.userId, owner!.tenantId)).checkoutAvailable,
+      true
+    );
+    assert.equal((await subscribe()).transactionId, "txn_new");
+  });
+
+  it("lets go of a cancelled checkout only when the owner starts a new one", async () => {
+    await resetFleet();
+    await configureCapacity(1);
+    const owner = await redeemCloudInviteAtomic(
+      redemptionInput((await createInvite("paddle")).tokenDigest)
+    );
+    assert.ok(owner);
+    await pool!.query(
+      `UPDATE exomem_entitlements
+       SET provider_transaction_ref = 'txn_old', provider_environment = 'sandbox', source_state = 'checkout_pending'
+       WHERE tenant_id = $1`,
+      [owner!.tenantId]
+    );
+    let atCreation: unknown = "not asked";
+    await startOwnerCheckout(owner!.userId, owner!.tenantId, {
+      resume: async () => ({ state: "canceled" }),
+      checkout: async () => {
+        const { rows } = await pool!.query(
+          "SELECT provider_transaction_ref AS ref, source_state FROM exomem_entitlements WHERE tenant_id = $1",
+          [owner!.tenantId]
+        );
+        atCreation = rows[0];
+        return { checkoutUrl: "https://pay.test", transactionId: "txn_new" };
+      },
+    });
+    assert.deepEqual(atCreation, { ref: null, source_state: "awaiting_checkout" });
+  });
 
   it("gives a re-admitted tenant a full 7-day hold from its new cell, and schedules its reminder from that cell", async () => {
     await resetFleet();

@@ -34,7 +34,7 @@ before(() => {
   });
   mock.module("../../_factors/availability", {
     namedExports: {
-      passkeyAvailability: () => ({ signIn: false, here: false }),
+      passkeyAvailability: (onTrial = false) => ({ signIn: onTrial, here: false }),
     },
   });
   mock.module("../../(site)/sign-in/sign-in-client", {
@@ -46,8 +46,19 @@ after(() => mock.reset());
 
 it("the page document carries no vault path when a download return is pending", async () => {
   const { default: SignInPage } = await import("../../(site)/sign-in/page");
-  const html = renderToString(await SignInPage());
+  const html = renderToString(await SignInPage({ searchParams: Promise.resolve({}) }));
   assert.ok(!html.includes(VAULT_PATH), "the raw path is absent");
   assert.ok(!html.includes(encodeURIComponent(VAULT_PATH)), "the encoded path is absent");
   assert.ok(!html.includes("cloud/download"), "the download route is absent");
+});
+
+it("offers a passkey on the trial address and not on the plain one", async () => {
+  const { default: SignInPage } = await import("../../(site)/sign-in/page");
+  const offered = async (query: { passkey?: string }) =>
+    JSON.stringify(await SignInPage({ searchParams: Promise.resolve(query) })).includes(
+      '"signIn":true'
+    );
+  assert.equal(await offered({ passkey: "trial" }), true);
+  assert.equal(await offered({}), false);
+  assert.equal(await offered({ passkey: "other" }), false);
 });

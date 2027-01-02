@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { keysSideRecords, readTenantLockOn } from "@/lib/exomem-hosted/ceremony-proof";
 import { executeExomemSql } from "@/lib/exomem-hosted/db";
 import { readSecurityCard } from "@/lib/exomem-hosted/security-card";
-import { signInFactorSettings } from "@/lib/exomem-hosted/sign-in-factor-settings";
+import { signInFactorSettingsFor } from "@/lib/exomem-hosted/sign-in-factor-settings";
 import { resolveFactorActor } from "@/lib/exomem-hosted/sign-in-factor-cookies";
 import { factorRoute, json } from "@/lib/exomem-hosted/sign-in-factor-routes";
 
@@ -22,7 +22,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request): Promise<NextResponse> {
   return factorRoute(request, "factors.read", { sameOrigin: false }, async (requestId) => {
     const actor = await resolveFactorActor(request, { mutation: false });
-    const settings = signInFactorSettings();
+    const settings = signInFactorSettingsFor(actor.tenantId);
     const { card, webauthnUserHandle } = await readSecurityCard(actor);
     const webauthn =
       settings.passkeysOffered && settings.rpId && webauthnUserHandle ? { rpId: settings.rpId, userHandle: webauthnUserHandle } : null;

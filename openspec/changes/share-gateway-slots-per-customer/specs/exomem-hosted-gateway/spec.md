@@ -104,6 +104,50 @@ A call that gets no slot SHALL receive HTTP 429 with `RATE_LIMITED` and `Retry-A
 - **THEN** Home reports the change as made
 - **AND** Home sends a call that the gateway refused no second time
 
+### Requirement: The gateway reads the login of a memory call again after a wait
+
+After an MCP call has waited for a slot, or was held for its cell, the gateway SHALL read its login again before it sends the call to the cell.
+A call whose login has ended SHALL get the answer of an unknown login, and the cell SHALL NOT receive it.
+
+#### Scenario: The owner disconnects an app while its call waits
+
+- **WHEN** a call waits for a slot, its login ends, and a slot becomes free
+- **THEN** the gateway answers 401 with its challenge, and the slot is free for the next call
+
+#### Scenario: The login ends while the cell starts again
+
+- **WHEN** a call is held for its cell, its login ends, and the cell accepts connections
+- **THEN** the gateway answers 401, and the cell does not receive the call
+
+#### Scenario: A call starts at once
+
+- **WHEN** a slot is free when a call arrives, and its cell accepts it
+- **THEN** the gateway reads the login once
+
+#### Scenario: The memory moves while its call waits for a slot
+
+- **WHEN** a call waits for a slot and its memory moves to another cell
+- **THEN** the gateway sends the call to the new cell
+
+#### Scenario: The memory moves or stops while its call is held
+
+- **WHEN** a call is held for its cell, and the second read names another cell or a cell that neither runs nor is read-only
+- **THEN** the gateway answers 503 `CELL_NOT_READY` with `Retry-After`, and no cell receives the call
+
+### Requirement: The gateway reads the login of every other waiting call again
+
+After an upload, a discovery call or an import recipient request has waited for a slot, the gateway SHALL read its login again before it sends the call on. It SHALL apply the same checks of the cell's state as before the wait.
+
+#### Scenario: The owner disconnects an app while its upload waits
+
+- **WHEN** an upload waits for a slot, its login ends, and a slot becomes free
+- **THEN** the gateway refuses the upload, no byte reaches the cell, and the slot is free for the next call
+
+#### Scenario: The login ends while the bytes of an upload stream
+
+- **WHEN** an upload's login ends after its bytes started to go to the cell
+- **THEN** the caller gets no handle, and the cell may have kept the file
+
 ### Requirement: The gateway checks again that the caller of a large call is there
 
 The gateway reads no body while a call waits. So it can see that a caller left only while the unread part of the body fits into the buffers of the connection. Before it sends a call to the cell whose body of at most 1 MiB arrives within five seconds, it SHALL read the body and check again that the caller is there.

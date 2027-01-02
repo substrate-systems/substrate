@@ -79,7 +79,7 @@ import {
   startSignInReset,
   sweepSignInResets,
 } from "../sign-in-reset";
-import { totpSeedKeyRing } from "../sign-in-factor-settings";
+import { signInFactorSettingsFor, totpSeedKeyRing } from "../sign-in-factor-settings";
 import { SecondStepRequired, type FactorActor } from "../sign-in-factor-state";
 import * as keysSide from "../sign-in-factors";
 import { unlockSignInCodes } from "../sign-in-unlock";
@@ -101,12 +101,17 @@ const EMAIL = "flows-owner@example.com";
 const ORIGIN = "https://example.test";
 const SETTINGS_ON: SignInFactorSettings = {
   factorsOn: true,
+  passkeySignIn: true,
   resetOn: false,
   rpId: "example.test",
   expectedOrigins: [ORIGIN],
   passkeysOffered: true,
 };
-const SETTINGS_OFF: SignInFactorSettings = { ...SETTINGS_ON, factorsOn: false };
+const SETTINGS_OFF: SignInFactorSettings = {
+  ...SETTINGS_ON,
+  factorsOn: false,
+  passkeySignIn: false,
+};
 const RING = totpSeedKeyRing();
 
 function taggedSql(client: Pool | PoolClient): ExomemSql {
@@ -576,7 +581,15 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         userId: USER,
         reviewer: false,
       };
-      await assert.rejects(enrolAuthenticatorApp(actor, SETTINGS_OFF, RING), { code: "NOT_FOUND" });
+      const named = (tenantId: string) =>
+        signInFactorSettingsFor(TENANT, {
+          EXOMEM_PUBLIC_BASE_URL: "https://example.com",
+          EXOMEM_SIGN_IN_FACTORS: tenantId,
+        });
+      for (const settings of [SETTINGS_OFF, named(randomUUID())]) {
+        await assert.rejects(enrolAuthenticatorApp(actor, settings, RING), { code: "NOT_FOUND" });
+      }
+      await enrolAuthenticatorApp(actor, named(TENANT), RING);
       await addApp(actor, codeKeyPair("recovery").input);
       assert.equal(await count("SELECT count(*)::int AS n FROM exomem_email_changes"), 0);
     });
@@ -2068,6 +2081,31 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       const options = await passkeyAuthenticationOptions({ purpose: "sign_in" }, SETTINGS_ON);
       await signInWithPasskey(passkey.assert(options), SETTINGS_ON, browser);
     }
+
+    it("signs in by passkey alone only the account that the switch names, and keeps the passkey", async () => {
+      const { passkey } = await accountWithFactors();
+      const trial = { ...SETTINGS_ON, factorsOn: false };
+      const signIn = async () => {
+        passkey.counter += 1;
+        const options = await passkeyAuthenticationOptions({ purpose: "sign_in" }, trial);
+        return signInWithPasskey(passkey.assert(options), trial, testBrowser());
+      };
+      const sessions = () => count("SELECT count(*)::int AS n FROM exomem_sessions");
+      const before = await sessions();
+      process.env.EXOMEM_PUBLIC_BASE_URL = ORIGIN;
+      try {
+        process.env.EXOMEM_SIGN_IN_FACTORS = randomUUID();
+        // Not PASSKEY_UNKNOWN: on that answer the page tells the provider to forget the passkey.
+        await assert.rejects(signIn(), { code: "FACTOR_REFUSED", status: 401 });
+        assert.equal(await sessions(), before);
+        process.env.EXOMEM_SIGN_IN_FACTORS = TENANT;
+        assert.equal((await signIn()).tenantId, TENANT);
+        assert.equal(await sessions(), before + 1);
+      } finally {
+        delete process.env.EXOMEM_SIGN_IN_FACTORS;
+        delete process.env.EXOMEM_PUBLIC_BASE_URL;
+      }
+    });
 
     it("tells the owner once about a browser that signs in with an emailed code", async () => {
       const browser = testBrowser();

@@ -31,7 +31,8 @@ export const metadata: Metadata = {
 
 async function setupFacts(
   sessionCookie: string | undefined,
-  returnedTransactionId: string | undefined
+  returnedTransactionId: string | undefined,
+  onTrial: boolean
 ): Promise<SetupFacts | "home" | null> {
   const digest = sessionCookie ? tokenDigest(sessionCookie) : null;
   if (!digest) return null;
@@ -60,11 +61,13 @@ async function setupFacts(
     },
     listings: { openai: CLIENT_PLATFORM_LISTING_URLS.openai },
     reviewerEnabled: marketplaceReviewerAccessEnabled(),
-    passkeys: passkeyAvailability(),
+    passkeys: passkeyAvailability(onTrial),
     priceId: exomemCheckoutPriceId(),
     friendOffer: account.plan.friendPrice,
     exportOffered: cloudExportsEnabled(),
     checkoutAvailable: billing.checkoutAvailable,
+    placeReleased: billing.placeReleased,
+    confirmingTransactionId: billing.confirmingTransactionId,
     paidPlan: account.plan.source === "paddle",
     returnedTransactionId,
   };
@@ -81,7 +84,8 @@ export default async function SetupPage({
   const returned = query._ptxn ?? query[CHECKOUT_RETURN_PARAM];
   const facts = await setupFacts(
     renamedValue(SESSION_COOKIE, (name) => cookieStore.get(name)?.value) ?? undefined,
-    typeof returned === "string" ? returned : undefined
+    typeof returned === "string" ? returned : undefined,
+    query.passkey === "trial"
   );
   const host = (await headers()).get("host");
   if (!facts) redirect(appPagePathOn(host, "/exomem/sign-in"));
