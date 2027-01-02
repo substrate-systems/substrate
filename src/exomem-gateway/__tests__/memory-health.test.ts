@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
 import YAML from "yaml";
 import tools from "../../../contracts/memory-health-tools-v1.json";
@@ -166,13 +167,20 @@ function renamed(tool: string, field?: string): ToolList {
 }
 
 describe("memory functional proof at the MCP boundary", () => {
-  it("writes a fresh nonce, reads it back and finds it", () =>
+  it("writes a fresh nonce and reads it back, and the next run finds it", () =>
     withCell({}, async (cell) => {
       assert.equal(await proveMemoryRoundTrip(cell.config), true);
-      assert.deepEqual(cell.names(), ["read_page", "edit_note", "read_page", "search_memory"]);
+      assert.equal(await proveMemoryRoundTrip(cell.config), true);
+      assert.deepEqual(cell.names(), [
+        "read_page",
+        "edit_note",
+        "read_page",
+        "read_page",
+        "search_memory",
+      ]);
       const written = String(cell.calls[1].sent.body);
       assert.ok(!written.includes("{{nonce}}"));
-      assert.ok(written.includes(String(cell.calls[3].sent.query)));
+      assert.ok(written.includes(String(cell.calls[4].sent.query)));
     }));
 
   it("reads and finds the last nonce without a write while the text is not due", () =>
@@ -181,8 +189,14 @@ describe("memory functional proof at the MCP boundary", () => {
       assert.deepEqual(cell.names(), ["read_page", "search_memory"]);
     }));
 
+  it("searches the last nonce before it writes the next one", () =>
+    withCell({ body: KEPT, ageMs: 59 * MINUTE }, async (cell) => {
+      assert.equal(await proveMemoryRoundTrip(cell.config), true);
+      assert.deepEqual(cell.names(), ["read_page", "search_memory", "edit_note", "read_page"]);
+      assert.ok(KEPT.includes(String(cell.calls[1].sent.query)));
+    }));
+
   const writes: Record<string, Cell> = {
-    "is due": { body: KEPT, ageMs: 59 * MINUTE },
     "is dated in the future": { body: KEPT, ageMs: -60 * MINUTE },
     "has no readable time": { body: KEPT, updated: "" },
     "is not the configured text": { body: `${KEPT}\nMore.` },
@@ -202,8 +216,14 @@ describe("memory functional proof at the MCP boundary", () => {
     }));
 
   it("fails when a search finds only the page's earlier version", () =>
-    withCell({ staleIndex: true }, async (cell) => {
+    withCell({ body: KEPT, staleIndex: true }, async (cell) => {
       assert.equal(await proveMemoryRoundTrip(cell.config), false);
+    }));
+
+  it("does not hide a failed search behind a write that worked", () =>
+    withCell({ body: KEPT, ageMs: 59 * MINUTE, staleIndex: true }, async (cell) => {
+      assert.equal(await proveMemoryRoundTrip(cell.config), false);
+      assert.ok(cell.names().includes("edit_note"));
     }));
 
   it("fails on a refusal, which the server does not mark as an error", () =>
@@ -236,9 +256,10 @@ describe("memory functional proof at the MCP boundary", () => {
         await readFile(process.env.EXOMEM_HEALTH_TEST_CELL_CONFIG!, "utf8")
       ) as MemoryHealthConfig;
       assert.equal(new URL(config.url).hostname, "127.0.0.1");
-      // A new template makes the first run write. The second proves the text that was kept.
+      // A new template makes the first run write. The second proves the text that was kept, once it is indexed.
       config.bodyTemplate = config.bodyTemplate.replace("{{nonce}}", `{{nonce}} at ${Date.now()}`);
       assert.equal(await proveMemoryRoundTrip(config), true);
+      await setTimeout(10_000);
       assert.equal(await proveMemoryRoundTrip(config), true);
     }
   );
@@ -251,7 +272,7 @@ describe("the copy of Evermatter's tools", () => {
   for (const [tool, { properties }] of Object.entries(TOOLS)) {
     it(`stops the check when ${tool} or a field of it is renamed`, async () => {
       for (const field of [undefined, ...Object.keys(properties)]) {
-        await withCell({ offers: renamed(tool, field) }, (cell) =>
+        await withCell({ offers: renamed(tool, field), body: KEPT, ageMs: 59 * MINUTE }, (cell) =>
           assert.rejects(
             proveMemoryRoundTrip(cell.config),
             /HEALTH_MEMORY_(REFUSED|TOOL_FAILED)/,

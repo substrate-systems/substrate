@@ -63,8 +63,9 @@ function bodyWith(template: string, nonce: string): string {
 }
 
 /**
- * Whether the cell gives back the text that this check wrote, and finds it. A run writes a fresh nonce first when the
- * page's text is due, is not this check's, or is dated in the future; the other runs prove that the last one is kept.
+ * Whether the cell still gives back and finds the text that an earlier run wrote, and takes a new one when it is due.
+ * The search comes before the write: a cell indexes a new text shortly after it took it, so the next run searches it.
+ * A page that does not hold this check's text, as on the first run, is only written and read.
  */
 export async function proveMemoryRoundTrip(config: MemoryHealthConfig): Promise<boolean> {
   const deadline = AbortSignal.timeout(config.timeoutMs);
@@ -115,26 +116,26 @@ export async function proveMemoryRoundTrip(config: MemoryHealthConfig): Promise<
   const readPage = async () => Page.parse(await call(READ, { page: config.page }));
   try {
     await client.connect(transport, requestOptions);
-    let page = await readPage();
+    const page = await readPage();
     const text = page.body.trim();
-    let nonce = text.match(NONCE)?.find((held) => bodyWith(config.bodyTemplate, held) === text);
+    const held = text.match(NONCE)?.find((nonce) => bodyWith(config.bodyTemplate, nonce) === text);
+    let found = true;
+    if (held) {
+      const { hits } = Found.parse(await call(SEARCH, { query: held }));
+      // The id names one version of the page, so an index that kept an earlier one does not pass.
+      found = hits.some((hit) => hit.id === page.id);
+    }
     const age = Date.now() - Date.parse(page.frontmatter.updated);
     // A time that cannot be read counts as due; the write replaces it.
-    if (!nonce || !(age >= 0 && age < WRITE_EVERY_MS)) {
-      nonce = randomUUID();
-      const body = bodyWith(config.bodyTemplate, nonce);
-      await call(EDIT, {
-        note: page.id,
-        why: "Refresh the isolated functional health nonce.",
-        action: "replace_body",
-        body,
-      });
-      page = await readPage();
-      if (page.body.trim() !== body) return false;
-    }
-    // The id names one version of the page, so an index that lags behind does not pass.
-    const { hits } = Found.parse(await call(SEARCH, { query: nonce }));
-    return hits.some((hit) => hit.id === page.id);
+    if (held && age >= 0 && age < WRITE_EVERY_MS) return found;
+    const body = bodyWith(config.bodyTemplate, randomUUID());
+    await call(EDIT, {
+      note: page.id,
+      why: "Refresh the isolated functional health nonce.",
+      action: "replace_body",
+      body,
+    });
+    return (await readPage()).body.trim() === body && found;
   } finally {
     await client.close();
   }

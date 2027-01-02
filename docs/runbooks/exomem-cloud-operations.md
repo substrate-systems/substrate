@@ -1971,9 +1971,9 @@ The gateway image includes `gateway/memory-health-runner.cjs`. Its one-shot Cron
 | `EXOMEM_HEALTH_MEMORY_BODY_TEMPLATE` | A valid page body containing `{{nonce}}`; its semantic vocabulary follows the cell's configuration |
 | `EXOMEM_HEALTH_MEMORY_TIMEOUT_MS`    | Total MCP budget; default 15,000, valid range 100–20,000                                           |
 
-The runner reads the page with `read_page` and finds its nonce with `search_memory`. Both must return the same version of the page. When the text is 55 minutes old or older, or is not the configured text, the runner first writes a fresh nonce with `edit_note` (`replace_body`) and reads it back. At one run each 15 minutes that is one write an hour. Each write adds a version that the cell keeps for good, so do not shorten that hour to make the check more frequent.
+The runner reads the page with `read_page` and finds its nonce with `search_memory`. Both must return the same version of the page. When the text is 55 minutes old or older, or is not the configured text, the runner then writes a fresh nonce with `edit_note` (`replace_body`) and reads it back. The next run searches it, because a server indexes a new text shortly after it took it. The first run has no nonce to find, so only the second proves the search. At one run each 15 minutes that is one write an hour. Each write adds a version that the cell keeps for good, so do not shorten that hour to make the check more frequent.
 
-A cell that stops taking writes is therefore noticed within about an hour and a quarter. The next run notices a cell that does not answer, has lost the text, or whose search lags behind.
+A cell that stops taking writes is therefore noticed within about an hour. The next run notices a cell that does not answer, has lost the text, or whose search lags behind.
 
 The runner records one final proof per attempt and exits nonzero on failure. Proof storage contains only the component, run identity, start time, check time and success.
 
@@ -1993,7 +1993,7 @@ The check is off until the platform chart's `memoryHealth.enabled` is true. It n
 | A Secret with the synthetic cell's bearer (`memoryHealth.bearerSecretName`, key `bearer`)                                                 | The holder of the cell token key `exomem-cloud-cell-token-key`; a new bearer is needed when that key rotates |
 | NetworkPolicy `exomem-memory-health-runner` in the platform namespace: DNS, the synthetic cell on 8765 and the database on 5432, outbound | The platform chart, when the check is enabled                                                                |
 | NetworkPolicy `exomem-memory-health-ingress` in the cell's namespace: the runner on 8765, inbound                                         | The platform chart, when the check is enabled; the namespace must exist                                      |
-| The public `/healthz` route to `/healthz/canary` (`cloudIngress.functionalHealthEnabled`)                                                 | The platform chart, after the first proof                                                                    |
+| The public `/healthz` route to `/healthz/canary` (`cloudIngress.functionalHealthEnabled`)                                                 | The platform chart, after the second proof                                                                   |
 
 Make the page with `create_note`, and give `unlinked_reason`: the page names no other page, and without a reason the server refuses each later write. Its text may be anything; the first run replaces it. The page's title and `memoryHealth.bodyTemplate` are the operator's choice.
 
