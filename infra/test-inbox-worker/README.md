@@ -8,7 +8,7 @@ The operations runbook (`docs/runbooks/exomem-cloud-operations.md`, "Production 
 
 ## Read messages
 
-Both routes need `Authorization: Bearer <token>`. The token is the Worker secret `INBOX_TOKEN`. The same value is the BWS key `SUBSTRATE_TEST_INBOX_TOKEN` and the repository secret `TEST_INBOX_TOKEN`.
+Both routes need `Authorization: Bearer <token>`. The token is the Worker secret `INBOX_TOKEN`. The same value is the BWS key `SUBSTRATE_TEST_INBOX_TOKEN` and the secret `TEST_INBOX_TOKEN` of the GitHub environment `production-sign-in`.
 
 - `GET /v1/inbox/<address>` lists the newest 20 messages, newest first.
 - `GET /v1/inbox/<address>/<id>` returns one message with its text body.

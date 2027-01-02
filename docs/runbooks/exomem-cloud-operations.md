@@ -1603,6 +1603,14 @@ evermatter.ai once a day. It reads the emailed code from the test inbox Worker
 (`infra/test-inbox-worker`, which its README describes). The spec
 `e2e/production-sign-in/sign-in.spec.ts` lists its cases and what each proves.
 
+The test address has an account without a memory. The proof shows that the address signs in, that
+setup names it as the signed-in account, and that signing out ends the session. It does not show:
+
+- that a memory opens in Home, that a new person can start, or that a payment opens. The proof blocks
+  the checkout request in its browser, so a run opens no payment at Paddle.
+- that the bot check lets real people in. A server that refuses every real Turnstile token stops
+  everybody at the start form, and the proof still passes.
+
 The coded sign-in skips the start form's bot check. The start route skips Turnstile only when the
 typed address is in `EXOMEM_SIGN_IN_PROOF_ADDRESSES` and the request's
 `x-evermatter-sign-in-proof` header matches `EXOMEM_SIGN_IN_PROOF_SECRET`. Every start and
@@ -1614,15 +1622,19 @@ Threat model:
 
 - `TEST_INBOX_TOKEN` is the bigger secret. With it alone, a person can read every code that the
   test address receives, ask for a code in their own browser and sign in to the test tenant.
-  Keep the test tenant free of data. Each run opens one session and ends it by signing out, and
-  spends two code failures. It stores nothing in the tenant except the record of its new browser.
+  Keep the test tenant free of data. See "If the inbox token leaked" below. Each run opens one
+  session and ends it by signing out, and spends one code failure. It stores nothing in the tenant
+  except the record of its new browser.
 - `SIGN_IN_PROOF_SECRET` alone lets a caller send start requests for the test addresses without
   the bot check, within the per-address limits. The mail goes only to the test inbox.
 - The workflow passes each secret only to the step that checks for it and the step that runs the
   proof. The proof step runs the installed dependencies with both secrets, so the lockfile decides
-  which code can read them.
+  which code can read them. No package's install script runs. Both secrets sit in the GitHub
+  environment `production-sign-in`, which only `main` may use.
 - The test inbox reads no authentication verdict. Forged mail that claims the site's sender can
   reach the proof, which then types a wrong code and fails. It cannot sign anyone in.
+- The address is public, so a stranger can cause a false alarm. Start requests and wrong codes for
+  the address spend its limits, and the next run then gets no code or a refused one.
 
 Roll out the proof:
 
@@ -1631,11 +1643,37 @@ Roll out the proof:
 2. Deploy the web app that contains the exemption.
 3. Set `EXOMEM_SIGN_IN_PROOF_ADDRESSES=signin-test@evermatter.ai` and `EXOMEM_SIGN_IN_PROOF_SECRET`
    from the `sign-in-proof-secret` binding, then redeploy.
-4. Issue a covered invitation to the test address ("Issue an invite"). It takes one Cloud place.
-5. Redeem the invitation from the email in the test inbox. Home opens.
-6. Set the repository secrets `TEST_INBOX_TOKEN` and `SIGN_IN_PROOF_SECRET` from the same bindings.
-7. Set the repository variable `SIGN_IN_PROOF_ENABLED` to `true`.
-8. Run the workflow from "Run workflow". Every case passes.
+4. Sign the test address in once, as the next steps say.
+5. Create the GitHub environment `production-sign-in` with `main` as its only deployment branch.
+   Set its secrets `TEST_INBOX_TOKEN` and `SIGN_IN_PROOF_SECRET` from the same bindings. Create it
+   before the first run: a run creates a missing environment without the limit to `main`.
+6. Set the repository variable `SIGN_IN_PROOF_ENABLED` to `true`.
+7. Run the workflow from "Run workflow". Every case passes.
+
+Sign the test address in for the first time by hand. The sign-in that opens an account sends no
+email about a new browser, so the proof's last case fails when the proof itself does it. Never issue
+a "Covered" invitation to the address: it gives a running memory that is never released.
+
+1. Open <https://evermatter.ai/sign-in> in a private browser window. Type
+   `signin-test@evermatter.ai` and press "Email me a code".
+2. Read the newest subject with the list route of the test inbox, with the token from the
+   `test-inbox-token` binding ("Read messages" in the Worker README):
+   `GET https://evermatter-test-inbox.substrate-systems.workers.dev/v1/inbox/signin-test@evermatter.ai`.
+3. If the subject is "You’re on the Evermatter list" or "You’re still on the Evermatter list", the
+   address waits for a place. Issue a "Paid" invitation to it ("Issue an invite"). Wait one minute,
+   then do steps 1 and 2 again. The newest email can then be "You’re invited to Evermatter": take
+   the newest subject that starts with six digits.
+4. Type those six digits. "Subscribe to finish setting up" opens with the address at the top. Do not
+   pay. The page opens one unpaid payment at Paddle, which the release of the place cancels.
+5. Open <https://evermatter.ai/home> in the same window. Press "Sign out" at the foot of the page.
+6. Run the query under "If the inbox token leaked" below and keep `user_id` and `tenant_id` with the
+   private operations notes. They still find the account after somebody changes its address.
+
+The new account holds one Cloud place, stopped, for at least seven days. The first release pass after
+that which can cancel the payment frees the place, and the account then holds none. The account
+stays, and the proof passes in both states. After the release, setup
+says "Your place is no longer held" and Home says "This Evermatter has been removed". Both are
+expected for this account.
 
 While `SIGN_IN_PROOF_ENABLED` is not `true`, GitHub shows each run as skipped, not as passed, and
 the workflow opens no issue.
@@ -1646,15 +1684,68 @@ Rotate `SIGN_IN_PROOF_SECRET`:
 
 1. Write a new value to the BWS key of the `sign-in-proof-secret` binding.
 2. Set `EXOMEM_SIGN_IN_PROOF_SECRET` from it and redeploy.
-3. Set the repository secret `SIGN_IN_PROOF_SECRET` from it.
+3. Set the secret `SIGN_IN_PROOF_SECRET` of the GitHub environment `production-sign-in` from it.
 4. Run the workflow. Every case passes.
 
 Rotate `TEST_INBOX_TOKEN`:
 
 1. Write a new value to the BWS key of the `test-inbox-token` binding.
 2. Run `npx wrangler secret put INBOX_TOKEN` in `infra/test-inbox-worker` with the new value.
-3. Set the repository secret `TEST_INBOX_TOKEN` from it.
+3. Set the secret `TEST_INBOX_TOKEN` of the GitHub environment `production-sign-in` from it.
 4. Run the workflow. Every case passes.
+
+If the inbox token leaked, a stranger may be signed in to the test account. A new token does not end
+that session, which lasts up to seven days.
+
+1. Set `SIGN_IN_PROOF_ENABLED` to `false`.
+2. Do steps 1 to 3 of "Rotate `TEST_INBOX_TOKEN`". The old token stops reading codes at step 2.
+3. Read the account's state with this read-only query:
+
+   ```sql
+   SELECT owner.id AS user_id, tenant.id AS tenant_id, tenant.factors_pending_since,
+          (SELECT count(*) FROM exomem_passkeys WHERE tenant_id = tenant.id) AS passkeys,
+          (SELECT count(*) FROM exomem_totp_authenticators WHERE tenant_id = tenant.id) AS authenticators,
+          (SELECT count(*) FROM exomem_code_keys WHERE tenant_id = tenant.id) AS code_keys,
+          (SELECT count(*) FROM exomem_oauth_grants WHERE tenant_id = tenant.id) AS apps
+   FROM exomem_users AS owner
+   JOIN exomem_tenants AS tenant ON tenant.owner_user_id = owner.id
+   WHERE owner.email = 'signin-test@evermatter.ai' AND owner.deleted_at IS NULL;
+   ```
+
+4. Retire the account. This is the simplest and safest way: one request, no sign-in, and it works
+   whatever the stranger changed. Send the `"action":"account"` request of "Revoke connected apps"
+   with the account's `user_id` and `tenant_id`. If the query found no row or other ids, the address
+   changed hands: use the ids from the first sign-in. From then on the site refuses every session of
+   the account, old and new, and every connected app. No route lifts the block.
+5. Give the proof a new test address. Add it to the Worker ("Add a test address" in the Worker
+   README), replace it in `EXOMEM_SIGN_IN_PROOF_ADDRESSES` and redeploy, change the default address
+   in `e2e/production-sign-in/inbox.ts` and in this section, and sign it in for the first time. The
+   new account holds a Cloud place for at least seven days again.
+6. Set `SIGN_IN_PROOF_ENABLED` to `true` and run the workflow. Every case passes.
+
+To keep the address instead of steps 4 and 5, end the sessions as the account itself. Home offers
+"Sign out everywhere" only to an account with a memory, but the route behind it takes any signed-in
+owner.
+
+1. Sign in by hand as in the first sign-in. If the site asks for a second step or the code never
+   comes, retire the account.
+2. On the setup page, run this in the browser's console. It prints `200` once every session of the
+   account has ended, this one too. It also voids unused codes and a pending change of the address.
+
+   ```js
+   const csrf = document.cookie.match(/(?:^|; )evermatter_csrf=([^;]+)/)[1];
+   const answer = await fetch("/api/evermatter/access/sign-out-everywhere", {
+     method: "POST",
+     headers: { "content-type": "application/json", "x-evermatter-csrf": csrf },
+     body: "{}",
+   });
+   answer.status;
+   ```
+
+3. Run the query again, after the sign-out, so that nobody can change the account any more. Keep the
+   address only if the query finds the ids from the first sign-in, `factors_pending_since` is empty
+   and every count is 0. Otherwise retire the account.
+4. Set `SIGN_IN_PROOF_ENABLED` to `true` and run the workflow. Every case passes.
 
 To stop the proof, set `SIGN_IN_PROOF_ENABLED` to anything but `true`, then unset either web
 setting and redeploy. The exemption is off.
