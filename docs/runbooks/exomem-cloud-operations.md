@@ -987,14 +987,14 @@ redeploy, and confirm that the route returns `404`.
 ## Identity lock and issuance log
 
 Migrations `0131` and `0132` lock the rows that decide which tenant a credential reaches. They also record each
-credential that the web app issues. This section says what the lock refuses and which statement the schema owner runs in an emergency.
+credential that the web app issues. Migration `0133` records each change of a cell's image. This section says what the lock refuses and which statement the schema owner runs in an emergency.
 It also says how to read the log and how download tickets use the database. The design is the OpenSpec change
 `lock-cloud-identity-rows-and-record-issuance`. Its section "What the claim does not cover" lists the limits of the
 claim, and those limits belong beside every statement of it.
 
 Four database roles appear here. `substrate_owner` owns the schema and runs the migrations. `substrate_app` is the web
 app's role. `exomem_gateway` and `exomem_cellctl` are the gateway's and the controller's roles. `substrate_audit` reads
-the log and nothing else.
+the log, the record of image changes and the columns that the checks below compare.
 
 ### What the lock refuses
 
@@ -1018,9 +1018,9 @@ that reads `permission denied` comes from the grants script, not from a guard.
 Four more rules hold on the same terms:
 
 - A revocation or consumption time that is already set cannot change. A statement that keeps the value succeeds.
-- `schema_releases` and `exomem_cloud_issuance_log` refuse every insert, update, delete and truncate.
+- `schema_releases`, `exomem_cloud_issuance_log` and `exomem_cloud_image_changes` refuse every insert, update, delete and truncate.
   Only the schema owner and the routines that run as the schema owner may write them. The guards are `schema_releases_owner_only`,
-  `exomem_cloud_issuance_log_owner_only` and the matching `..._owner_only_truncate` triggers.
+  `exomem_cloud_issuance_log_owner_only`, `exomem_cloud_image_changes_owner_only` and the matching `..._owner_only_truncate` triggers.
 - A row in `exomem_cloud_download_tickets` cannot change. The guard is `exomem_cloud_download_tickets_update_lock`.
 - A truncate that cascades from another table meets the same guards.
 
@@ -1037,14 +1037,24 @@ statement fits.
 - `EXOMEM_ROW_LOCKED`: a guard refused a flow. Use statement 2.
 - A credential insert fails, and the error names `exomem_record_issuance` or the log: the recording failed. Use
   statement 3.
+- A release or a cell update fails, and the error names `exomem_record_image_change` or `exomem_cloud_image_changes`: the
+  recording of an image change failed. Use statement 4.
 
 | No  | Statement                                                      | What it suspends                                                                                                                                                                                                                     | Undo                                                          |
 | --- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
 | 1   | `GRANT UPDATE (<column>) ON <table> TO substrate_app;`         | Only the missing right on that column. The guard still refuses a fixed column. The grant lasts until the next run of the grants script, which is the next merge.                                                                     | `REVOKE UPDATE (<column>) ON <table> FROM substrate_app;`     |
 | 2   | `ALTER TABLE <table> DISABLE TRIGGER <guard>;`                 | That guard, for every role, on that table. The table's protection then rests on rights alone, and the grants script does not re-enable the trigger. A migration does not either.                                                     | `ALTER TABLE <table> ENABLE TRIGGER <guard>;`                 |
 | 3   | `ALTER TABLE <table> DISABLE TRIGGER <table>_issuance_record;` | The claim that the database records each credential, for that credential kind. A credential that the web app creates while the trigger is off has no record. The check "credential rows without a record" lists each one afterwards. | `ALTER TABLE <table> ENABLE TRIGGER <table>_issuance_record;` |
+| 4   | `ALTER TABLE <table> DISABLE TRIGGER <image trigger>;` | The record of that image's changes. A change that is made while the trigger is off has no line, and no check lists it afterwards. Write down the image before and after by hand. | `ALTER TABLE <table> ENABLE TRIGGER <image trigger>;` |
 
-The recording triggers are `exomem_oauth_token_families_issuance_record`, `exomem_oauth_access_tokens_issuance_record`,
+For statement 4, `<table>` and `<image trigger>` are one line of this list:
+
+- `exomem_cloud_cells`: `exomem_cloud_cells_desired_image_insert_record`, `exomem_cloud_cells_desired_image_update_record`,
+  `exomem_cloud_cells_observed_image_insert_record`, `exomem_cloud_cells_observed_image_update_record`
+- `exomem_cloud_settings`: `exomem_cloud_settings_release_image_record`
+- `exomem_cloud_rollout`: `exomem_cloud_rollout_last_good_image_record`
+
+The recording triggers of statement 3 are `exomem_oauth_token_families_issuance_record`, `exomem_oauth_access_tokens_issuance_record`,
 `exomem_oauth_refresh_tokens_issuance_record`, `exomem_cloud_service_credentials_issuance_record` and
 `exomem_cloud_download_tickets_issuance_record`. Each one sits on the table that its name gives.
 
@@ -1234,6 +1244,28 @@ WHERE tenant_id = :'tenant_id'::uuid AND id < :'before'::bigint
 ORDER BY id DESC LIMIT 50;
 ```
 
+#### Image changes
+
+`exomem_cloud_image_changes` holds one line for each change of a cell's own image (`cell_desired`), of the image that the
+controller reports for it (`cell_observed`), of the release image (`release`) and of the last good image (`last_good`).
+Nothing deletes a line, and the web app and the controller can neither read nor write one. Read the newest lines as
+`substrate_audit`, a page at a time. For the next page, use the lowest identifier from the previous page as `before`.
+
+```sql
+SELECT id, changed_at, subject, cell_id, old_image, new_image, database_role
+FROM exomem_cloud_image_changes
+WHERE id < :'before'::bigint
+ORDER BY id DESC LIMIT 50;
+```
+
+Compare each `release` and `cell_desired` line with the releases that the operator made. A line whose role is not
+`substrate_app` for those two subjects, or not `exomem_cellctl` for the other two, came from a hand-typed statement.
+A `cell_observed` image that no earlier `release`, `cell_desired` or `last_good` line names, and that did not run before
+the migration, was started without the database. Treat it as an incident.
+
+An image change fails when its line cannot be written. The cell keeps running as it is, and the release request or the
+controller's pass reports the error.
+
 #### Catalog checks
 
 These five checks read the catalog and the grants. Run them with the range checks, and after every migration. Each one
@@ -1283,7 +1315,15 @@ FROM (VALUES
   ('exomem_cloud_service_credentials', 'exomem_cloud_service_credentials_issuance_record'),
   ('exomem_cloud_service_credentials', 'exomem_cloud_service_credentials_issuance_end_revoke'),
   ('exomem_cloud_service_credentials', 'exomem_cloud_service_credentials_issuance_end_delete'),
-  ('exomem_cloud_download_tickets', 'exomem_cloud_download_tickets_issuance_record')
+  ('exomem_cloud_download_tickets', 'exomem_cloud_download_tickets_issuance_record'),
+  ('exomem_cloud_image_changes', 'exomem_cloud_image_changes_owner_only'),
+  ('exomem_cloud_image_changes', 'exomem_cloud_image_changes_owner_only_truncate'),
+  ('exomem_cloud_cells', 'exomem_cloud_cells_desired_image_insert_record'),
+  ('exomem_cloud_cells', 'exomem_cloud_cells_desired_image_update_record'),
+  ('exomem_cloud_cells', 'exomem_cloud_cells_observed_image_insert_record'),
+  ('exomem_cloud_cells', 'exomem_cloud_cells_observed_image_update_record'),
+  ('exomem_cloud_settings', 'exomem_cloud_settings_release_image_record'),
+  ('exomem_cloud_rollout', 'exomem_cloud_rollout_last_good_image_record')
 ) AS expected(table_name, trigger_name)
 LEFT JOIN pg_trigger AS trigger
   ON trigger.tgname = expected.trigger_name AND trigger.tgrelid = to_regclass(expected.table_name)
@@ -1316,7 +1356,7 @@ production build that was in flight at the merge, or a redeploy of an earlier co
 applies no grants. Each row is a right that the role must not hold, whether it holds the right itself or through `PUBLIC`
 or a membership:
 
-- any right on the log, at table level or on a column: select, insert, update, delete, truncate or references. The trigger right has its own check above;
+- any right on the log or on the record of image changes, at table level or on a column: select, insert, update, delete, truncate or references. The trigger right has its own check above;
 - any right on the sequence that numbers the log's records;
 - insert, update or delete on `schema_releases`, where the role keeps select;
 - update of a ticket row, where the role keeps select, insert and delete;
@@ -1333,6 +1373,9 @@ FROM (VALUES
   ('exomem_cloud_issuance_log', 'SELECT'), ('exomem_cloud_issuance_log', 'INSERT'),
   ('exomem_cloud_issuance_log', 'UPDATE'), ('exomem_cloud_issuance_log', 'DELETE'),
   ('exomem_cloud_issuance_log', 'TRUNCATE'), ('exomem_cloud_issuance_log', 'REFERENCES'),
+  ('exomem_cloud_image_changes', 'SELECT'), ('exomem_cloud_image_changes', 'INSERT'),
+  ('exomem_cloud_image_changes', 'UPDATE'), ('exomem_cloud_image_changes', 'DELETE'),
+  ('exomem_cloud_image_changes', 'TRUNCATE'), ('exomem_cloud_image_changes', 'REFERENCES'),
   ('schema_releases', 'INSERT'), ('schema_releases', 'UPDATE'), ('schema_releases', 'DELETE'),
   ('exomem_cloud_download_tickets', 'UPDATE')
 ) AS forbidden(table_name, privilege)

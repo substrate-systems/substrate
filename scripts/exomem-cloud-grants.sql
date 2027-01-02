@@ -551,6 +551,27 @@ BEGIN
     END IF;
   END IF;
 
+  -- The record of image changes (migration 0133). Its trigger function writes it as
+  -- the schema owner, so no service role holds anything on it or on its id sequence.
+  -- Only the audit role reads it here; the observer's rights are in section 1c.
+  IF to_regclass('exomem_cloud_image_changes') IS NOT NULL THEN
+    REVOKE ALL ON exomem_cloud_image_changes FROM PUBLIC;
+    REVOKE ALL ON FUNCTION exomem_record_image_change() FROM PUBLIC;
+    FOREACH cloud_role IN ARRAY ARRAY['substrate_app', 'exomem_cellctl', 'exomem_gateway', 'substrate_audit'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
+        EXECUTE format('REVOKE ALL ON exomem_cloud_image_changes FROM %I', cloud_role);
+        EXECUTE format('REVOKE ALL ON FUNCTION exomem_record_image_change() FROM %I', cloud_role);
+        EXECUTE format(
+          'REVOKE ALL ON SEQUENCE %s FROM %I',
+          pg_get_serial_sequence('exomem_cloud_image_changes', 'id'), cloud_role
+        );
+      END IF;
+    END LOOP;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_audit') THEN
+      GRANT SELECT ON exomem_cloud_image_changes TO substrate_audit;
+    END IF;
+  END IF;
+
   -- The issuance entries (migration 0120) are append-only and written only by
   -- the migration's triggers. substrate_app reads them for the access log, and
   -- nothing else may touch them or their id sequence. This block sits in the

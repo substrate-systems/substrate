@@ -1,9 +1,10 @@
-Groups 1 to 6 are one implementation PR. Group 7 is the live rollout, and every
-step in it is the operator's. The change ships two migrations, which take the
-next free numbers: 0131 and 0132 at the time of writing. The first holds
+Groups 1 to 6 and 9 are one implementation PR. Group 7 is the live rollout, and every
+step in it is the operator's. The change ships three migrations, which take the
+next free numbers: 0131 to 0133 at the time of writing. The first holds
 `schema_releases` and the guards. The second holds the log, the ticket table,
-the recording triggers and the records for existing rows (D5). `design.md`
-names each decision as D1 to D12.
+the recording triggers and the records for existing rows (D5). The third holds
+the record of image changes (D13). `design.md` names each decision by its
+number.
 
 ## 1. Schema release pipeline (D9, D10)
 
@@ -435,3 +436,18 @@ and its date.
   That change defines the download ticket, and this one adds a requirement
   beside its definition. Verify: the canonical gateway spec defines the
   download ticket before this change's requirement joins it.
+
+## 9. Record of image changes (D13)
+
+- [x] 9.1 In the third migration, create `exomem_cloud_image_changes` with the
+  owner guards, revoke every right that a default privilege gave on it, and add
+  the recording function and its triggers on the cells, settings and rollout
+  tables. In the grants script, revoke the table, its sequence and the function
+  from the service roles, and give the audit role select. Verify, in both
+  rights states: each change of each of the four images writes one line with
+  the old image, the new image and the role that connected. An update that
+  changes no image writes none. A rolled-back change leaves none. A renamed
+  settings key writes one. Every write on the record by the web app's, the
+  controller's and the gateway's roles is refused. A temporary table with the
+  record's name takes no line. When the record cannot be written, the image
+  change fails with an error that names it, and a plain status update passes.

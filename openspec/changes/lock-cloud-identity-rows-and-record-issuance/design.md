@@ -354,7 +354,7 @@ The release that is already serving meets the new schema and the new grants duri
 
 The previous release runs under the new rights and guards. The proof runs the existing flows as the web app's role. The ticket table exists before the web app writes to it, and the gateway requires it last.
 
-Service credential issuance is an operator action. Migration 0132 can refuse an ineligible cell or detect the lock conflict described in D5. The previous release can report either as HTTP 500. The new release reports the ineligible cell as 409 and the lock conflict as a retryable 503. Keep issuance paused while the previous release serves against 0125, during both rollout and instant rollback.
+Service credential issuance is an operator action. Migration 0132 can refuse an ineligible cell or detect the lock conflict described in D5. The previous release can report either as HTTP 500. The new release reports the ineligible cell as 409 and the lock conflict as a retryable 503. Keep issuance paused while the previous release serves against 0132, during both rollout and instant rollback.
 
 ### D11. The schema-owner credential is removed, then rotated
 
@@ -385,6 +385,31 @@ A log that nobody can read cheaply proves nothing. Two readers exist, and each o
 
 **One tenant's records.** An index on `tenant_id` with `id` lists one tenant's issuances, newest first, a page at a time. That is the read for an incident and for an owner who asks who held access. Without the index, it would scan the whole log.
 
+### D13. Each change of a server's image writes a line
+
+The image decides which program a cell runs, and a program reads the cell's whole memory. A login for another person is one way to that memory. A changed program is the other way, so it gets the same kind of record.
+
+Three tables name an image, in four columns. Each one has recording triggers that write to one table, `exomem_cloud_image_changes`:
+
+| `subject` | Column | Who changes it |
+|---|---|---|
+| `cell_desired` | `exomem_cloud_cells.desired_image` | the web app's role, for one cell |
+| `release` | the `cell_image` row of `exomem_cloud_settings` | the web app's role, for every cell without an image of its own |
+| `last_good` | `exomem_cloud_rollout.last_good_image` | the controller's role; each such cell follows it while a rollout is paused |
+| `cell_observed` | `exomem_cloud_cells.observed_image` | the controller's role, which reports what the cell runs |
+
+A line holds its time by the database clock, the subject, the cell for the two cell subjects, the old image, the new image and the role that connected. An update that leaves the image as it is writes none. The release row is matched by its key, so a row that is renamed to or from `cell_image` writes a line too.
+
+**The same protection as the issuance log.** The recording function belongs to the schema owner and runs as it, with the pinned path of D5, and `PUBLIC` holds no execute right on it. The owner guard refuses every insert, update, delete and truncate by any other role, whatever rights that role holds. The web app's, the controller's and the gateway's roles hold no right on the table. The audit role reads it.
+
+**It fails closed, and never silently.** When a line cannot be written, the image change fails in the same transaction, and the error names the record's table. The cell keeps the image that it has and keeps serving. A failed release request answers an error to the operator or to the release job, and no image setting changes. A failed report by the controller is an error in the controller's pass, and the row's observation time stops moving, which the operator view shows. The opposite choice would let the change pass without its line. That is the one event that this record exists to exclude, and nothing would show it. The cost of a wrong firing is a release that waits, and an operator who reads stale status for the cells whose image just changed, until the schema owner disables the trigger with the statement in the runbook. An update that changes no image never runs the function, so it cannot fail this way.
+
+**No prune.** A release normally writes one line for each cell and a few for the fleet, so the table grows with releases and not with use. A line holds no identifier of a person, and the database keeps the cell's own row for as long. A later retention limit takes a migration.
+
+**No lines for the past.** The migration writes no line for the images that exist when it runs. Each first change names the old image.
+
+Recording in the release route was weighed. It would miss a statement that does not pass through the route, which is the case that matters. The existing `exomem_cloud_image_history` lists the images that were released, and the web app's role can insert into it, so it is no evidence.
+
 ## What the claim does not cover
 
 The claim is: the database records every credential that the gateway admits from the account service, in a log that the account service cannot alter. Those credentials are OAuth access and refresh tokens, token families, service credentials and download tickets. These limits belong beside it wherever it is published.
@@ -392,7 +417,7 @@ The claim is: the database records every credential that the gateway admits from
 1. **Issuance itself, and moving an app.** The account service signs users in. It can sign in as any account and issue a credential. It can also hand a connected app a credential for another tenant: at the app's next refresh, or at once by replacing the app's token row (D3). The log records each such insert. It cannot tell one from the owner's own action, and the record does not name the app's owner.
 2. **Operation grants.** The account service signs export, import and deletion grants. The issuance log does not record them. Migration 0120 records each owner export, import operation grant and cell deletion for its cell, in `exomem_cloud_issued_entries`, which the cell's access log lists. The grants script gives the web app's role select only on that table. No guard of this change covers it, and the schema owner can disable its triggers. The web app's role can insert an export row with its grant. It cannot delete that row, and it holds no update right on the grant column. It can update an import's grant column. It can write a cell's deletion grant once: the trigger of migration 0084 refuses to replace or clear a stored deletion grant.
 3. **Content that passes through the web app.** Home's viewer reads memory through the web app. The web app sees what an owner views there.
-4. **Cell images.** The account service's operator interface sets the image that a cell runs.
+4. **Cell images.** The account service's operator interface still sets the image that a cell runs. The database records each such change (D13), and it does not prevent or judge one. Whoever administers the servers can start another program without the database. The controller then reports the image that it finds, and that report writes a line. The record trusts the controller for it.
 5. **What a grant allows.** The account service can change a grant's scopes. It can change an app's stored attributes, such as its name, its redirect addresses and whether it is enabled. The grant's tenant, user and app stay fixed.
 6. **Suspension and blocks.** The account service sets a tenant's status and can add or remove an account block.
 7. **The schema owner, the trigger right and the create right.** Whoever holds the schema-owner credential, administers the database server, or lands a commit on `main` can change the lock and the log. So can a role that holds the trigger right on a table in the schema, or a create right on the database or on a schema (D2). So can an administrator of the repository: they can edit the protected environment or the ruleset and run code with the schema-owner credential without landing a commit. The rollout turns off the administrators' bypass of the environment's rules, which narrows that path but does not remove it. Each change through `main` is a public commit.
@@ -408,6 +433,7 @@ The claim is: the database records every credential that the gateway admits from
 - **A flow that the inventory missed changes a fixed column.** → It fails in production from the merge, because the lock has no switch. The proof runs every flow in the inventory as the web app's role. The schema owner's emergency statement restores the flow, and a commit makes the fix durable.
 - **The recording trigger fails in production.** → Every token insert fails. The proof runs each insert path through the trigger, and the runbook names the statement that disables it. Disabling it suspends the claim, and the runbook says so.
 - **The second migration blocks writes to five tables while it writes the older rows' records.** → Token issue, refresh, the Home mint, revocation and cell changes wait for that transaction (D5). Its length grows with the rows that its backfill reads. The rollout reads that count before the merge, with the query of task 7.4.
+- **The image record fails in production.** → An image change fails and the cells keep running as they are. The error names the record, and the runbook names the statement that disables it (D13).
 - **A migration meets its lock timeout or a deadlock.** → The job fails and records no schema release, so the build does not deploy. The operator starts the job again. If the production build already failed after its 15-minute wait, the operator redeploys it once the job is green, because nothing rebuilds it.
 - **A hand-typed grant gives a role the trigger right.** → The lock does not hold against that role until the grants script runs again. The runbook's checks list the grant.
 - **A hand-typed grant gives a role other than the owner a create right.** → The role may then reach code that runs as the schema owner (D2). The grants script does not revoke the right. The runbook's checks list the right and any schema the role created, and the operator revokes the right and drops the schema.

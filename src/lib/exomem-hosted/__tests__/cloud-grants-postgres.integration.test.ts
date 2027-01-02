@@ -358,6 +358,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         !(ACCESS_RECORD_TABLES as readonly string[]).includes(name) &&
         name !== "schema_migrations" &&
         name !== "exomem_cloud_image_history" &&
+        name !== "exomem_cloud_image_changes" &&
         name !== "exomem_cloud_restore_requests" &&
         name !== "exomem_cloud_writer_fences" &&
         name !== "exomem_cloud_storage_bindings" &&
@@ -1468,8 +1469,13 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
 
   // automate-cloud-releases D1: cellctl maps an image to its release through
   // the history; nothing but the release route's append may change it.
-  it("lets exomem_cellctl read the image history and never write it, and substrate_app only append", async () => {
+  it("lets exomem_cellctl read the image history and never write it, and substrate_app only append, and gives no service role the image change record", async () => {
     const none = { select: false, insert: false, update: false, delete: false };
+    for (const role of ["substrate_app", "exomem_cellctl", "exomem_gateway"]) {
+      assert.deepEqual(await tablePrivileges(role, ["exomem_cloud_image_changes"]), {
+        exomem_cloud_image_changes: none,
+      });
+    }
     const history = ["exomem_cloud_image_history"];
     assert.deepEqual(await tablePrivileges("exomem_cellctl", history), {
       exomem_cloud_image_history: { ...none, select: true },
@@ -4188,6 +4194,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       "exomem_oauth_refresh_tokens", "exomem_oauth_token_families",
     ].flatMap((relname) => ["created_at", "id"].map((scope) => ({ relname, scope, privilege_type: "SELECT" })));
     const expected = [
+      { relname: "exomem_cloud_image_changes", scope: "table", privilege_type: "SELECT" },
       { relname: "exomem_cloud_issuance_log", scope: "table", privilege_type: "SELECT" },
       ...compared,
       { relname: "exomem_tenants", scope: "id", privilege_type: "SELECT" },
@@ -4251,6 +4258,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         "exomem_prune_issuance_log",
         "exomem_prune_restore_previews",
         "exomem_read_restore_permission_basis",
+        "exomem_record_image_change",
         "exomem_record_issuance",
         "exomem_record_memory_health_proof",
       ],
@@ -4263,7 +4271,8 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
          AND proc.proname = ANY($1) AND acl.grantee <> proc.proowner
        ORDER BY 1, 2`,
       [[
-        "exomem_prune_issuance_log", "exomem_record_issuance", "exomem_record_memory_health_proof",
+        "exomem_prune_issuance_log", "exomem_record_image_change", "exomem_record_issuance",
+        "exomem_record_memory_health_proof",
         "exomem_refuse_unless_schema_owner",
       ]]
     );
@@ -4277,9 +4286,11 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       [{ proname: "exomem_prune_issuance_log", grantee: "substrate_app" }]
     );
     assert.deepEqual(
-      executors.rows.filter((row) => ["exomem_record_issuance", "exomem_refuse_unless_schema_owner"].includes(row.proname)),
+      executors.rows.filter((row) =>
+        ["exomem_record_image_change", "exomem_record_issuance", "exomem_refuse_unless_schema_owner"].includes(row.proname)
+      ),
       [],
-      "no role but the owner executes the recording function or the guard function"
+      "no role but the owner executes a recording function or the guard function"
     );
   });
 
