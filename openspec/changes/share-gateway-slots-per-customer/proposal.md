@@ -27,7 +27,7 @@ A page or an assistant often sends several calls at once. The gateway refused th
 
 The shared pool returns HTTP 429 with `RATE_LIMITED` and a `message` when a call gets no slot in time, or at once when too many calls wait. The server returns HTTP 503 when it has no free place or drains. These replies include `Retry-After: 1`. A 429 from a rate limit stays as it is, without `message`. The server's 503 has no `Retry-After` when the request waited behind an earlier reply on its connection, or when the gateway itself failed.
 
-A call can take up to ten seconds longer than before, where it was refused before. For MCP, discovery and import recipients, the gateway looks up the login before the wait. A login that ends during the wait can therefore still start that one call. An MCP call that is held for its cell already has the same window, and it lasts longer. Uploads and downloads look up the login again after the wait.
+A call can take up to ten seconds longer than before, where it was refused before. Every route of the shared pool that looks up the login before the wait looks it up again after it: MCP, discovery, import recipients and uploads. A login that ends during the wait therefore starts no call. Downloads look up the login only after the wait. An MCP call that was held for its cell looks it up again too. When its memory moved to another cell or stopped during the hold, the gateway answers 503 `CELL_NOT_READY` with `Retry-After`, and the caller sends the call again.
 
 A held call keeps its place among the held calls until it has a slot. A drain gives calls 25 seconds to end. Then the gateway closes every connection, also those of calls that wait or run.
 

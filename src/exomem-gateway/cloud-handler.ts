@@ -414,6 +414,11 @@ function callerLeft(): Response {
   return errorResponse(408, "REQUEST_BODY_UNAVAILABLE");
 }
 
+/** Whether the stored state lets this cell take a call. */
+function cellServes(access: Pick<ActiveCloudOAuthAccessToken, "cellDesiredState">): boolean {
+  return access.cellDesiredState === "running" || access.cellDesiredState === "read_only";
+}
+
 /** The answer for a call that got no slot. A rate limit has the same code, and no message. */
 function withoutSlot(outcome: "busy" | "left"): Response {
   if (outcome === "left") return callerLeft();
@@ -1024,11 +1029,15 @@ async function proxyToCell(
       });
       if (outcome === "busy") return withoutSlot(outcome);
       if (outcome !== "accepted") return cellNotReadyRetryLater(upstreamSettings);
-      // The login may have ended during the hold. The attempt stays with the cell it began with.
+      // During the hold the login may have ended, or its memory may have moved or stopped. The
+      // attempt is bound to the cell it began with, so the caller sends it again instead.
       const still = await authenticateCloudBearer(request, dependencies, config, {
         serviceCredentials: true,
       });
       if ("response" in still) return still.response;
+      if (still.access.cellId !== access.cellId || !cellServes(still.access)) {
+        return cellNotReadyRetryLater(upstreamSettings);
+      }
     }
   }
 
@@ -1168,24 +1177,29 @@ export async function handleCloudUploadRequest(
   if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIdentity, identityKey))) {
     return errorResponse(429, "RATE_LIMITED");
   }
-  const { release, take } = cloudCallSlot({
+  const slot = cloudCallSlot({
     app: identityKey,
     tenantId: login.tenantId,
     signal: request.signal,
     arrivedAt,
     server: dependencies.serverSlot,
   });
-  const outcome = await take();
+  const outcome = await slot.take();
   if (outcome !== "taken") return withoutSlot(outcome);
+  const relay = async (): Promise<Response> => {
+    const recheck = () => currentUploadLogin(route, config, findLogin);
+    // The owner may have disconnected the app while the upload waited; no byte has gone out yet.
+    const current = slot.waited() ? await recheck() : login;
+    if (!current) return uploadUnavailable();
+    if (request.signal.aborted) return callerLeft();
+    const refused = refuseUploadWrite(current);
+    if (refused) return refused;
+    return relayUploadToCell(request, current, ticket, key, config, dependencies, recheck);
+  };
   try {
-    return releaseConcurrencyWhenBodyEnds(
-      await relayUploadToCell(request, login, ticket, key, config, dependencies, () =>
-        currentUploadLogin(route, config, findLogin)
-      ),
-      release
-    );
+    return releaseConcurrencyWhenBodyEnds(await relay(), slot.release);
   } catch (error) {
-    release();
+    slot.release();
     throw error;
   }
 }
@@ -1223,7 +1237,8 @@ async function relayUploadToCell(
   if (upstream.status === 401 && answer.value.code !== CELL_TICKET_REFUSAL) {
     return errorResponse(502, "CELL_AUTH_MISMATCH");
   }
-  // 5. A login revoked while the bytes streamed gets no handle; the unused hold expires.
+  // 5. A login that ended while the bytes streamed gets no handle. The cell has the bytes by then
+  // and may have kept the file.
   if (upstream.status === 201 && !(await recheck())) return uploadUnavailable();
   const relayed = new Headers(CACHE_HEADERS);
   if (!relayRenamed(upstream.headers, relayed, CLOUD_UPLOAD_STATE_HEADER)) {
@@ -2058,7 +2073,7 @@ export async function handleCloudImportRecipientRequest(
       })
     );
     if ("response" in admitted) return admitted.response;
-    const { access } = admitted;
+    let { access } = admitted;
     const ids = new URL(request.url).searchParams.getAll("import_id");
     const parsed = cloudImportRecipientId.safeParse(ids.length === 1 ? ids[0] : undefined);
     if (!parsed.success) return errorResponse(400, "IMPORT_REQUEST_INVALID");
@@ -2081,6 +2096,14 @@ export async function handleCloudImportRecipientRequest(
     release = slot.release;
     const outcome = await slot.take();
     if (outcome !== "taken") return withoutSlot(outcome);
+    if (slot.waited()) {
+      const still = await budget.run(() =>
+        authenticateCloudBearer(request, dependencies, config, { serviceCredentials: false })
+      );
+      if ("response" in still) return still.response;
+      if (still.access.cellDesiredState !== "running") return errorResponse(503, "CELL_NOT_READY");
+      access = still.access;
+    }
     const findTarget = dependencies.findImportServingTarget ?? findImportServingTarget;
     const target = await budget.run(() => findTarget(access, parsed.data));
     if (!target) return errorResponse(503, "CELL_NOT_READY");
@@ -2473,13 +2496,12 @@ export async function handleCloudDiscoveryRequest(
     serviceCredentials: true,
   });
   if ("response" in admitted) return admitted.response;
-  const { access } = admitted;
-  if (access.cellDesiredState !== "running" && access.cellDesiredState !== "read_only") {
-    return errorResponse(503, "CELL_NOT_READY");
-  }
+  let { access } = admitted;
   // The same cell revalidation the MCP route runs before building a URL.
-  const unaddressable = refuseUnaddressableCell(access);
-  if (unaddressable) return unaddressable;
+  const refuseCell = (cell: ActiveCloudOAuthAccessToken) =>
+    cellServes(cell) ? refuseUnaddressableCell(cell) : errorResponse(503, "CELL_NOT_READY");
+  const refused = refuseCell(access);
+  if (refused) return refused;
   const identityKey = `${access.tenantId}:${access.clientId}`;
   if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIdentity, identityKey))) {
     return errorResponse(429, "RATE_LIMITED");
@@ -2494,6 +2516,16 @@ export async function handleCloudDiscoveryRequest(
   const outcome = await slot.take();
   if (outcome !== "taken") return withoutSlot(outcome);
   try {
+    if (slot.waited()) {
+      const still = await authenticateCloudBearer(request, dependencies, config, {
+        serviceCredentials: true,
+      });
+      if ("response" in still) return still.response;
+      if (request.signal.aborted) return callerLeft();
+      const refusedNow = refuseCell(still.access);
+      if (refusedNow) return refusedNow;
+      access = still.access;
+    }
     return await relayDiscoveryFromCell(request, access, dependencies);
   } finally {
     slot.release();
