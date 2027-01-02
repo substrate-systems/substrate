@@ -22,6 +22,7 @@ import { findCloudOAuthAccessToken, findCloudOAuthLogin, recordCloudAppUse } fro
 import { findCloudServiceCredential } from "../cloud-service-credentials";
 import { __setExomemSqlForTests, __setExomemTransactionForTests, type ExomemSql } from "../db";
 import { digestSecret, generateExternalToken } from "../security";
+import { closeHealthProofPool, readHealthProof, saveHealthProof } from "../functional-health-store";
 import { loadOpenServiceNotices } from "../service-notice-header";
 import { assertCellAcceptsGrant } from "./cell-grant-rules";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
@@ -43,6 +44,8 @@ const databaseUrl = process.env.EXOMEM_TEST_DATABASE_URL;
 const TEST_PASSWORD = "exomem-cloud-grants-test";
 const CLOUD_ROLES = ["substrate_app", "exomem_cellctl", "exomem_gateway"] as const;
 const WRITER_EXECUTOR_ROLE = "exomem_executor";
+// The memory health check's runner (migration 0070); it only calls one function.
+const HEALTH_RUNNER_ROLE = "exomem_health_runner";
 const C1_TABLES = [
   "exomem_cloud_cells",
   "exomem_cloud_settings",
@@ -302,7 +305,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
           await cp(join("migrations", name), join(migrationRoot, name));
       }
       await applyMigrations({ databaseUrl: ownerUrl, migrationsDir: migrationRoot });
-      const roles = [...CLOUD_ROLES, WRITER_EXECUTOR_ROLE];
+      const roles = [...CLOUD_ROLES, WRITER_EXECUTOR_ROLE, HEALTH_RUNNER_ROLE];
       for (const role of roles) await ensureRole(role);
       await adminPool.query(`GRANT USAGE ON SCHEMA "${schema}" TO ${roles.join(", ")}`);
       // Grants must also work before any of migration 0079's columns exist.
@@ -2255,6 +2258,52 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     await appPool!.query("UPDATE exomem_service_notices SET cancelled_at = now() WHERE id = $1", [
       notice.rows[0]!.id,
     ]);
+  });
+
+  it("lets the health runner store the memory proof and nothing else, and the gateway only read it", async () => {
+    const startedAt = new Date(Date.now() - 1000);
+    const checkedAt = new Date(Date.now() - 500);
+    const proof = {
+      component: "memory" as const,
+      runId: randomUUID(),
+      startedAt,
+      checkedAt,
+      success: true,
+    };
+    // The health pool connects with DATABASE_URL, as the runner and the gateway do.
+    async function as<T>(role: string, use: () => Promise<T>): Promise<T> {
+      const previous = process.env.DATABASE_URL;
+      await closeHealthProofPool();
+      process.env.DATABASE_URL = roleUrl(databaseUrl!, role);
+      try {
+        return await use();
+      } finally {
+        await closeHealthProofPool();
+        if (previous === undefined) delete process.env.DATABASE_URL;
+        else process.env.DATABASE_URL = previous;
+      }
+    }
+    await as(HEALTH_RUNNER_ROLE, () => saveHealthProof(proof));
+    await as("exomem_gateway", async () => {
+      assert.deepEqual(await readHealthProof("memory"), proof);
+      await assert.rejects(saveHealthProof(proof), /permission denied/);
+    });
+    await assert.rejects(
+      as("exomem_cellctl", () => saveHealthProof(proof)),
+      /permission denied/
+    );
+
+    const runner = await tablePrivileges(HEALTH_RUNNER_ROLE, await publicTableNames());
+    for (const [name, allowed] of Object.entries(runner)) {
+      assert.deepEqual(
+        allowed,
+        { select: false, insert: false, update: false, delete: false },
+        name
+      );
+    }
+    assert.deepEqual(await tablePrivileges("exomem_gateway", ["exomem_health_proofs"]), {
+      exomem_health_proofs: { select: true, insert: false, update: false, delete: false },
+    });
   });
 
   // Security review finding 3: the gateway connects to Postgres directly

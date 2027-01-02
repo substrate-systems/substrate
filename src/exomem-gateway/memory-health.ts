@@ -6,11 +6,25 @@ import { runFunctionalHealthCheck } from "../lib/exomem-hosted/functional-health
 
 const EDIT = "edit_note";
 const READ = "read_page";
+const SEARCH = "search_memory";
+
+/**
+ * How old the page's text may get before a run writes a new one. A memory never forgets, so each write adds to the cell
+ * for good, while a read and a search add almost nothing. The check runs every 15 minutes; 5 minutes less than an hour
+ * lets each fourth run write although runs start a few seconds early or late.
+ */
+const WRITE_EVERY_MS = 55 * 60_000;
+const NONCE = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g;
 
 /** A refusal arrives as an ordinary result that holds `error`, not as an MCP error. */
 const Refused = z.object({ error: z.object({ code: z.string() }) });
 /** `id` names the version that was read. An edit takes it back, and is refused once the page has changed. */
-const Page = z.object({ id: z.string().min(1), body: z.string() });
+const Page = z.object({
+  id: z.string().min(1),
+  body: z.string(),
+  frontmatter: z.object({ updated: z.string() }),
+});
+const Found = z.object({ hits: z.array(z.object({ id: z.string() })) });
 
 export type MemoryHealthConfig = {
   url: string;
@@ -42,9 +56,15 @@ function loadMemoryHealthConfig(): MemoryHealthConfig {
   return config;
 }
 
+function bodyWith(template: string, nonce: string): string {
+  return template.split("{{nonce}}").join(nonce).trim();
+}
+
+/**
+ * Whether the cell gives back the text that this check wrote, and finds it. A run writes a fresh nonce first when the
+ * page's text is due, is not this check's, or is dated in the future; the other runs prove that the last one is kept.
+ */
 export async function proveMemoryRoundTrip(config: MemoryHealthConfig): Promise<boolean> {
-  const nonce = randomUUID();
-  const body = config.bodyTemplate.split("{{nonce}}").join(nonce);
   const deadline = AbortSignal.timeout(config.timeoutMs);
   const transport = new StreamableHTTPClientTransport(new URL(config.url), {
     requestInit: { headers: { authorization: `Bearer ${config.bearer}` } },
@@ -83,22 +103,34 @@ export async function proveMemoryRoundTrip(config: MemoryHealthConfig): Promise<
       requestOptions
     );
     const refused = Refused.safeParse(result.structuredContent);
-    if (refused.success) throw new Error(`HEALTH_MEMORY_REFUSED ${name} ${refused.data.error.code}`);
+    if (refused.success)
+      throw new Error(`HEALTH_MEMORY_REFUSED ${name} ${refused.data.error.code}`);
     if (result.isError) throw new Error(`HEALTH_MEMORY_TOOL_FAILED ${name}`);
     return result.structuredContent;
   }
   const readPage = async () => Page.parse(await call(READ, { page: config.page }));
   try {
     await client.connect(transport, requestOptions);
-    const before = await readPage();
-    await call(EDIT, {
-      note: before.id,
-      why: "Refresh the isolated functional health nonce.",
-      action: "replace_body",
-      body,
-    });
-    const after = await readPage();
-    return after.body.trim() === body.trim();
+    let page = await readPage();
+    const text = page.body.trim();
+    let nonce = text.match(NONCE)?.find((held) => bodyWith(config.bodyTemplate, held) === text);
+    const age = Date.now() - Date.parse(page.frontmatter.updated);
+    // A time that cannot be read counts as due; the write replaces it.
+    if (!nonce || !(age >= 0 && age < WRITE_EVERY_MS)) {
+      nonce = randomUUID();
+      const body = bodyWith(config.bodyTemplate, nonce);
+      await call(EDIT, {
+        note: page.id,
+        why: "Refresh the isolated functional health nonce.",
+        action: "replace_body",
+        body,
+      });
+      page = await readPage();
+      if (page.body.trim() !== body) return false;
+    }
+    // The id names one version of the page, so an index that lags behind does not pass.
+    const { hits } = Found.parse(await call(SEARCH, { query: nonce }));
+    return hits.some((hit) => hit.id === page.id);
   } finally {
     await client.close();
   }

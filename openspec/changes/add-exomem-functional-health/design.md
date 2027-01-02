@@ -37,8 +37,11 @@ Authentication prevents anonymous writes and billable sends. A false rejection c
 ### Use a bounded memory runner
 
 Bundle a Node runner beside the gateway. A dedicated CronJob supplies a synthetic cell bearer and one mutable synthetic page.
-Call existing MCP `edit_memory` with `replace_body`, including its preflight transition proof when required, then `read_memory`.
-Parse structured results and compare the fresh nonce. Do not use message-text matching or create immutable source pages each run.
+Every 15 minutes, read the page with `read_page` and find its nonce with `search_memory`. Once an hour, replace the text first with `edit_note` and a fresh nonce.
+A memory keeps each earlier version, so each write adds to the cell for good; a read and a search add almost nothing. An hour is the longest that a cell that takes no writes stays unnoticed.
+Parse structured results and compare the nonce. Do not use message-text matching or create immutable source pages each run.
+Send the edit without a preview. The page names no other page, so its relation decision (`unlinked_reason`) is made once, when the page is made.
+Keep the names that the check sends in `contracts/memory-health-tools-v1.json`. The unit tests hold the check to that copy, and the weekly drift workflow holds the copy to Exomem's list of tools.
 The runner does not receive the shared signing key or customer credentials. Its database permission covers the memory proof only.
 The platform packet must include an explicit network allowance for only the synthetic cell.
 

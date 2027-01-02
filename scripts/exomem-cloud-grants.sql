@@ -20,8 +20,9 @@
 --    columns: only the owner of the database writes it, never substrate_app.
 --
 --    Outside C1, exomem_gateway also writes each app's last-use time in
---    exomem_oauth_grant_usage and reads the operator's service notices (each
---    its own block below).
+--    exomem_oauth_grant_usage and reads the operator's service notices and
+--    the health proofs (each its own block below). The memory health check's
+--    role, exomem_health_runner, may only call the function that stores its proof.
 --
 --    "The script revokes substrate_app's schema-wide grants on those four
 --    tables and then applies the exact table. That makes the script the
@@ -722,6 +723,19 @@ BEGIN
      AND to_regclass('exomem_service_notices') IS NOT NULL
      AND to_regclass('exomem_service_notice_cells') IS NOT NULL THEN
     GRANT SELECT ON exomem_service_notices, exomem_service_notice_cells TO exomem_gateway;
+  END IF;
+
+  -- Migration 0070: the gateway answers the public memory health page from the stored proof
+  -- (readHealthProof, functional-health-store.ts). The runner that makes the proof has a role of its
+  -- own, which may only call the function: it reads and writes no table.
+  IF to_regclass('exomem_health_proofs') IS NOT NULL THEN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_gateway') THEN
+      GRANT SELECT ON exomem_health_proofs TO exomem_gateway;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_health_runner') THEN
+      GRANT EXECUTE ON FUNCTION exomem_record_memory_health_proof(uuid, timestamptz, timestamptz, boolean)
+        TO exomem_health_runner;
+    END IF;
   END IF;
 
   -- 3. Security review finding 3: exomem_gateway also runs

@@ -8,8 +8,9 @@ import {
 } from "./functional-health-store";
 
 export function healthFreshnessSeconds(component: HealthComponent): number {
-  // Defaults follow the scheduler cadence; operators can tune freshness through configuration.
-  const defaults = { control: 180, email: 3600, memory: 180 };
+  // Defaults follow the scheduler cadence; operators can tune freshness through configuration. The
+  // memory check runs every 15 minutes, so its proof outlives two missed runs, as control's does.
+  const defaults = { control: 180, email: 3600, memory: 2700 };
   const value = Number(
     process.env[`EXOMEM_HEALTH_${component.toUpperCase()}_FRESHNESS_SECONDS`] ?? defaults[component]
   );

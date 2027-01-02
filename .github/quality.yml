@@ -21,6 +21,7 @@ classes:
     - "scripts/sync-exomem-instruction-blocks.mjs" # run by hand to refresh the Home instruction blocks
     - "scripts/check-exomem-benchmarks.mjs" # run weekly by the drift workflow to keep the landing's recall figures in step
     - "scripts/render-exomem-email-assets.tsx" # run by hand to redraw the email images after a design change
+    - "scripts/check-memory-health-tools.mjs" # run weekly by the drift workflow against Exomem's list of tools
   tooling:
     - ".github/quality.yml"
     - ".github/workflows/test.yml"
@@ -39,6 +40,7 @@ classes:
     - "contracts/cloud-download-ticket-v1.json" # tests read it, nothing ships it
     - "contracts/cloud-list-delivery-grant-v1.json" # tests read it, nothing ships it
     - "contracts/cloud-source-connection-v1.json" # tests read it, nothing ships it
+    - "contracts/memory-health-tools-v1.json" # tests and the weekly drift check read it, nothing ships it
   specs: ["openspec/*"]
   product:
     - "src/*"

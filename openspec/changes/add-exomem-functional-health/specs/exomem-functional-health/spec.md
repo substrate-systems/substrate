@@ -18,7 +18,7 @@ Public GET readers SHALL return 200 with `{"ok":true}` only for the latest succe
 - **THEN** the public reader returns 503 within its deadline without exposing an exception
 
 ### Requirement: Scheduled checks prove their named operation
-Protected scheduled checks SHALL prove a PostgreSQL write/read round trip for control, provider acceptance of a transactional test email, and persistence of a fresh nonce through write/read on one dedicated synthetic memory page. Email evidence SHALL expire within one hour. Memory evidence SHALL describe only the checked synthetic cell and responding gateway, rather than all customer vaults.
+Protected scheduled checks SHALL prove a PostgreSQL write/read round trip for control, provider acceptance of a transactional test email, and that one dedicated synthetic memory page gives back and finds the nonce last written to it. The memory check SHALL first write a fresh nonce when the last one is 55 minutes old or older. Email evidence SHALL expire within one hour. Memory evidence SHALL describe only the checked synthetic cell and responding gateway, rather than all customer vaults.
 
 #### Scenario: Email provider accepts the test send
 - **WHEN** the configured provider accepts the synthetic email with a message identifier
@@ -27,6 +27,14 @@ Protected scheduled checks SHALL prove a PostgreSQL write/read round trip for co
 #### Scenario: Memory write is not returned by the read
 - **WHEN** a fresh nonce is written but the subsequent read returns different content
 - **THEN** the check records a failed memory proof
+
+#### Scenario: A search does not find the written text
+- **WHEN** the page gives its nonce back but a search for the nonce does not return that version of the page
+- **THEN** the check records a failed memory proof
+
+#### Scenario: The memory check runs again within the hour
+- **WHEN** the page holds a nonce that is less than 55 minutes old
+- **THEN** the check proves it with a read and a search and adds no version to the page
 
 ### Requirement: Synthetic authority cannot reach customer data
 Anonymous callers SHALL have read-only health access. Scheduled checks SHALL require dedicated scheduler authorization. The memory runner SHALL use only a dedicated synthetic cell bearer and configured synthetic page. Stored proofs SHALL contain only component, attempt identity, timestamps and success. Older attempts SHALL NOT replace newer evidence.

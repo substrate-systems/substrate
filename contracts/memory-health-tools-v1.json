@@ -1,0 +1,14 @@
+{
+  "edit_note": {
+    "required": ["note", "why", "action"],
+    "properties": { "note": {}, "why": {}, "action": { "enum": ["replace_body"] }, "body": {} }
+  },
+  "read_page": {
+    "required": ["page"],
+    "properties": { "page": {} }
+  },
+  "search_memory": {
+    "required": [],
+    "properties": { "query": {} }
+  }
+}

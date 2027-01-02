@@ -20,6 +20,9 @@ name: Exomem instruction blocks drift
 # Also fails when infra/contracts/upload-page-v1.json on Exomem main differs from
 # contracts/upload-page-v1.json; refresh the copy the same way, then release the gateway,
 # because its upload page is built from that file.
+# Also fails when tests/fixtures/mcp_tool_schemas.json on Exomem main no longer offers a tool, field
+# or action in contracts/memory-health-tools-v1.json; change the memory health check with the copy,
+# then release the gateway.
 on:
   schedule:
     - cron: "23 5 * * 1"
@@ -80,3 +83,8 @@ jobs:
         run: |
           curl -fsSL -o "$RUNNER_TEMP/upload-page-v1.json" https://raw.githubusercontent.com/substrate-systems/evermatter/main/infra/contracts/upload-page-v1.json
           diff -u contracts/upload-page-v1.json "$RUNNER_TEMP/upload-page-v1.json"
+      - name: Check the memory health check's tools
+        if: ${{ !cancelled() }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/mcp_tool_schemas.json" https://raw.githubusercontent.com/substrate-systems/evermatter/main/tests/fixtures/mcp_tool_schemas.json
+          node scripts/check-memory-health-tools.mjs "$RUNNER_TEMP/mcp_tool_schemas.json"

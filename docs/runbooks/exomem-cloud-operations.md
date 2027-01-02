@@ -1804,11 +1804,11 @@ Do not edit the outbox row.
 
 Public health readers certify the latest completed proof, rather than a responding process. Missing, failed, stale or unreadable proof returns HTTP 503 with `{"ok":false}`. Fresh successful proof returns HTTP 200 with `{"ok":true}`. Readers disable caching and perform no sends or writes.
 
-| Public route              | Checked scope                                                                | Schedule                     | Default freshness |
-| ------------------------- | ---------------------------------------------------------------------------- | ---------------------------- | ----------------- |
-| Control `/healthz`        | PostgreSQL temporary-row write/read                                          | Each minute                  | 180 seconds       |
-| Control `/healthz/email`  | A canary start accepted and delivered, and no stalled or failed queued email | Each 30 minutes              | 3,600 seconds     |
-| Gateway `/healthz/canary` | One synthetic cell's mutable-page write/read                                 | Platform CronJob each minute | 180 seconds       |
+| Public route              | Checked scope                                                                | Schedule                         | Default freshness |
+| ------------------------- | ---------------------------------------------------------------------------- | -------------------------------- | ----------------- |
+| Control `/healthz`        | PostgreSQL temporary-row write/read                                          | Each minute                      | 180 seconds       |
+| Control `/healthz/email`  | A canary start accepted and delivered, and no stalled or failed queued email | Each 30 minutes                  | 3,600 seconds     |
+| Gateway `/healthz/canary` | One synthetic cell's page read and found, and written once an hour           | Platform CronJob each 15 minutes | 2,700 seconds     |
 
 Control `/healthz/alarms` holds no proof. It says whether an alarm is active, for a watcher outside the cluster:
 
@@ -1967,17 +1967,39 @@ The gateway image includes `gateway/memory-health-runner.cjs`. Its one-shot Cron
 | `DATABASE_URL`                       | Dedicated runner role's proof database connection                                                  |
 | `EXOMEM_HEALTH_MEMORY_MCP_URL`       | Only the dedicated synthetic cell's MCP endpoint                                                   |
 | `EXOMEM_HEALTH_MEMORY_BEARER`        | Only that cell's bearer; never the shared signing key                                              |
-| `EXOMEM_HEALTH_MEMORY_PAGE`          | One mutable synthetic page with a unique `exomem_id`                                               |
+| `EXOMEM_HEALTH_MEMORY_PAGE`          | The title of one mutable synthetic page; a title that no other page of the cell has                |
 | `EXOMEM_HEALTH_MEMORY_BODY_TEMPLATE` | A valid page body containing `{{nonce}}`; its semantic vocabulary follows the cell's configuration |
 | `EXOMEM_HEALTH_MEMORY_TIMEOUT_MS`    | Total MCP budget; default 15,000, valid range 100–20,000                                           |
 
-The runner validates `replace_body`, reuses its transition proof, commits the same body and reads the page. It compares the returned body with the fresh nonce body. It records one final proof per attempt and exits nonzero on failure. Proof storage contains only the component, run identity, start time, check time and success.
+The runner reads the page with `read_page` and finds its nonce with `search_memory`. Both must return the same version of the page. When the text is 55 minutes old or older, or is not the configured text, the runner first writes a fresh nonce with `edit_note` (`replace_body`) and reads it back. At one run each 15 minutes that is one write an hour. Each write adds a version that the cell keeps for good, so do not shorten that hour to make the check more frequent.
+
+A cell that stops taking writes is therefore noticed within about an hour and a quarter. The next run notices a cell that does not answer, has lost the text, or whose search lags behind.
+
+The runner records one final proof per attempt and exits nonzero on failure. Proof storage contains only the component, run identity, start time, check time and success.
+
+The check needs an Exomem server of release 0.268.0 or later. The names it sends are in `contracts/memory-health-tools-v1.json`. The weekly workflow "Exomem instruction blocks drift" fails when Exomem's own list of tools no longer has one of them.
 
 Migration0070 creates `exomem_record_memory_health_proof(uuid, timestamptz, timestamptz, boolean)`. It writes only the memory component, uses a fixed schema-qualified table, validates timestamps and cannot replace a newer attempt. The migration revokes public execution.
 
-The deployment owner provisions roles and grants through the normal platform release. The runner role gets CONNECT on the database, USAGE on the application schema and EXECUTE on that exact function. It gets no proof table grant. The public gateway reader gets SELECT on `exomem_health_proofs` and no execution grant on the function. The existing control writer retains its ordinary application authority.
+The check is off until the platform chart's `memoryHealth.enabled` is true. It needs these things first, in this order:
 
-The platform packet must provide the runner's synthetic-only network allowance, minute schedule and command. It must synchronize the two HTTP jobs from `ops/exomem-hosted-schedules.json`. An actual scheduled proof remains a separate rollout check; source verification does not certify deployed health.
+| What                                                                                                                                      | Who makes it                                                                                                 |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| One synthetic cell with no person's data, and its namespace `exo-cell-<cellId>`                                                           | The platform deployment owner has it admitted like any cell; only cellctl creates cells and namespaces       |
+| The synthetic page in that cell                                                                                                           | The platform deployment owner, with that cell's bearer; see below                                            |
+| Database role `exomem_health_runner`, with LOGIN, CONNECT on the database and USAGE on the schema                                         | The database administrator; the role must not be a member of another role                                    |
+| EXECUTE on the function for `exomem_health_runner`, and SELECT on `exomem_health_proofs` for `exomem_gateway`                             | `scripts/exomem-cloud-grants.sql`, with the next migration run after the role exists                         |
+| A Secret with the role's database address (`memoryHealth.databaseSecretName`, key `url`)                                                  | The holder of the platform's secrets                                                                         |
+| A Secret with the synthetic cell's bearer (`memoryHealth.bearerSecretName`, key `bearer`)                                                 | The holder of the cell token key `exomem-cloud-cell-token-key`; a new bearer is needed when that key rotates |
+| NetworkPolicy `exomem-memory-health-runner` in the platform namespace: DNS, the synthetic cell on 8765 and the database on 5432, outbound | The platform chart, when the check is enabled                                                                |
+| NetworkPolicy `exomem-memory-health-ingress` in the cell's namespace: the runner on 8765, inbound                                         | The platform chart, when the check is enabled; the namespace must exist                                      |
+| The public `/healthz` route to `/healthz/canary` (`cloudIngress.functionalHealthEnabled`)                                                 | The platform chart, after the first proof                                                                    |
+
+Make the page with `create_note`, and give `unlinked_reason`: the page names no other page, and without a reason the server refuses each later write. Its text may be anything; the first run replaces it. The page's title and `memoryHealth.bodyTemplate` are the operator's choice.
+
+The chart's schedule must be `*/15 * * * *`, which fits the freshness of 2,700 seconds: a proof outlives two missed runs. Keep the freshness at three intervals when you change one of them. A more frequent schedule does not write more often, but each read also leaves a small record in the cell.
+
+An actual scheduled proof remains a separate rollout check; source verification does not certify deployed health. The platform packet must also synchronize the two HTTP jobs from `ops/exomem-hosted-schedules.json`.
 
 ### Manual storage additions
 
