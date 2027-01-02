@@ -4,20 +4,13 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { z } from "zod";
 import { runFunctionalHealthCheck } from "../lib/exomem-hosted/functional-health";
 
-// The pinned edit/read protocol fixes these result fields and the replace_body operation.
-const Preview = z.object({
-  path: z.string().min(1),
-  validate_only: z.literal(true),
-  semantic: z
-    .object({
-      transition_token: z.string().min(1),
-      relation_review_hash: z.string().min(1),
-    })
-    .nullable()
-    .optional(),
-});
-const Written = z.object({ path: z.string().min(1) });
-const Read = z.object({ body: z.string() });
+const EDIT = "edit_note";
+const READ = "read_page";
+
+/** A refusal arrives as an ordinary result that holds `error`, not as an MCP error. */
+const Refused = z.object({ error: z.object({ code: z.string() }) });
+/** `id` names the version that was read. An edit takes it back, and is refused once the page has changed. */
+const Page = z.object({ id: z.string().min(1), body: z.string() });
 
 export type MemoryHealthConfig = {
   url: string;
@@ -89,38 +82,23 @@ export async function proveMemoryRoundTrip(config: MemoryHealthConfig): Promise<
       undefined,
       requestOptions
     );
-    if (result.isError) throw new Error("HEALTH_MEMORY_TOOL_FAILED");
-    // The kernel's registered edit/read tools publish their data directly as structuredContent.
+    const refused = Refused.safeParse(result.structuredContent);
+    if (refused.success) throw new Error(`HEALTH_MEMORY_REFUSED ${name} ${refused.data.error.code}`);
+    if (result.isError) throw new Error(`HEALTH_MEMORY_TOOL_FAILED ${name}`);
     return result.structuredContent;
   }
+  const readPage = async () => Page.parse(await call(READ, { page: config.page }));
   try {
     await client.connect(transport, requestOptions);
-    const operation = { kind: "replace_body", new_body: body };
-    const arguments_ = {
-      path: config.page,
+    const before = await readPage();
+    await call(EDIT, {
+      note: before.id,
       why: "Refresh the isolated functional health nonce.",
-      operation,
-    };
-    const preview = Preview.parse(
-      await call("edit_memory", {
-        ...arguments_,
-        operation: { ...operation, validate_only: true },
-      })
-    );
-    // These reviewed_none fields are the kernel's closed edit transition protocol.
-    const review = preview.semantic
-      ? {
-          transition_token: preview.semantic.transition_token,
-          relation_disposition: "reviewed_none",
-          relation_review_hash: preview.semantic.relation_review_hash,
-          relation_review_reason: "The isolated synthetic nonce adds no relation to other memory.",
-        }
-      : {};
-    Written.parse(
-      await call("edit_memory", { ...arguments_, operation: { ...operation, ...review } })
-    );
-    const read = Read.parse(await call("read_memory", { path: config.page }));
-    return read.body.trim() === body.trim();
+      action: "replace_body",
+      body,
+    });
+    const after = await readPage();
+    return after.body.trim() === body.trim();
   } finally {
     await client.close();
   }
