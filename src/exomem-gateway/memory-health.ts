@@ -16,6 +16,8 @@ const SEARCH = "search_memory";
 const WRITE_EVERY_MS = 55 * 60_000;
 const NONCE = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g;
 
+/** The server puts the reply of some tools, search among them, one level deeper, under `result` alone. */
+const Wrapped = z.strictObject({ result: z.looseObject({}) });
 /** A refusal arrives as an ordinary result that holds `error`, not as an MCP error. */
 const Refused = z.object({ error: z.object({ code: z.string() }) });
 /** `id` names the version that was read. An edit takes it back, and is refused once the page has changed. */
@@ -102,11 +104,13 @@ export async function proveMemoryRoundTrip(config: MemoryHealthConfig): Promise<
       undefined,
       requestOptions
     );
-    const refused = Refused.safeParse(result.structuredContent);
+    const wrapped = Wrapped.safeParse(result.structuredContent);
+    const reply = wrapped.success ? wrapped.data.result : result.structuredContent;
+    const refused = Refused.safeParse(reply);
     if (refused.success)
       throw new Error(`HEALTH_MEMORY_REFUSED ${name} ${refused.data.error.code}`);
     if (result.isError) throw new Error(`HEALTH_MEMORY_TOOL_FAILED ${name}`);
-    return result.structuredContent;
+    return reply;
   }
   const readPage = async () => Page.parse(await call(READ, { page: config.page }));
   try {

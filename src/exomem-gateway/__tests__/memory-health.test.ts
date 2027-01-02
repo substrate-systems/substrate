@@ -73,6 +73,12 @@ async function syntheticCell(options: Cell) {
     return { id: `page.v${version}` };
   }
 
+  /** As the real server does it: a search, and its refusal, one level deeper than the other tools. */
+  function structured(name: string, sent: Record<string, unknown>) {
+    const reply = answer(name, sent);
+    return name === "search_memory" ? { result: reply } : reply;
+  }
+
   const server = createServer(async (request, response) => {
     requests += 1;
     assert.equal(request.headers.authorization, "Bearer isolated-cell-bearer");
@@ -102,7 +108,7 @@ async function syntheticCell(options: Cell) {
         ? {
             content: [{ type: "text", text: "success" }],
             isError: false,
-            ...(options.textOnly ? {} : { structuredContent: answer(name, sent) }),
+            ...(options.textOnly ? {} : { structuredContent: structured(name, sent) }),
           }
         : { content: [{ type: "text", text: `Unknown tool: '${name}'` }], isError: true };
     }
