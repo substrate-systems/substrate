@@ -53,7 +53,7 @@ function request(): import("next/server").NextRequest {
 }
 
 describe("POST /api/exomem/access/logout", () => {
-  it("revokes database state, clears both product cookies and forgets the browser", async () => {
+  it("revokes database state, clears both product cookies and the device cookie, and keeps the recorded browser's", async () => {
     const { POST } = await import("../route");
     const response = await POST(request());
     assert.equal(response.status, 200);
@@ -69,6 +69,8 @@ describe("POST /api/exomem/access/logout", () => {
       cookies,
       /evermatter_sign_in_device=;.*Path=\/api\/evermatter\/access;.*Max-Age=0/i
     );
+    // It stays on record for the owner's account, or each return would send the new-browser email.
+    assert.doesNotMatch(cookies, /recorded_browser/);
   });
 
   it("rejects CSRF failure before revocation", async () => {

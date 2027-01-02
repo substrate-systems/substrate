@@ -792,6 +792,45 @@ section:first-of-type > .day {
   list-style: decimal;
 }
 
+.article :is(ul, ol):has(> [data-kept]) {
+  padding-left: 0;
+  border-top: 1px solid var(--exo-rule);
+  list-style: none;
+}
+
+.article [data-kept] {
+  position: relative;
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  gap: 4px 20px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--exo-rule);
+  font-size: 15.5px;
+  line-height: 1.6;
+}
+
+.article :is(ul, ol):has(> [data-kept]) > li:not([data-kept]) {
+  margin: 10px 0 10px 22px;
+  list-style: disc;
+}
+
+.article [data-kept] > b {
+  color: var(--fg-muted);
+  font: 400 12.5px/25px var(--font-mono-exo);
+}
+
+.article [data-kept] > b[data-again] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.article [data-kept] > div {
+  grid-column: 2;
+}
+
 .article pre {
   padding: 16px;
   overflow-x: auto;
@@ -922,6 +961,14 @@ section:first-of-type > .day {
 }
 
 @media (max-width: 760px) {
+  .article [data-kept] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .article [data-kept] > div {
+    grid-column: 1;
+  }
+
   .part {
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;

@@ -131,6 +131,30 @@ it("gives other parts of Home their turn between two questions of one read", asy
   assert.equal(await first, "the second part");
 });
 
+// Catches an old phrase that kept both places while the memory answered it part by part.
+it("stops a read of several answers once nobody waits for it, and begins it anew later", async () => {
+  const store = new LibraryStore();
+  const body = { id: "kites", limit: 50 };
+  const key = `collections/page ${JSON.stringify(body)}`;
+  const part = (continuation: string | null) =>
+    live({ rows: [{ id: "a", values: {} }], part: null, total: 2, continuation });
+  const leave = store.watch(key);
+  store.load("collections/page", body);
+  assert.equal(sent.length, 1);
+  leave();
+  sent[0].answer(part("more"));
+  await settled();
+  assert.equal(sent.length, 1, "the second part is not asked for");
+  assert.equal(store.get(key), undefined);
+
+  store.watch(key);
+  store.load("collections/page", body);
+  assert.equal(sent.length, 2);
+  sent[1].answer(part(null));
+  await settled();
+  assert.equal(store.get(key)?.state, "live");
+});
+
 it("keeps what it read, reads it once, and keeps it when a later read fails", async () => {
   const store = new LibraryStore();
   store.watch(keyOf("a"));

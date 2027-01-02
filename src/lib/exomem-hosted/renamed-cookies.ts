@@ -53,6 +53,8 @@ export const ACCESS_LOG_CHALLENGE_COOKIE = {
 export const SIGN_IN_PENDING_COOKIE = { name: "evermatter_sign_in_pending" } as const;
 export const RECOVERY_SESSION_COOKIE = { name: "evermatter_recovery_session" } as const;
 export const RECOVERY_CSRF_COOKIE = { name: "evermatter_recovery_csrf" } as const;
+/** The random token of a browser that signed an owner in (`recorded-browsers.ts`). */
+export const RECORDED_BROWSER_COOKIE = { name: "evermatter_recorded_browser" } as const;
 /** The theme snapshot cookie's name is this prefix and the session's theme binding. */
 export const THEME_COOKIE_PREFIX = {
   name: "evermatter_theme_v2_",

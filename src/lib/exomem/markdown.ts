@@ -2,7 +2,7 @@ import { type Data, type Processor, unified } from "unified";
 import { toString } from "mdast-util-to-string";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
-import type { ListItem, Root, RootContent } from "mdast";
+import type { ListItem, Paragraph, Root, RootContent } from "mdast";
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 
@@ -157,5 +157,91 @@ export function parseEveryWord(body: string): Root {
     if (value) node.children.push({ type: "text", value: shown ? ` ${value}` : value });
   };
   keep(tree);
+  return tree;
+}
+
+/** [[People/Ada Example|Ada]], as one page of the memory names another. */
+const PAGE_NAME = /!?\[\[([^[\]|\n]+)(?:\|([^[\]\n]+))?\]\]/g;
+const pageName = (_all: string, page: string, name?: string) =>
+  name?.trim() ||
+  page
+    // A part of that page, as in [[Wax#Drying]]. "Track #1" and "C# in depth" are names.
+    .replace(/(?<=\S)#(?=\S)[^]*$/, "")
+    .split("/")
+    .at(-1)!
+    .replace(/\.md$/, "")
+    .trim() ||
+  page;
+/** "[open question] " at the start of a line says what the line is. */
+const LABEL = /^\[(\p{L}[\p{L}\p{N}_ ,-]*)\][ \t]+/u;
+const TAG = /^#[\p{L}_][\p{L}\p{N}_/-]*$/u;
+/** From three letters on: "^2" and "^C" are what somebody wrote. */
+const ANCHOR = /^\^[A-Za-z][A-Za-z0-9-]{2,}$/;
+/** "derived_from [[Wax]]", a line that says how two pages belong together. */
+const RELATION = /^[a-z]+(?:(?:_[a-z]+)+(?=:? \[\[)|(?=:? \[\[[^[\]]+\]\]\s*$))/;
+const sentence = (words: string) =>
+  // "pH" stays as it is.
+  words.replace(/^\p{Ll}(?!\p{Lu})/u, (letter) => letter.toUpperCase());
+
+/** Without the signs for a machine at the end of a line: "#code ^retry-windows". */
+function withoutMarks(line: string, tags: boolean): string {
+  let text = line.trimEnd();
+  const cut = (mark: RegExp) => {
+    const from = text.lastIndexOf(" ");
+    if (from < 0 || !mark.test(text.slice(from + 1))) return false;
+    text = text.slice(0, from).trimEnd();
+    return true;
+  };
+  cut(ANCHOR);
+  if (!tags) return text;
+  // What stands in brackets after the tags is part of what was said.
+  const aside = / \([^()]*\)$/.exec(text)?.[0] ?? "";
+  text = text.slice(0, text.length - aside.length);
+  while (cut(TAG));
+  return text + aside;
+}
+
+/**
+ * A page of the memory, as a person reads it. Assistants write labels, tags, anchors and the names
+ * of other pages with signs of their own, which Markdown would show as they are.
+ */
+export function parseKeptPage(body: string): Root {
+  const tree = parseExomemMarkdown(body);
+  const readItem = (item: ListItem, before: string | null): string | null => {
+    const [first, ...rest] = item.children;
+    const start = first?.type === "paragraph" ? first.children[0] : undefined;
+    if (first?.type !== "paragraph" || start?.type !== "text") return null;
+    start.value = start.value.replace(RELATION, (word) => sentence(word.replaceAll("_", " ")));
+    const label = typeof item.checked === "boolean" ? null : LABEL.exec(start.value);
+    if (!label) return null;
+    start.value = start.value.slice(label[0].length);
+    const end = first.children.at(-1)!;
+    if (end.type === "text") end.value = withoutMarks(end.value, true);
+    const word = sentence(label[1].trim().replaceAll("_", " "));
+    const part = (name: string, children: unknown[], mark: object = {}) =>
+      ({
+        type: "paragraph",
+        data: { hName: name, hProperties: mark },
+        children,
+      }) as Paragraph;
+    item.data = { hProperties: { dataKept: "" } };
+    item.children = [
+      // A label like the one above it is read aloud, but not shown again.
+      part("b", [{ type: "text", value: word }], word === before ? { dataAgain: "" } : {}),
+      part("div", [...first.children, ...rest]),
+    ];
+    return word;
+  };
+  const read = (node: Root | RootContent) => {
+    if (node.type === "list" && !node.ordered) {
+      let before: string | null = null;
+      for (const item of node.children) before = readItem(item, before);
+    } else if (node.type === "heading") {
+      const end = node.children.at(-1);
+      if (end?.type === "text") end.value = withoutMarks(end.value, false);
+    } else if (node.type === "text") node.value = node.value.replace(PAGE_NAME, pageName);
+    if ("children" in node) node.children.forEach(read);
+  };
+  read(tree);
   return tree;
 }

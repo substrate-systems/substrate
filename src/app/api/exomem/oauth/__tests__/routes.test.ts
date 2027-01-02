@@ -412,6 +412,7 @@ before(() => {
       resolveExomemSession: async () => ({ id: "session-1" }),
       validatePublicAccessRequest: () => undefined,
       magicLinkChallengeFromRequest: () => "challenge",
+      cookieValue: () => null,
       mintSessionMaterial: () => ({
         sessionToken: SESSION_TOKEN,
         sessionDigest: digestSecret(SESSION_TOKEN),

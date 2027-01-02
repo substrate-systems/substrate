@@ -23,6 +23,7 @@ import {
 } from "../security";
 import { startSelfServeAtomic } from "../self-serve-admission";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
+import { testBrowser } from "./signing-in-browser";
 
 // The code in a new person's start or invitation email, against real PostgreSQL. The emails are
 // sent by the real outbox, so each test reads the code from the email text the person would read
@@ -44,8 +45,12 @@ const DATABASE_URL = process.env.EXOMEM_TEST_DATABASE_URL;
 const PUBLIC_BASE_URL = CLOUD_ENV.EXOMEM_PUBLIC_BASE_URL;
 
 /** A code try from a network address of its own, so one test's misses never fill another's budget. */
-type CodeTry = Omit<Parameters<typeof redeemSignInCode>[0], "network"> & { network?: string };
-const redeem = (input: CodeTry) => redeemSignInCode({ network: randomUUID(), ...input });
+type CodeTry = Omit<Parameters<typeof redeemSignInCode>[0], "network" | "browser"> & {
+  network?: string;
+  deviceCookie?: string | null;
+};
+const redeem = ({ deviceCookie = null, ...input }: CodeTry) =>
+  redeemSignInCode({ network: randomUUID(), browser: testBrowser({ deviceCookie }), ...input });
 
 function taggedSql(client: Pool | PoolClient): ExomemSql {
   return async (strings, ...values) => {
@@ -216,7 +221,11 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
 
   /** Admits an invitation with no app request, as the code route does for a window without one. */
   function admit(inviteDigest: Buffer) {
-    return admitInviteForBrowser({ inviteDigest, oauth: null, options: {} });
+    return admitInviteForBrowser({
+      inviteDigest,
+      oauth: null,
+      options: { browser: testBrowser() },
+    });
   }
 
   it("signs in the browser that asked, with the code of its start email, and spends the token", async () => {
@@ -237,6 +246,13 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
         .rowCount,
       1
     );
+    const { rows } = await pool.query(
+      `SELECT (SELECT count(*)::int FROM exomem_recorded_browsers WHERE tenant_id = $1) AS browsers,
+              (SELECT count(*)::int FROM exomem_email_outbox
+               WHERE tenant_id = $1 AND kind = 'new_browser_sign_in') AS emails`,
+      [admitted.tenantId]
+    );
+    assert.deepEqual(rows, [{ browsers: 1, emails: 0 }], "a new account knows its first browser");
     assert.equal(await admit(outcome.inviteDigest), null, "the token is spent with the code");
   });
 
@@ -555,7 +571,7 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
       const admitted = await admitInviteForBrowser({
         inviteDigest: outcome.inviteDigest,
         oauth: app.oauth,
-        options: { monthlyUpdateEmail: false },
+        options: { monthlyUpdateEmail: false, browser: testBrowser() },
       });
 
       assert.ok(admitted);
@@ -579,7 +595,7 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
       const admitted = await admitInviteForBrowser({
         inviteDigest: outcome.inviteDigest,
         oauth: app.oauth,
-        options: { monthlyUpdateEmail: false },
+        options: { monthlyUpdateEmail: false, browser: testBrowser() },
       });
 
       assert.ok(admitted);

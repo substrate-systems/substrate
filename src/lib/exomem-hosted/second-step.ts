@@ -12,6 +12,7 @@ import { executeExomemSql, SIGN_IN_PENDING_TTL_MS, withExomemTransaction, type E
 import { exomemErrors } from "./errors";
 import { emitAccessEvent } from "./http";
 import { EXOMEM_RATE_LIMITS, giveBackExomemRateLimit, takeExomemRateLimit } from "./rate-limit";
+import { recordBrowserSignIn, type SigningInBrowser } from "./recorded-browsers";
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
 import { knownSignInDevice } from "./sign-in-device";
 import { commitCounterRefusal, withPasskeyAssertion } from "./passkeys";
@@ -162,7 +163,8 @@ async function complete<Admitted extends { tenantId: string }>(
   pending: PendingRow,
   method: FactorMethod,
   check: (tx: ExomemSql) => Promise<void>,
-  admit: AdmitWithFactorCheck<Admitted>
+  admit: AdmitWithFactorCheck<Admitted>,
+  browser: SigningInBrowser
 ): Promise<SecondStepCompleted<Admitted>> {
   if (pending.invite_digest) {
     const admitted = await admit({
@@ -185,7 +187,9 @@ async function complete<Admitted extends { tenantId: string }>(
     const ownerUserId = await lockPendingTenant(tx, pending.tenant_id);
     await check(tx);
     await consumePending(tx, pending);
-    return insertSecondStepSession(tx, { tenantId: pending.tenant_id, ownerUserId, method, material });
+    const inserted = await insertSecondStepSession(tx, { tenantId: pending.tenant_id, ownerUserId, method, material });
+    await recordBrowserSignIn(tx, { tenantId: pending.tenant_id, browser });
+    return inserted;
   });
   return { kind: "session", tenantId: pending.tenant_id, session: { ...material, sessionId }, formNonce: pending.form_nonce };
 }
@@ -195,7 +199,8 @@ export async function completeSecondStepWithPasskey<Admitted extends { tenantId:
   pendingDigest: Buffer,
   response: AuthenticationResponseJSON,
   settings: SignInFactorSettings,
-  admit: AdmitWithFactorCheck<Admitted>
+  admit: AdmitWithFactorCheck<Admitted>,
+  browser: SigningInBrowser
 ): Promise<SecondStepCompleted<Admitted>> {
   const pending = await countPendingTry(pendingDigest);
   const assertion = {
@@ -211,7 +216,8 @@ export async function completeSecondStepWithPasskey<Admitted extends { tenantId:
       pending,
       "passkey",
       (tx) => withPasskeyAssertion(assertion, async () => undefined, { inTransaction: tx }),
-      admit
+      admit,
+      browser
     );
     emitAccessEvent({ event: "access.second_step.passed", outcome: "succeeded", tenantId: completed.tenantId, reason: "passkey" });
     return completed;
@@ -266,12 +272,12 @@ export async function takeOwnerCodeBudgets(input: {
 /** Completes the step with an authenticator-app code, drawing the code-miss budgets first. */
 export async function completeSecondStepWithApp<Admitted extends { tenantId: string }>(
   pendingDigest: Buffer,
-  input: { code: string; deviceCookie: string | null; network: string },
+  input: { code: string; browser: SigningInBrowser; network: string },
   ring: TotpSeedKeyRing,
   admit: AdmitWithFactorCheck<Admitted>
 ): Promise<SecondStepCompleted<Admitted>> {
   const pending = await countPendingTry(pendingDigest);
-  const giveBack = await takeOwnerCodeBudgets({ tenantId: pending.tenant_id, deviceCookie: input.deviceCookie, network: input.network });
+  const giveBack = await takeOwnerCodeBudgets({ tenantId: pending.tenant_id, deviceCookie: input.browser.deviceCookie, network: input.network });
   if (!giveBack) {
     // The pending sign-in still has tries left; the spent budget is a wait, not a new sign-in.
     emitAccessEvent({ event: "access.second_step.refused", outcome: "denied", tenantId: pending.tenant_id, stage: "budget" });
@@ -286,7 +292,8 @@ export async function completeSecondStepWithApp<Admitted extends { tenantId: str
         async (tx) => {
           if (!(await acceptAppCode(tx, { tenantId: pending.tenant_id, code: input.code, ring }))) throw new AppCodeMissed();
         },
-        admit
+        admit,
+        input.browser
       );
       return true;
     } catch (error) {

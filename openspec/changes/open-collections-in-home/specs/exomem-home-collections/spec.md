@@ -20,6 +20,16 @@ The memory server SHALL sort and filter all rows, and not only those on screen.
 - **WHEN** a person opens a collection with unknown field names
 - **THEN** the table shows a sensible name column and further columns by the types of the fields
 
+#### Scenario: A day stands beside a word
+
+- **WHEN** a table shows a column of days and a column of words next to it
+- **THEN** there is room between the two, and the day is shown whole on a phone and on a PC
+
+#### Scenario: A person types in the field that finds rows
+
+- **WHEN** a person types a part of a name and pauses, without pressing Enter
+- **THEN** the table shows the rows with that name, the field keeps the focus, and Back leaves the search in one step
+
 #### Scenario: The collection changes while a person reads it
 
 - **WHEN** the server refuses the continuation of an older state

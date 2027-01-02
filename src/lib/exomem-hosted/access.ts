@@ -30,6 +30,7 @@ import {
   normalizedEmailRateLimitKey,
   takeExomemRateLimit,
 } from "./rate-limit";
+import { recordBrowserSignIn, type SigningInBrowser } from "./recorded-browsers";
 import {
   selfServeAdmissionMode,
   startSelfServeAtomic,
@@ -439,8 +440,7 @@ export async function redeemSignInCode(
     browserChallenge: string;
     /** The caller's network address as a rate-limit key (`clientNetworkKey`). */
     network: string;
-    /** The browser's device cookie (`sign-in-device.ts`), when it sent one. */
-    deviceCookie?: string | null;
+    browser: SigningInBrowser;
     /** The app request's form nonce, which a second step carries. */
     formNonce?: string | null;
     /** What the redeem records for the account, from the window that redeems. */
@@ -469,7 +469,7 @@ export async function redeemSignInCode(
   if (!account && !person) return { ok: false, stage: "no_live_link" };
   // Each budget pairs a rule with its key. A known browser with room spends only its own budget,
   // so a stranger's misses cannot lock it out; once it is spent, it counts as unknown.
-  const device = account ? knownSignInDevice(input.deviceCookie ?? null, account.tenantId) : null;
+  const device = account ? knownSignInDevice(input.browser.deviceCookie, account.tenantId) : null;
   const deviceBudget: [CodeFailureRule, string] | null = device
     ? [EXOMEM_RATE_LIMITS.signInCodeFailureDevice, device]
     : null;
@@ -554,6 +554,7 @@ export async function redeemSignInCode(
     formNonce: input.formNonce ?? null,
     recoverySessionDigest: recovery.sessionDigest,
     recoveryCsrfDigest: recovery.csrfDigest,
+    recordBrowser: (tx, signIn) => recordBrowserSignIn(tx, { ...signIn, browser: input.browser }),
   });
   // The token was used, replaced or expired between the count and the redeem.
   if (!row) return { ok: false, stage: "link_gone" };

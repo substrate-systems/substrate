@@ -54,6 +54,7 @@ import {
   renderExomemInvitationUsedEmail,
 } from "@/lib/email-templates/exomem-invites";
 import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
+import { renderExomemNewBrowserEmail } from "@/lib/email-templates/exomem-new-browser";
 import { EXOMEM_SENDER } from "@/lib/exomem-hosted/mail-sender";
 import {
   isSignInFactorNoticeChange,
@@ -82,7 +83,12 @@ import { appsDisconnectedByRecovery, type DisconnectedApps } from "./recovery-di
 import { exomemPaddleDunningDays, loadExomemAccountView } from "./account-view";
 import { cloudCancelledKeptUntil } from "./cloud-lifecycle";
 import { cloudExportsEnabled } from "./cloud-exports";
-import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
+import {
+  executeExomemSql,
+  readOwnerFactorState,
+  withExomemTransaction,
+  type ExomemSql,
+} from "./db";
 import { FIRST_PAYMENT_SOURCE_STATES } from "./entitlements";
 import { deletionReminderAt, enqueueReadyEmails } from "./lifecycle-emails";
 import { displayNameClaimedByApp } from "./client-platforms";
@@ -833,6 +839,25 @@ function readSignInFactorNoticePayload(
     return null;
   }
   return { version: 1, tenantId, change, occurredAt, factorName, firstFactor };
+}
+
+type NewBrowserSignInPayload = {
+  version: 1;
+  tenantId: string;
+  /** The name that `browserName` gave the browser, or null. */
+  browser: string | null;
+  at: string;
+  /** True for the one email that waits while the limit holds. */
+  further: boolean;
+};
+
+function readNewBrowserSignInPayload(
+  value: Record<string, unknown>
+): NewBrowserSignInPayload | null {
+  const { browser, ...rest } = value;
+  if (browser !== null && typeof browser !== "string") return null;
+  const fields = readShape(rest, { tenantId: "uuid", at: "instant", further: "boolean" });
+  return fields && { ...fields, browser };
 }
 
 /** The owner of a live account that is no reviewer's, as the factor emails address it. */
@@ -1661,6 +1686,31 @@ const EXOMEM_EMAILS = {
             }
           : null,
         occurredAt: new Date(payload.occurredAt),
+        homeUrl: exomemHomeUrl(publicBaseUrl),
+        timeZone,
+        scheme: emailScheme,
+        themeChoice,
+      }),
+  }),
+  /**
+   * A sign-in from a browser that the account has no record of, queued in the sign-in's transaction
+   * (`recorded-browsers.ts`). It goes to the address of that moment, so a stranger who changes the
+   * address cannot move the warning, and only while the account lives.
+   */
+  new_browser_sign_in: defineEmail({
+    readPayload: readNewBrowserSignInPayload,
+    stillHolds: async (tx, payload): Promise<{ hasFactor: boolean } | null> => {
+      if (!(await liveOwnerOf(tx, payload.tenantId))) return null;
+      // Read at send time: a factor that the stranger added after the sign-in counts too.
+      const factors = await readOwnerFactorState(tx, payload.tenantId);
+      return { hasFactor: factors?.hasFactor === true };
+    },
+    render: ({ payload, context, emailScheme, themeChoice, timeZone, publicBaseUrl }) =>
+      renderExomemNewBrowserEmail({
+        browser: payload.browser,
+        at: new Date(payload.at),
+        further: payload.further,
+        hasFactor: context.hasFactor,
         homeUrl: exomemHomeUrl(publicBaseUrl),
         timeZone,
         scheme: emailScheme,

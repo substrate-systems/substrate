@@ -10,6 +10,7 @@ import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
 import { readOwnerFactorState, type ExomemSql } from "./db";
 import { enqueueExomemEmail } from "./email-outbox";
 import { exomemErrors } from "./errors";
+import { recordBrowserSignIn, type SigningInBrowser } from "./recorded-browsers";
 import type { SessionMaterial } from "./sessions";
 import type { SignInFactorNoticeChange } from "@/lib/email-templates/exomem-sign-in-factors";
 
@@ -28,7 +29,13 @@ export const MAX_ACTIVE_PASSKEYS = 10;
 /** An owner session or a recovery session, as resolved from its cookie. */
 export type FactorActor =
   | { kind: "owner"; sessionId: string; tenantId: string; userId: string; reviewer: boolean }
-  | { kind: "recovery"; recoverySessionId: string; tenantId: string };
+  | {
+      kind: "recovery";
+      recoverySessionId: string;
+      tenantId: string;
+      /** Its first factor signs the owner in on this browser. */
+      browser: SigningInBrowser;
+    };
 
 /** Thrown inside a sign-in path when the account holds a factor: the caller opens the second step. */
 export class SecondStepRequired extends Error {
@@ -337,14 +344,14 @@ export async function recordFactorCheck(tx: ExomemSql, sessionId: string, method
 }
 
 /**
- * Ends the account's owner sessions except `sessionId`, and every approved app authorization that no app has
- * exchanged yet. Connected apps keep their grants and tokens. The caller holds the tenant row, which
- * a consent and a code exchange take first and then read the session or the code again, so either
- * one finishes before this change or sees it.
+ * Ends the account's owner sessions except `sessionId` (null ends all of them), and every approved
+ * app authorization that no app has exchanged yet. Connected apps keep their grants and tokens. The
+ * caller holds the tenant row, which a consent and a code exchange take first and then read the
+ * session or the code again, so either one finishes before this change or sees it.
  */
-async function keepOnlySession(tx: ExomemSql, tenantId: string, sessionId: string | null): Promise<void> {
+export async function keepOnlySession(tx: ExomemSql, tenantId: string, sessionId: string | null): Promise<void> {
   await tx`
-    /* exomem:first-factor-end-other-sessions */
+    /* exomem:end-other-sessions */
     UPDATE exomem_sessions SET revoked_at = now()
     WHERE tenant_id = ${tenantId}::uuid AND revoked_at IS NULL
       AND id IS DISTINCT FROM ${sessionId}::uuid
@@ -352,7 +359,7 @@ async function keepOnlySession(tx: ExomemSql, tenantId: string, sessionId: strin
   // Expired codes too: an exchange that waits for the tenant row compares the expiry with the time it
   // began.
   await tx`
-    /* exomem:first-factor-end-other-authorizations */
+    /* exomem:end-other-authorizations */
     UPDATE exomem_oauth_authorization_codes AS code SET consumed_at = now()
     FROM exomem_oauth_grants AS oauth_grant
     WHERE oauth_grant.id = code.grant_id AND oauth_grant.tenant_id = ${tenantId}::uuid
@@ -407,6 +414,7 @@ export async function afterFactorAdded(
     )
     RETURNING id
   `;
+  await recordBrowserSignIn(tx, { tenantId: account.tenantId, browser: actor.browser });
   return { ownerSessionId: inserted.rows[0]!.id as string };
 }
 

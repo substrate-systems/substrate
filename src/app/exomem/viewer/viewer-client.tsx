@@ -438,7 +438,6 @@ export default function ViewerClient() {
         );
         setPreview({ note: result.value, lost: false });
         setReader({ ref, note: result.value, lost: false });
-        requestAnimationFrame(() => readerHeading.current?.focus());
       } catch (error) {
         if (request !== noteRequest.current || issued !== generation.current) return;
         if (accountChanged(error)) signedOut();
@@ -447,6 +446,11 @@ export default function ViewerClient() {
     },
     [map, signedOut]
   );
+  // Once the title is drawn: a frame after the answer can come before that.
+  const opened = reader?.note;
+  useEffect(() => {
+    if (opened) readerHeading.current?.focus();
+  }, [opened]);
   const openNote = useCallback(
     (ref: string) => {
       void readNote(ref);

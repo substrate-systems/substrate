@@ -36,9 +36,10 @@ import {
 } from "@/lib/exomem-hosted/sessions";
 import { clientAddressKey } from "@/lib/exomem-hosted/rate-limit";
 import {
-  applySignInDeviceCookie,
-  signInDeviceCookieFromRequest,
-} from "@/lib/exomem-hosted/sign-in-device";
+  applyRecordedBrowserCookie,
+  signingInBrowser,
+} from "@/lib/exomem-hosted/recorded-browsers";
+import { applySignInDeviceCookie } from "@/lib/exomem-hosted/sign-in-device";
 import { pendingSignInReturn } from "@/lib/exomem-hosted/sign-in-return-cookie";
 import { normalizeTimeZone } from "@/lib/exomem-hosted/time-zone";
 
@@ -100,7 +101,7 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
       code,
       browserChallenge,
       network: clientNetworkKey(address),
-      deviceCookie: signInDeviceCookieFromRequest(request),
+      browser: signingInBrowser(request),
       formNonce: formNonce ?? null,
       timeZone,
       emailScheme,
@@ -135,7 +136,13 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
           inviteDigest: outcome.inviteDigest,
           oauth: live,
           // The code path has no switch for the monthly update email, so it starts off.
-          options: { timeZone, emailScheme, themeChoice, monthlyUpdateEmail: false },
+          options: {
+            timeZone,
+            emailScheme,
+            themeChoice,
+            monthlyUpdateEmail: false,
+            browser: signingInBrowser(request),
+          },
         });
       } catch (error) {
         // An existing owner with a factor: the invitation waits, unused, for the second step.
@@ -162,6 +169,7 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
     );
     signInReturn.clear(response);
     await applySessionCookies(response, session, request);
+    applyRecordedBrowserCookie(response, request);
     // The challenge belongs to a link that is now used. A refusal keeps it, so the person can try again.
     clearMagicLinkChallengeCookie(response, request);
     // This browser is now known to the account: its later wrong codes spend only its own budget.

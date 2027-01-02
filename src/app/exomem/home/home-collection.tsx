@@ -67,18 +67,21 @@ export function NameFind({
   const asked = held && "value" in held ? String(held.value) : "";
   return (
     <Find
-      key={asked}
       label={`Find by ${fieldWord(field.name).toLowerCase()}`}
       asked={asked}
+      paused
       onFind={(phrase) =>
-        show({
-          filters: [
-            ...view.filters.filter((filter) => !ours(filter)),
-            ...(phrase
-              ? [{ field: field.name, op: "icontains" as const, value: phrase.slice(0, LONGEST) }]
-              : []),
-          ],
-        })
+        show(
+          {
+            filters: [
+              ...view.filters.filter((filter) => !ours(filter)),
+              ...(phrase
+                ? [{ field: field.name, op: "icontains" as const, value: phrase.slice(0, LONGEST) }]
+                : []),
+            ],
+          },
+          Boolean(asked && phrase)
+        )
       }
     />
   );

@@ -434,6 +434,13 @@
 .article p {
   margin: 0;
 }
+.article [data-kept] > b {
+  margin-right: 8px;
+  font-weight: 500;
+}
+.article [data-kept] > div {
+  display: inline;
+}
 .article a,
 .article button {
   color: var(--exo-amber-text);

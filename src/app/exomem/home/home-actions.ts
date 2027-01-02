@@ -12,11 +12,12 @@ import {
   requestDeletion,
   setAppContext,
   SignedOutError,
+  signOutEverywhere,
   writeLevel,
 } from "./home-api";
 import type { DeleteStep } from "./home-dialogs";
 import type { BillingControl, useHomeReads } from "./home-reads";
-import { deletionLinkMinutes, levelRefusalText, whatsNewView } from "./home-view";
+import { deletionLinkMinutes, leftoversOf, levelRefusalText, whatsNewView } from "./home-view";
 
 /**
  * What the owner starts from any page of Home. It lives over the pages, so a change of page
@@ -24,6 +25,7 @@ import { deletionLinkMinutes, levelRefusalText, whatsNewView } from "./home-view
  */
 export function useHomeActions(reads: ReturnType<typeof useHomeReads>, goToSignIn: () => void) {
   const {
+    apps,
     clock,
     isCurrent,
     setApps,
@@ -94,11 +96,25 @@ export function useHomeActions(reads: ReturnType<typeof useHomeReads>, goToSignI
       const result = await disconnectApp(app.id);
       if (result === "failed") return false;
       setDisconnected((current) => new Set(current).add(app.id));
+      // Nothing was signed in there, so nobody waits for these. One that fails shows up in the list
+      // and can be disconnected.
+      void Promise.allSettled(leftoversOf(app, apps ?? []).map(({ id }) => disconnectApp(id)));
       return true;
     } catch (error) {
       if (error instanceof SignedOutError) goToSignIn();
       return false;
     }
+  }
+
+  /** True when Home leaves for the sign-in page: after the sign-out, or when this session ended. */
+  async function onSignOutEverywhere(): Promise<boolean> {
+    try {
+      if (!(await signOutEverywhere())) return false;
+    } catch (error) {
+      if (!(error instanceof SignedOutError)) return false;
+    }
+    goToSignIn();
+    return true;
   }
 
   async function onContext(app: HomeApp, context: LevelContext): Promise<boolean> {
@@ -167,6 +183,7 @@ export function useHomeActions(reads: ReturnType<typeof useHomeReads>, goToSignI
     onLevel,
     onContext,
     onDisconnect,
+    onSignOutEverywhere,
     billingBusy,
     onBilling,
     deletion: {

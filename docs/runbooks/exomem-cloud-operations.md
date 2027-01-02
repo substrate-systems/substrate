@@ -1223,8 +1223,9 @@ each day and the address's start budget each hour. That holds out every
 browser without a valid device cookie for the account: one that never signed
 in, such as a new phone or a newly added assistant's sign-in window, one that
 signed out or signed in to another account since, and one last signed in more
-than 400 days ago. Each of the stranger's requests emails the owner a code the
-owner did not ask for. Nothing automatic can tell the owner from the stranger, so the
+than 400 days ago. "Sign out everywhere" keeps that cookie in the browser that
+asks, so the owner can sign in there again. Each of the stranger's requests
+emails the owner a code the owner did not ask for. Nothing automatic can tell the owner from the stranger, so the
 person asks for the unlock. After codes from two of their emails were refused,
 the code step links them to support.
 
@@ -1447,6 +1448,60 @@ The #414 release changes the email of an account without a factor with the
 session alone. Later builds ask such an account for a code from its current
 address first.
 
+### Sign-ins from a new browser
+
+Each owner sign-in looks for the browser among the account's recorded browsers
+(`recorded-browsers.ts`, table `exomem_recorded_browsers`). A browser that is
+not among them is recorded, and the owner gets the email `new_browser_sign_in`.
+The OpenSpec change `email-owner-on-new-browser` holds the design.
+
+- An account gets at most three of these emails in 24 hours at one address. The
+  next new browser queues one further email, due when the limit allows it. It
+  speaks for every other new browser until then.
+- An error in this check never stops a sign-in. It logs
+  `access.recorded_browser.failed`, and the browser's next sign-in tries again.
+  The event's `reason` is PostgreSQL's SQLSTATE or the name of another error.
+- "Sign out everywhere" in Home's settings ends every owner session, every app
+  approval and emailed code not yet used, second steps in progress and a pending
+  change of the address. Connected apps stay. It forgets every other recorded
+  browser and gives the asking one a new token. An email that waits for the
+  limit still goes out.
+- A person who reports such a sign-in as not theirs follows the email's steps in
+  their order: mailbox, "Sign out everywhere", then apps. If they cannot sign in
+  any more, read the account's sign-in reset and address-change emails first.
+
+The daily production proof signs in with a new browser and waits up to five
+minutes for this email. When only that case fails, look for the event above, then
+at the email delivery job. After three runs in 24 hours the limit holds the email
+back, so the proof skips the case.
+
+To see what one account got, without the browser or the address:
+
+```sql
+SELECT state, due_at, updated_at
+FROM exomem_email_outbox
+WHERE tenant_id = $1 AND kind = 'new_browser_sign_in'
+ORDER BY due_at DESC;
+```
+
+Migration 0130 runs before the code. To roll back, deploy the version before:
+sign-ins work as before, and the rows and cookies stay unused. That version
+fails an email of this kind that is still queued.
+
+If that version stays, empty the table. It neither deletes the rows with an
+account nor removes them after 400 days, and the privacy page promises both:
+
+```sql
+DELETE FROM exomem_recorded_browsers;
+```
+
+When the release comes back after that, a browser sends one email at its next
+sign-in, unless it still holds a sign-in device cookie from before migration 0130.
+
+Until 400 days after the release, a browser that signed in before it proves that
+with its sign-in device cookie and is recorded without an email. After that,
+remove the rule and the column `exomem_tenants.device_cookie_counts_until`.
+
 ### Historical invitation cutover
 
 The retired self-serve route returns `410`. The one-time revocation of its
@@ -1553,7 +1608,7 @@ Threat model:
 - `TEST_INBOX_TOKEN` is the bigger secret. With it alone, a person can read every code that the
   test address receives, ask for a code in their own browser and sign in to the test tenant.
   Keep the test tenant free of data. Each run opens one session and ends it by signing out, and
-  spends two code failures; it stores nothing in the tenant.
+  spends two code failures. It stores nothing in the tenant except the record of its new browser.
 - `SIGN_IN_PROOF_SECRET` alone lets a caller send start requests for the test addresses without
   the bot check, within the per-address limits. The mail goes only to the test inbox.
 - The workflow passes each secret only to the step that checks for it and the step that runs the

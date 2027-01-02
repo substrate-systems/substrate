@@ -50,6 +50,21 @@ export function emailDateTime(at: Date, timeZone: EmailTimeZone): string {
 }
 
 /**
+ * "14 October, 09:20 (GMT+3)", or "(UTC)" when the zone is unknown. For a time the reader compares
+ * with what they did themselves, who may be in another zone by now.
+ */
+export function emailDateTimeWithOffset(at: Date, timeZone: EmailTimeZone): string {
+  const offset = new Intl.DateTimeFormat("en-GB", {
+    timeZone: zoneOf(timeZone),
+    timeZoneName: "shortOffset",
+  })
+    .formatToParts(at)
+    .find((part) => part.type === "timeZoneName")?.value;
+  const shown = timeZone && offset ? offset : "UTC";
+  return `${date(at, timeZone, "long")}, ${clock(at, timeZone)} (${shown})`;
+}
+
+/**
  * "14 Oct, 09:20", unlabelled: the approved place-opened copy (2026-10-12)
  * labels it itself, "(your time)" or "UTC".
  */

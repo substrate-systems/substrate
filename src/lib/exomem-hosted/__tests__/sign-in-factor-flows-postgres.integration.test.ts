@@ -44,6 +44,7 @@ import {
   issueOAuthTokensFromCodeAtomic,
 } from "../oauth-store";
 import { SIGN_IN_RESET_BLOCK_MS } from "../../exomem/access-limits";
+import { recordBrowserSignIn, type SigningInBrowser } from "../recorded-browsers";
 import { recoverWithCode, recoveryChallenge } from "../recovery";
 import {
   acknowledgeRecovery,
@@ -65,6 +66,7 @@ import {
   tokenDigest,
 } from "../security";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "../rate-limit";
+import { mintSignInDeviceCookie } from "../sign-in-device";
 import { resolveFactorActor } from "../sign-in-factor-cookies";
 import type { SignInFactorSettings } from "../sign-in-factor-settings";
 import {
@@ -83,6 +85,7 @@ import * as keysSide from "../sign-in-factors";
 import { unlockSignInCodes } from "../sign-in-unlock";
 import { mailboxProvenSession } from "./sign-in-factor-fixtures";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
+import { testBrowser } from "./signing-in-browser";
 
 // The enrolment, mailbox-proof, second-step and recovery flows of decisions 5 to 8 and 13 against
 // real PostgreSQL, through the library calls that the routes make, with a software authenticator
@@ -352,7 +355,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
   }
 
   /** A delivered sign-in email for the owner, redeemed with its code in the window that asked. */
-  async function redeemEmailedCode(): Promise<{
+  async function redeemEmailedCode(browser = testBrowser()): Promise<{
     code: string;
     outcome: Awaited<ReturnType<typeof redeemSignInCode>>;
   }> {
@@ -380,7 +383,12 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
     const code = signInCodeForTokenDigest(digest);
     return {
       code,
-      outcome: await redeemSignInCode({ code, browserChallenge: challenge, network: randomUUID() }),
+      outcome: await redeemSignInCode({
+        code,
+        browserChallenge: challenge,
+        network: randomUUID(),
+        browser,
+      }),
     };
   }
 
@@ -864,7 +872,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         [first, second].map((pending) =>
           completeSecondStepWithApp(
             pending,
-            { code: later, deviceCookie: null, network: "203.0.113.9" },
+            { code: later, browser: testBrowser(), network: "203.0.113.9" },
             RING,
             async () => null
           )
@@ -875,7 +883,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       await assert.rejects(
         completeSecondStepWithApp(
           older,
-          { code: appCode(secretText), deviceCookie: null, network: "203.0.113.9" },
+          { code: appCode(secretText), browser: testBrowser(), network: "203.0.113.9" },
           RING,
           async () => null
         ),
@@ -898,7 +906,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       });
       const completed = await completeSecondStepWithApp(
         await openPending(),
-        { code: appCode(secretText, 1), deviceCookie: null, network: "203.0.113.9" },
+        { code: appCode(secretText, 1), browser: testBrowser(), network: "203.0.113.9" },
         RING,
         async () => null
       );
@@ -925,8 +933,8 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         await passkeyAuthenticationOptions({ purpose: "sign_in" }, SETTINGS_ON)
       );
       const races = await Promise.allSettled([
-        signInWithPasskey(response, SETTINGS_ON),
-        signInWithPasskey(response, SETTINGS_ON),
+        signInWithPasskey(response, SETTINGS_ON, testBrowser()),
+        signInWithPasskey(response, SETTINGS_ON, testBrowser()),
       ]);
       assert.deepEqual(races.map((outcome) => outcome.status).sort(), ["fulfilled", "rejected"]);
 
@@ -935,7 +943,9 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         const backwards = passkey.assert(
           await passkeyAuthenticationOptions({ purpose: "sign_in" }, SETTINGS_ON)
         );
-        await assert.rejects(signInWithPasskey(backwards, SETTINGS_ON), { code: "FACTOR_REFUSED" });
+        await assert.rejects(signInWithPasskey(backwards, SETTINGS_ON, testBrowser()), {
+          code: "FACTOR_REFUSED",
+        });
       }
       assert.equal(
         await count(
@@ -972,7 +982,8 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
           )
         ),
         SETTINGS_ON,
-        async () => null
+        async () => null,
+        testBrowser()
       );
       assert.equal(completed.kind, "session");
 
@@ -989,7 +1000,13 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         "SELECT count(*)::int AS n FROM exomem_sign_in_used_challenges"
       );
       await assert.rejects(
-        completeSecondStepWithPasskey(backwardsDigest, backwards, SETTINGS_ON, async () => null),
+        completeSecondStepWithPasskey(
+          backwardsDigest,
+          backwards,
+          SETTINGS_ON,
+          async () => null,
+          testBrowser()
+        ),
         { code: "FACTOR_REFUSED" }
       );
       assert.equal(
@@ -1037,7 +1054,9 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       const alone = passkey.assert(
         await passkeyAuthenticationOptions({ purpose: "sign_in" }, SETTINGS_ON)
       );
-      await assert.rejects(signInWithPasskey(alone, SETTINGS_ON), { code: "FACTOR_REFUSED" });
+      await assert.rejects(signInWithPasskey(alone, SETTINGS_ON, testBrowser()), {
+        code: "FACTOR_REFUSED",
+      });
 
       const pendingDigest = await openPending();
       const { pendingId } = await findPendingSignIn(pendingDigest);
@@ -1052,7 +1071,8 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         pendingDigest,
         response,
         SETTINGS_OFF,
-        async () => null
+        async () => null,
+        testBrowser()
       );
       assert.equal(completed.kind, "session");
 
@@ -1075,7 +1095,13 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       );
       assert.deepEqual(row.rows[0], { name: "Work laptop", revoked: true, revoked_cause: "owner" });
       await assert.rejects(
-        completeSecondStepWithPasskey(removedPending, removed, SETTINGS_ON, async () => null),
+        completeSecondStepWithPasskey(
+          removedPending,
+          removed,
+          SETTINGS_ON,
+          async () => null,
+          testBrowser()
+        ),
         { code: "PASSKEY_UNKNOWN" }
       );
     });
@@ -1133,7 +1159,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         admitInviteForBrowser({
           inviteDigest,
           oauth: null,
-          options: { monthlyUpdateEmail: false },
+          options: { monthlyUpdateEmail: false, browser: testBrowser() },
         }),
         (error) => error instanceof SecondStepRequired
       );
@@ -1148,7 +1174,11 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         admitInviteForBrowser({
           inviteDigest: input.inviteDigest,
           oauth: null,
-          options: { monthlyUpdateEmail: false, ownerFactorCheck: input.ownerFactorCheck },
+          options: {
+            monthlyUpdateEmail: false,
+            browser: testBrowser(),
+            ownerFactorCheck: input.ownerFactorCheck,
+          },
         });
       const unused =
         "SELECT count(*)::int AS n FROM exomem_invites WHERE token_digest = $1 AND consumed_at IS NULL";
@@ -1156,7 +1186,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       await assert.rejects(
         completeSecondStepWithApp(
           pendingDigest,
-          { code: "000000", deviceCookie: null, network: "203.0.113.9" },
+          { code: "000000", browser: testBrowser(), network: "203.0.113.9" },
           RING,
           admit
         ),
@@ -1166,7 +1196,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
 
       const completed = await completeSecondStepWithApp(
         pendingDigest,
-        { code: appCode(secretText, 1), deviceCookie: null, network: "203.0.113.9" },
+        { code: appCode(secretText, 1), browser: testBrowser(), network: "203.0.113.9" },
         RING,
         admit
       );
@@ -1193,7 +1223,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         await assert.rejects(
           completeSecondStepWithApp(
             await openPending(),
-            { code: "000000", deviceCookie: null, network },
+            { code: "000000", browser: testBrowser(), network },
             RING,
             async () => null
           ),
@@ -1205,7 +1235,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       await assert.rejects(
         completeSecondStepWithApp(
           await openPending(),
-          { code: appCode(secretText, 1), deviceCookie: null, network },
+          { code: appCode(secretText, 1), browser: testBrowser(), network },
           RING,
           async () => null
         ),
@@ -1231,7 +1261,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
 
       const completed = await completeSecondStepWithApp(
         await openPending(),
-        { code: appCode(secretText, 1), deviceCookie: null, network },
+        { code: appCode(secretText, 1), browser: testBrowser(), network },
         RING,
         async () => null
       );
@@ -1270,7 +1300,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
             signature: recovery.sign(TENANT, Buffer.from(challenge.challenge, "hex")),
           },
         ],
-        deviceCookie: null,
+        browser: testBrowser(),
         network: "203.0.113.9",
       });
     }
@@ -1280,7 +1310,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       await assert.rejects(
         recoverWithCode(await openPending(), {
           signatures: [{ codeKeyId: randomUUID(), signature: randomBytes(64) }],
-          deviceCookie: null,
+          browser: testBrowser(),
           network: "203.0.113.9",
         }),
         { code: "FACTOR_REFUSED" }
@@ -1312,6 +1342,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         kind: "recovery",
         recoverySessionId: recovered.recovery.recoverySessionId,
         tenantId: TENANT,
+        browser: testBrowser(),
       };
       const { ownerSession: finished } = await addApp(actor, null, SETTINGS_OFF);
       assert.ok(finished, "the completing enrolment returns the new owner session");
@@ -1381,7 +1412,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
             { codeKeyId: byVersion.get(1)!, signature: wrongForRecovery },
             { codeKeyId: byVersion.get(2)!, signature: recovery.sign(TENANT, message) },
           ],
-          deviceCookie: null,
+          browser: testBrowser(),
           network: "203.0.113.9",
         }),
         { code: "FACTOR_REFUSED" }
@@ -1397,7 +1428,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
           { codeKeyId: byVersion.get(1)!, signature: wrongForRecovery },
           { codeKeyId: byVersion.get(2)!, signature: contact.sign(TENANT, message) },
         ],
-        deviceCookie: null,
+        browser: testBrowser(),
         network: "203.0.113.9",
       });
       assert.notEqual(
@@ -1417,6 +1448,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         kind: "recovery",
         recoverySessionId: recovered.recovery.recoverySessionId,
         tenantId: TENANT,
+        browser: testBrowser(),
       };
       const during = (await readSecurityCard(actor)).card;
       assert.equal(during.recovery, null, "the recovery view shows no list before the new factor");
@@ -1506,7 +1538,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       const racing = await Promise.allSettled([
         completeSecondStepWithApp(
           signIn,
-          { code: appCode(appSecret, 1), deviceCookie: null, network: "203.0.113.9" },
+          { code: appCode(appSecret, 1), browser: testBrowser(), network: "203.0.113.9" },
           RING,
           async () => null
         ),
@@ -1548,6 +1580,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         kind: "recovery",
         recoverySessionId: emailedOnly.rows[0]!.id,
         tenantId: TENANT,
+        browser: testBrowser(),
       };
       await assert.rejects(addApp(actor, null), { code: "FACTOR_CHECK_REQUIRED" });
 
@@ -1557,7 +1590,15 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         [TENANT, randomBytes(32), randomBytes(32)]
       );
       await assert.rejects(
-        addApp({ kind: "recovery", recoverySessionId: stale.rows[0]!.id, tenantId: TENANT }, null),
+        addApp(
+          {
+            kind: "recovery",
+            recoverySessionId: stale.rows[0]!.id,
+            tenantId: TENANT,
+            browser: testBrowser(),
+          },
+          null
+        ),
         { code: "MAILBOX_PROOF_REQUIRED" }
       );
       assert.notEqual(
@@ -1583,11 +1624,13 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         kind: "recovery",
         recoverySessionId: first.recovery.recoverySessionId,
         tenantId: TENANT,
+        browser: testBrowser(),
       };
       const passkeyActor: FactorActor = {
         kind: "recovery",
         recoverySessionId: second.rows[0]!.id,
         tenantId: TENANT,
+        browser: testBrowser(),
       };
       const enrolled = await enrolAuthenticatorApp(appActor, SETTINGS_ON, RING);
       const passkey = new SoftwarePasskey();
@@ -1676,6 +1719,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
           kind: "recovery",
           recoverySessionId: recovered.recovery.recoverySessionId,
           tenantId: TENANT,
+          browser: testBrowser(),
         },
         null,
         SETTINGS_OFF
@@ -1762,7 +1806,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         );
         const recovering = recoverWithCode(pending, {
           signatures: [{ codeKeyId: challenge.codeKeys[0]!.id, signature }],
-          deviceCookie: null,
+          browser: testBrowser(),
           network: "203.0.113.9",
         });
         await someoneWaits();
@@ -1786,6 +1830,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
           kind: "recovery",
           recoverySessionId: recovered.recovery.recoverySessionId,
           tenantId: TENANT,
+          browser: testBrowser(),
         },
         null,
         SETTINGS_OFF
@@ -1810,7 +1855,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
             admitInviteForBrowser({
               inviteDigest: await ownerInvitation(),
               oauth: null,
-              options: { monthlyUpdateEmail: false },
+              options: { monthlyUpdateEmail: false, browser: testBrowser() },
             }),
             (error) => error instanceof SecondStepRequired
           );
@@ -1823,7 +1868,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
             admitInviteForBrowser({
               inviteDigest: await ownerInvitation(),
               oauth: null,
-              options: { monthlyUpdateEmail: false },
+              options: { monthlyUpdateEmail: false, browser: testBrowser() },
             }),
             { code: "RECOVERY_UNFINISHED" }
           );
@@ -1898,7 +1943,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       const stepCode = appCode(enrolled.secretText, 1);
       await completeSecondStepWithApp(
         tokenDigest(outcome.pendingSecret)!,
-        { code: stepCode, deviceCookie: null, network: "203.0.113.9" },
+        { code: stepCode, browser: testBrowser(), network: "203.0.113.9" },
         RING,
         async () => null
       );
@@ -1907,6 +1952,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         kind: "recovery",
         recoverySessionId: recovered.recovery.recoverySessionId,
         tenantId: TENANT,
+        browser: testBrowser(),
       };
       const again = await enrolAuthenticatorApp(actor, SETTINGS_OFF, RING);
       const againCode = appCode(again.secretText);
@@ -1931,10 +1977,16 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         enrolled.secretText,
         again.secretText,
       ];
-      // Timestamps are left out: their microseconds could spell a six-digit code by chance.
-      const columns = await pool.query<{ table_name: string; column_name: string }>(
-        `SELECT table_name, column_name FROM information_schema.columns
-         WHERE table_schema = current_schema() AND data_type NOT LIKE 'timestamp%'
+      // Timestamps and random ids are left out: their digits could spell a six-digit code by chance.
+      // So could the hex text of random bytes: a bytea column is searched for the code's own bytes.
+      const columns = await pool.query<{
+        table_name: string;
+        column_name: string;
+        data_type: string;
+      }>(
+        `SELECT table_name, column_name, data_type FROM information_schema.columns
+         WHERE table_schema = current_schema()
+           AND data_type NOT LIKE 'timestamp%' AND data_type <> 'uuid'
            AND table_name = ANY($1::text[])`,
         [
           [
@@ -1954,14 +2006,199 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       );
       assert.ok(columns.rows.length > 50);
       const holders: string[] = [];
-      for (const { table_name, column_name } of columns.rows) {
+      for (const { table_name, column_name, data_type } of columns.rows) {
+        const held =
+          data_type === "bytea"
+            ? `position(convert_to(secret.plaintext, 'UTF8') IN "${column_name}") > 0`
+            : `"${column_name}"::text LIKE '%' || secret.plaintext || '%'`;
         const found = await pool.query<{ n: number }>(
-          `SELECT count(*)::int AS n FROM "${table_name}" WHERE "${column_name}"::text LIKE ANY ($1::text[])`,
-          [plaintexts.map((text) => `%${text}%`)]
+          `SELECT count(*)::int AS n FROM "${table_name}"
+           WHERE EXISTS (SELECT 1 FROM unnest($1::text[]) AS secret(plaintext) WHERE ${held})`,
+          [plaintexts]
         );
         if (found.rows[0]!.n > 0) holders.push(`${table_name}.${column_name}`);
       }
       assert.deepEqual(holders, []);
+    });
+  });
+
+  describe("the browser at each way in (email-owner-on-new-browser)", () => {
+    const RESET_ON: SignInFactorSettings = { ...SETTINGS_ON, resetOn: true };
+
+    /** How many new-browser emails the account has, and how many recorded browsers. */
+    const told = async () => ({
+      emails: await count(
+        "SELECT count(*)::int AS n FROM exomem_email_outbox WHERE kind = 'new_browser_sign_in'"
+      ),
+      browsers: await count("SELECT count(*)::int AS n FROM exomem_recorded_browsers"),
+    });
+
+    /** A browser that the account knows from before, recorded in silence. */
+    async function recordedBrowser() {
+      const browser = testBrowser();
+      await interactiveTransaction((tx) =>
+        recordBrowserSignIn(tx, { tenantId: TENANT, browser, opensAccount: true })
+      );
+      return browser;
+    }
+
+    /** An account with a passkey, an authenticator app and a recovery code. */
+    async function accountWithFactors() {
+      const fresh = await ownerSession(["email_code"]);
+      const passkey = new SoftwarePasskey();
+      const recovery = codeKeyPair("recovery");
+      await registerPasskey(
+        fresh,
+        {
+          response: passkey.register(
+            await passkeyRegistrationOptions(fresh, "passkey", SETTINGS_ON)
+          ),
+          name: "Laptop",
+          kind: "passkey",
+          recoveryCodeKey: recovery.input,
+        },
+        SETTINGS_ON
+      );
+      const { secretText } = await addApp(fresh, null);
+      return { passkey, secretText, recovery };
+    }
+
+    async function signInByPasskeyAlone(passkey: SoftwarePasskey, browser: SigningInBrowser) {
+      passkey.counter += 1;
+      const options = await passkeyAuthenticationOptions({ purpose: "sign_in" }, SETTINGS_ON);
+      await signInWithPasskey(passkey.assert(options), SETTINGS_ON, browser);
+    }
+
+    it("tells the owner once about a browser that signs in with an emailed code", async () => {
+      const browser = testBrowser();
+      assert.equal((await redeemEmailedCode(browser)).outcome.ok, true);
+      assert.deepEqual(await told(), { emails: 1, browsers: 1 });
+      assert.equal((await redeemEmailedCode(browser)).outcome.ok, true);
+      assert.deepEqual(await told(), { emails: 1, browsers: 1 });
+    });
+
+    it("says nothing about a right code while the second step is open, then tells the owner when the app or a passkey completes it", async () => {
+      const { passkey, secretText } = await accountWithFactors();
+      const byApp = testBrowser();
+      const opened = (await redeemEmailedCode(byApp)).outcome;
+      assert.ok(opened.ok && opened.kind === "second_step");
+      assert.deepEqual(await told(), { emails: 0, browsers: 0 });
+      await completeSecondStepWithApp(
+        digestSecret(opened.pendingSecret),
+        { code: appCode(secretText, 1), browser: byApp, network: "203.0.113.9" },
+        RING,
+        async () => null
+      );
+      assert.deepEqual(await told(), { emails: 1, browsers: 1 });
+
+      const byPasskey = testBrowser();
+      const pendingDigest = await openPending();
+      const { pendingId } = await findPendingSignIn(pendingDigest);
+      passkey.counter += 1;
+      const response = passkey.assert(
+        await passkeyAuthenticationOptions(
+          { purpose: "second_step", pendingId, tenantId: TENANT },
+          SETTINGS_ON
+        )
+      );
+      await completeSecondStepWithPasskey(
+        pendingDigest,
+        response,
+        SETTINGS_ON,
+        async () => null,
+        byPasskey
+      );
+      assert.deepEqual(await told(), { emails: 2, browsers: 2 });
+    });
+
+    it("tells the owner once about a browser that signs in with a passkey alone", async () => {
+      const { passkey } = await accountWithFactors();
+      const browser = testBrowser();
+      await signInByPasskeyAlone(passkey, browser);
+      await signInByPasskeyAlone(passkey, browser);
+      assert.deepEqual(await told(), { emails: 1, browsers: 1 });
+    });
+
+    it("tells an owner whose account exists already when an invitation signs a new browser in, and knows that browser from then on", async () => {
+      const inviteDigest = await ownerInvitation();
+      const browser = testBrowser();
+      await admitInviteForBrowser({
+        inviteDigest,
+        oauth: null,
+        options: { monthlyUpdateEmail: false, browser },
+      });
+      assert.deepEqual(await told(), { emails: 1, browsers: 1 });
+      assert.equal((await redeemEmailedCode(browser)).outcome.ok, true);
+      assert.deepEqual(await told(), { emails: 1, browsers: 1 });
+    });
+
+    for (const [who, emails] of [
+      ["a recorded browser", 0],
+      ["another browser", 1],
+    ] as const) {
+      it(`forgets the other browsers when ${who} recovers the account, and sends ${emails} email when its new factor signs it in`, async () => {
+        const { recovery } = await accountWithFactors();
+        const known = await recordedBrowser();
+        await recordedBrowser();
+        const browser = emails === 0 ? known : testBrowser();
+
+        const pendingDigest = await openPending();
+        const challenge = await recoveryChallenge(pendingDigest);
+        const recovered = await recoverWithCode(pendingDigest, {
+          signatures: [
+            {
+              codeKeyId: challenge.codeKeys[0]!.id,
+              signature: recovery.sign(TENANT, Buffer.from(challenge.challenge, "hex")),
+            },
+          ],
+          browser,
+          network: "203.0.113.9",
+        });
+        assert.deepEqual(await told(), { emails: 0, browsers: 1 - emails });
+
+        const { ownerSession: finished } = await addApp(
+          {
+            kind: "recovery",
+            recoverySessionId: recovered.recovery.recoverySessionId,
+            tenantId: TENANT,
+            browser,
+          },
+          null
+        );
+        assert.ok(finished, "the new factor signs the owner in");
+        assert.deepEqual(await told(), { emails, browsers: 1 });
+      });
+    }
+
+    it("forgets the other browsers before it checks the one that finishes a reset", async () => {
+      await accountWithFactors();
+      await recordedBrowser();
+      // This cookie would silence the sign-in if the reset forgot the browsers after the check.
+      await pool.query(
+        "UPDATE exomem_tenants SET device_cookie_counts_until = now() WHERE id = $1",
+        [TENANT]
+      );
+      const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const browser = testBrowser({
+        deviceCookie: mintSignInDeviceCookie(TENANT, { now: dayAgo }),
+      });
+      const records: KeysSideRecords = { ...NO_KEYS_SIDE_RECORDS, wired: true };
+      const pendingDigest = await openPending();
+      const { resetId } = await startSignInReset({
+        pendingDigest,
+        deviceCookie: null,
+        settings: RESET_ON,
+        records,
+      });
+      await pool.query(
+        `UPDATE exomem_sign_in_resets
+         SET requested_at = requested_at - interval '8 days', due_at = due_at - interval '8 days',
+             closes_at = closes_at - interval '8 days'
+         WHERE id = $1`,
+        [resetId]
+      );
+      await finishSignInReset({ browser, pendingDigest, settings: RESET_ON, records });
+      assert.deepEqual(await told(), { emails: 1, browsers: 1 });
     });
   });
 
@@ -2021,7 +2258,8 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       // The owner signs in with the passkey on another browser: the session trigger cancels.
       await signInWithPasskey(
         passkey.assert(await passkeyAuthenticationOptions({ purpose: "sign_in" }, RESET_ON)),
-        RESET_ON
+        RESET_ON,
+        testBrowser()
       );
       const cancelled = await resetRow(started.resetId);
       assert.equal(cancelled.state, "cancelled");
@@ -2067,6 +2305,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       await ageReset(started.resetId, "8 days");
 
       const finished = await finishSignInReset({
+        browser: testBrowser(),
         pendingDigest: pending,
         settings: RESET_ON,
         records: WIRED,
@@ -2158,7 +2397,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
           "UPDATE exomem_passkeys SET revoked_at = now(), revoked_cause = 'reset' WHERE tenant_id = $1 AND revoked_at IS NULL",
           [TENANT]
         );
-        const signIn = signInWithPasskey(response, RESET_ON);
+        const signIn = signInWithPasskey(response, RESET_ON, testBrowser());
         await waitUntilBlocked("exomem:find-passkey-lock-tenant");
         await finish.query("COMMIT");
         await assert.rejects(signIn, { code: "PASSKEY_UNKNOWN" });
@@ -2228,7 +2467,12 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         records: WIRED,
       });
       await assert.rejects(
-        finishSignInReset({ pendingDigest: pending, settings: SETTINGS_ON, records: WIRED }),
+        finishSignInReset({
+          browser: testBrowser(),
+          pendingDigest: pending,
+          settings: SETTINGS_ON,
+          records: WIRED,
+        }),
         { code: "NOT_FOUND" }
       );
 
@@ -2268,7 +2512,12 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
 
       const LOCKED: KeysSideRecords = { ...WIRED, lockOn: async () => true };
       await assert.rejects(
-        finishSignInReset({ pendingDigest: pending, settings: RESET_ON, records: LOCKED }),
+        finishSignInReset({
+          browser: testBrowser(),
+          pendingDigest: pending,
+          settings: RESET_ON,
+          records: LOCKED,
+        }),
         { code: "SIGN_IN_RESET_LOCKED" }
       );
       // The cancel committed before the refusal: the row ended with the lock's reason.
@@ -2292,6 +2541,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
 
       await assert.rejects(
         finishSignInReset({
+          browser: testBrowser(),
           pendingDigest: pending,
           settings: RESET_ON,
           records: NO_KEYS_SIDE_RECORDS,
@@ -2472,7 +2722,12 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         { code: "SECOND_STEP_INVALID" }
       );
       await assert.rejects(
-        finishSignInReset({ pendingDigest, settings: RESET_ON, records: WIRED }),
+        finishSignInReset({
+          browser: testBrowser(),
+          pendingDigest,
+          settings: RESET_ON,
+          records: WIRED,
+        }),
         { code: "SECOND_STEP_INVALID" }
       );
       assert.equal(await count("SELECT count(*)::int AS n FROM exomem_sign_in_resets"), 0);

@@ -22,6 +22,7 @@ import { setMonthlyUpdateEmail } from "../whats-new-digest/setting";
 import type { PaddleTransport } from "../paddle-billing";
 import type { ExomemPaddleConfig } from "../paddle-config";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
+import { testBrowser } from "./signing-in-browser";
 
 // Task 3.3/3.4: Cloud admission (design D1) against real PostgreSQL.
 
@@ -829,6 +830,60 @@ describe("Exomem Cloud admission PostgreSQL integration", { skip: !databaseUrl }
     assert.equal(entitlement.rows[0]!.provider_environment, null);
     assert.equal(entitlement.rows[0]!.provider_transaction_ref, null);
   });
+
+  // Whoever reads the mailbox of an account that exists can redeem an invitation to it. So its owner
+  // hears of a new browser there. An account that opens has nobody to warn.
+  for (const [account, status, told] of [
+    ["an account that was never paid for", "provisioning", [{ recipient_time_zone: "Asia/Tokyo" }]],
+    ["a deleted account, which opens again", "deleted", []],
+    ["a new account", "new", []],
+  ] as const) {
+    for (const [invitation, oauth] of [["an invitation", false], ["an app's invitation", true]] as const) {
+      it(`${told.length > 0 ? "emails" : "does not email"} the owner when ${invitation} to ${account} signs in a new browser`, async () => {
+        await resetFleet();
+        await configureCapacity(2);
+        const email = `cloud-readmit-browser-${randomUUID()}@example.test`;
+        const before = status === "new" ? null : await admitThenDeleteCell(email);
+        if (before) {
+          await pool!.query(
+            "UPDATE exomem_entitlements SET source = 'paddle', source_state = 'awaiting_checkout' WHERE tenant_id = $1",
+            [before.tenantId]
+          );
+          await pool!.query("UPDATE exomem_tenants SET time_zone = 'Asia/Tokyo' WHERE id = $1", [before.tenantId]);
+        }
+        if (before && status === "deleted") {
+          await pool!.query(
+            "UPDATE exomem_tenants SET status = 'deleted', desired_state = 'deleted', deleted_at = now() WHERE id = $1",
+            [before.tenantId]
+          );
+        }
+
+        const fixture = oauth ? await createCloudOAuthFixture(email) : null;
+        const digest = fixture?.inviteDigest ?? (await createInvite("complimentary", email)).tokenDigest;
+        const input = { ...redemptionInput(digest), timeZone: "Europe/Tallinn", browser: testBrowser() };
+        const admitted = fixture
+          ? await admitFirstCloudOAuthInviteAtomic({
+              ...input,
+              inviteDigest: digest,
+              transactionDigest: fixture.transactionDigest,
+              codeDigest: randomBytes(32),
+              codeExpiresAt: new Date(Date.now() + 60_000),
+            })
+          : await redeemCloudInviteAtomic(input);
+
+        assert.ok(admitted);
+        const { tenantId } = admitted;
+        if (before) assert.equal(tenantId, before.tenantId);
+        const browsers = await pool!.query("SELECT 1 FROM exomem_recorded_browsers WHERE tenant_id = $1", [tenantId]);
+        assert.equal(browsers.rowCount, 1, "either way the browser is on record");
+        const emails = await pool!.query(
+          "SELECT recipient_time_zone FROM exomem_email_outbox WHERE tenant_id = $1 AND kind = 'new_browser_sign_in'",
+          [tenantId]
+        );
+        assert.deepEqual(emails.rows, told, "the time is in the zone from before the admission");
+      });
+    }
+  }
 
   for (const oauth of [false, true]) {
     it(`re-admits an owner who turned the monthly update email off, with the switch on, through ${oauth ? "OAuth" : "browser"} admission`, async () => {

@@ -7,6 +7,7 @@
 import type { NextResponse } from "next/server";
 import { executeExomemSql } from "./db";
 import { exomemErrors, ExomemHostedError } from "./errors";
+import { signingInBrowser } from "./recorded-browsers";
 import { constantTimeSecretEqual, digestSecret, tokenDigest } from "./security";
 import {
   CSRF_HEADER,
@@ -106,7 +107,12 @@ export async function resolveRecoveryActor(
       throw exomemErrors.csrfRejected();
     }
   }
-  return { kind: "recovery", recoverySessionId: row.id, tenantId: row.tenant_id };
+  return {
+    kind: "recovery",
+    recoverySessionId: row.id,
+    tenantId: row.tenant_id,
+    browser: signingInBrowser(request),
+  };
 }
 
 /**

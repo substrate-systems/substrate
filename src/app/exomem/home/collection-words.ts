@@ -13,12 +13,9 @@ export const wholeDay = (day: string, month: "short" | "long" = "long"): string 
   isDay(day) ? dayFormat({ day: "numeric", month, year: "numeric" }, day) : day;
 
 /** A step of time as an axis names it: "2026", "Jul 2026" or "5 Jul 2026". */
-export function stepWord(day: string, step: Step): string {
+export function stepWord(day: string, step: Step, month: "short" | "long" = "short"): string {
   if (step === "year") return day.slice(0, 4);
-  return dayFormat(
-    { ...(step !== "month" && { day: "numeric" }), month: "short", year: "numeric" },
-    day
-  );
+  return dayFormat({ ...(step !== "month" && { day: "numeric" }), month, year: "numeric" }, day);
 }
 
 /** A number as it is saved: a dose of 0.125 is not 0.13. */
