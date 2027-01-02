@@ -231,6 +231,25 @@ describe("Cloud gateway hold and upstream timeouts (D5)", () => {
     await restarted;
   });
 
+  it("sends no held call whose login ended before the cell accepts", async () => {
+    const cell = await stoppedCell();
+    const settings = upstream({
+      EXOMEM_CLOUD_HOLD_BUDGET_SECONDS: "10",
+      EXOMEM_CLOUD_HOLD_INTERVAL_MS: "100",
+      EXOMEM_CLOUD_HOLD_JITTER_MS: "10",
+    });
+    let active = true;
+    const held = handleCloudMcpRequest(mcpRequest(), {
+      ...deps(TENANT_A, cell.port, settings),
+      findAccessToken: async () => (active ? TENANT_A : null),
+    });
+    await pause(300);
+    active = false;
+    await cell.start(answerOk);
+    assert.equal((await held).status, 401);
+    assert.deepEqual(cell.received, []);
+  });
+
   it("sends no playlist that waits for the cell when the person turns Soundiiz off", async () => {
     const cell = await stoppedCell();
     const settings = upstream({

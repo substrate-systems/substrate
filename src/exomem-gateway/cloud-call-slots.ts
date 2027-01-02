@@ -140,6 +140,7 @@ export function cloudCallSlot(call: {
 }) {
   const { app, tenantId, signal, server } = call;
   let held = false;
+  let waited = false;
   let waitLeftMs = call.maxWaitMs ?? GATEWAY_WAIT_MS;
   const spendWait = (since: number) => {
     waitLeftMs = Math.max(0, waitLeftMs - Math.max(0, Date.now() - since));
@@ -214,6 +215,7 @@ export function cloudCallSlot(call: {
       if (signal.aborted) return "left";
       // No waiting call could use a slot that is free now, so this call passes nobody.
       if (start()) return "taken";
+      waited = true;
       const outcome = await wait();
       // The end of a drain aborts every caller in one step. Each slot that this frees goes to the next
       // waiting call, whose own caller is aborted a moment later.
@@ -225,6 +227,8 @@ export function cloudCallSlot(call: {
       return outcome;
     },
     release,
+    /** Whether this call has stood in line, so that what was read before may be out of date. */
+    waited: () => waited,
   };
 }
 

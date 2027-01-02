@@ -646,7 +646,8 @@ export async function handleCloudMcpRequest(
   if ("response" in admitted) return admitted.response;
   // A caller who left during a wait spends no rate, takes no slot and reaches no cell.
   if (request.signal.aborted) return callerLeft();
-  const { access, bearer } = admitted;
+  const { bearer } = admitted;
+  let { access } = admitted;
 
   // 5. Identity rate limit and concurrency guard.
   const identityKey = `${access.tenantId}:${access.clientId}`;
@@ -664,6 +665,15 @@ export async function handleCloudMcpRequest(
   const outcome = await slot.take();
   if (outcome !== "taken") return withoutSlot(outcome);
   const serve = async (request: Request): Promise<Response> => {
+    // The owner may have disconnected the app, or moved the memory, while the call waited.
+    if (slot.waited()) {
+      const still = await authenticateCloudBearer(request, dependencies, config, {
+        serviceCredentials: true,
+      });
+      if ("response" in still) return still.response;
+      if (request.signal.aborted) return callerLeft();
+      access = still.access;
+    }
     // 5b. The transfer tools are the control plane's, so they are answered
     // here, before the cell's desired-state gate: a held or stopped cell
     // still lets its owner see and control an import or an export. They are
@@ -1014,6 +1024,11 @@ async function proxyToCell(
       });
       if (outcome === "busy") return withoutSlot(outcome);
       if (outcome !== "accepted") return cellNotReadyRetryLater(upstreamSettings);
+      // The login may have ended during the hold. The attempt stays with the cell it began with.
+      const still = await authenticateCloudBearer(request, dependencies, config, {
+        serviceCredentials: true,
+      });
+      if ("response" in still) return still.response;
     }
   }
 

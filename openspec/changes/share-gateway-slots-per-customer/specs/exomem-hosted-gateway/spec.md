@@ -104,6 +104,26 @@ A call that gets no slot SHALL receive HTTP 429 with `RATE_LIMITED` and `Retry-A
 - **THEN** Home reports the change as made
 - **AND** Home sends a call that the gateway refused no second time
 
+### Requirement: The gateway reads the login of a memory call again after a wait
+
+After an MCP call has waited for a slot, or was held for its cell, the gateway SHALL read its login again before it sends the call to the cell.
+A call whose login has ended SHALL get the answer of an unknown login, and the cell SHALL NOT receive it.
+
+#### Scenario: The owner disconnects an app while its call waits
+
+- **WHEN** a call waits for a slot, its login ends, and a slot becomes free
+- **THEN** the gateway answers 401 with its challenge, and the slot is free for the next call
+
+#### Scenario: The login ends while the cell starts again
+
+- **WHEN** a call is held for its cell, its login ends, and the cell accepts connections
+- **THEN** the gateway answers 401, and the cell does not receive the call
+
+#### Scenario: A call starts at once
+
+- **WHEN** a slot is free when a call arrives, and its cell accepts it
+- **THEN** the gateway reads the login once
+
 ### Requirement: The gateway checks again that the caller of a large call is there
 
 The gateway reads no body while a call waits. So it can see that a caller left only while the unread part of the body fits into the buffers of the connection. Before it sends a call to the cell whose body of at most 1 MiB arrives within five seconds, it SHALL read the body and check again that the caller is there.

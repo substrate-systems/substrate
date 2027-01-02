@@ -79,6 +79,7 @@ The repository keeps a copy of the contract file. The drift check that compares 
 - One link can still hold two of its customer's four places. Two links from different calls can hold all four, and three can use up the login's 60 requests a minute. Then the person's other links answer `busy`, and nothing is lost. Ending the login ends its links. One link can also hold all four read places while the cell does not answer; each ends after 60 seconds.
 - A person who sends several files at once by links from one call can reach that pass's limits. A send then says `busy`, and the same link takes the file later. A status read then says `unknown`, so the page can say that Evermatter cannot be reached, or after a send that the result is not known yet.
 - After two sends by one link, the reason in `not_saved` can be about the other file. The page offers the send again when the link still takes one.
+- A tab that has sent nothing shows what became of the link's file. A person who sent from another tab and opens the link again can read "Saved" about the other file.
 - The edge has one time for every route. The gateway's timers bound only requests that reach it. A client that sends its headers slowly can hold an edge connection for an hour instead of 15 minutes. This extends the risk that the edge's runbook accepts.
 
 ## Outcome check
