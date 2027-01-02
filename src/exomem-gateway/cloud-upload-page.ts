@@ -61,7 +61,7 @@ const read = () => ask("send/status", PAGE.silent);
 // Shows an answer, and reads again while it may still change: soon at first, then rarely while the file arrives. Before
 // any send it waits for a server without an end, since there is no file to speak of. 'own' is true for the answer to
 // this page's own send. A read speaks only of the link, and the file that came by it may be another tab's: a send that
-// met another one left no file. So once this tab has sent, no read makes the page say that the file arrived.
+// met another one left no file. So once this tab has sent, only a final answer to its own send says that the file arrived.
 const follow = async (answer, mine, own = false) => {
   let total = 0, since = 0, before = "", idle = false;
   while (mine === turn) {
@@ -80,7 +80,7 @@ const follow = async (answer, mine, own = false) => {
     const rarely = idle ? PAGE.idle : before === "arriving" ? PAGE.arriving : Infinity;
     const next = PAGE.again.find((at) => at > since) ?? since + rarely;
     if (!idle && total + next - since > PAGE.longest) return show(PAGE.words.give_up);
-    show(idle ? PAGE.words.unknown_before_send : answer.text);
+    show(idle ? PAGE.words.unknown_before_send : sent ? NOTHING.text : answer.text);
     await wait(next - since);
     total += next - since;
     since = next;

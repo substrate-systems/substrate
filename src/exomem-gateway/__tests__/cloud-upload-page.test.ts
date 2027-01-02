@@ -400,7 +400,7 @@ describe("the script of the upload page", () => {
 
     assert.deepEqual(
       page.shown,
-      [READY.text, WORDS.sending].concat([UNKNOWN, ARRIVING, SAVING, USED].map(({ text }) => text))
+      [READY.text, WORDS.sending].concat([UNKNOWN, UNKNOWN, UNKNOWN, USED].map(({ text }) => text))
     );
     // 2 s and 5 s after the lost answer, and the waits start again when the last byte has come.
     assert.deepEqual(page.times, [0, 0, 2, 5, 7]);
@@ -472,7 +472,7 @@ describe("the script of the upload page", () => {
       for (const end of [SAVED, answer("held")]) {
         const page = await open([READY, met, SAVING, end], { steps: [{ pick: PHOTO }, "send"] });
 
-        assert.deepEqual(page.shown.slice(2), [met.text, SAVING.text, USED.text]);
+        assert.deepEqual(page.shown.slice(2), [UNKNOWN.text, UNKNOWN.text, USED.text]);
         assert.equal(page.form, false);
         assert.deepEqual(page.store, {});
 
@@ -491,7 +491,7 @@ describe("the script of the upload page", () => {
         steps: [{ pick: PHOTO }, "send", "send"],
       });
 
-      assert.deepEqual(page.shown.slice(2), [ARRIVING.text, still.text, WORDS.sending, SAVED.text]);
+      assert.deepEqual(page.shown.slice(2), [UNKNOWN.text, still.text, WORDS.sending, SAVED.text]);
       assert.equal(page.asked.filter(({ method }) => method === "POST").length, 2);
     }
   });

@@ -196,7 +196,7 @@ async function sendFromTwoTabs(page: Page, reads: Reply[], sends: Reply[]) {
   await says(page, words.sending);
   await expect.poll(() => standIn?.sends.length).toBe(1);
   await sendButton(second).tap();
-  await says(second, arriving.text);
+  await says(second, states.unknown[0].text);
   return { second, running };
 }
 
@@ -249,7 +249,7 @@ test("does not guess whose file was saved after a reload during its send", async
 
   await page.reload();
 
-  await says(page, arriving.text);
+  await says(page, states.unknown[0].text);
   await says(page, used);
   await expect(sendButton(page)).toBeHidden();
 });

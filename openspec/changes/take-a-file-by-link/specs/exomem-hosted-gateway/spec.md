@@ -36,27 +36,11 @@ It SHALL write neither a pass nor a page secret to a log.
 `GET /upload/send` SHALL answer with one page that is the same bytes for every link and is built from `contracts/upload-page-v1.json`.
 The page SHALL keep the contract's page rules, sentences, times and headers.
 It SHALL run no script and load nothing but its own.
-Once a tab has sent a file, only the answer to that send SHALL make the page say that the file arrived.
 
 #### Scenario: A file is sent
 
 - **WHEN** a person opens an unused link, picks a file within the limit and sends it
 - **THEN** the page shows the state that the cell gives, and "Saved. You can close this page." when the file is saved
-
-#### Scenario: Two tabs send by one link
-
-- **WHEN** a send is answered `arriving`, `saving` or `unknown` because another tab's send runs, and a later read says `saved` or `held`
-- **THEN** the page shows "This link has been used. Ask the assistant whether the file was saved."
-
-#### Scenario: The other tab's file is not saved
-
-- **WHEN** a send met another tab's send, and a later read says that the link still takes a file
-- **THEN** the page offers the send again
-
-#### Scenario: The page is loaded again during its send
-
-- **WHEN** the page is loaded again, or its send gets no answer, and a later read says `saved`
-- **THEN** it shows the sentence of `used`, because it cannot know whose file was saved
 
 #### Scenario: The address gets another link
 
@@ -72,6 +56,27 @@ Once a tab has sent a file, only the answer to that send SHALL make the page say
 
 - **WHEN** the picked file is larger than the last `max_bytes` that an answer gave
 - **THEN** the page sends nothing and shows the contract's text with that limit
+
+### Requirement: The page speaks only of its own file
+
+Once a tab has sent a file, the page SHALL say that a file arrived or is saved only when the answer to that send is `saved` or `held`.
+When that send or a later read is answered `arriving` or `saving`, the page SHALL show the sentence of `unknown`.
+
+#### Scenario: Two tabs send by one link
+
+- **WHEN** a send is answered `arriving`, `saving` or `unknown` because another tab's send runs, and a later read says `saved` or `held`
+- **THEN** the page shows "This link has been used. Ask the assistant whether the file was saved."
+- **AND** it says at no time that the file arrived
+
+#### Scenario: The other tab's file is not saved
+
+- **WHEN** a send met another tab's send, and a later read says that the link still takes a file
+- **THEN** the page offers the send again
+
+#### Scenario: The page is loaded again during its send
+
+- **WHEN** the page is loaded again, or its send gets no answer, and a later read says `saved`
+- **THEN** it shows the sentence of `used`, because it cannot know whose file was saved
 
 ### Requirement: A page token sends to its own cell only
 

@@ -26,4 +26,5 @@
 
 - [ ] 5.1 The chart with the two routes, the setting and the edge's 3,720 seconds is live, with one test cell named
 - [ ] 5.2 Outcome check on the test memory from a phone (design, "Outcome check")
-- [ ] 5.3 The setting says `all`
+- [ ] 5.3 The setting says `all`, after the cells answer `used` to a second send while the link's first file is held
+- [ ] 5.4 Evermatter's spec and its page follow D6's rule for a send without an answer, or one line of the contract holds it for both (owner: the Evermatter half)
