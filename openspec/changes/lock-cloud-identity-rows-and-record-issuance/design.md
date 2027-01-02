@@ -66,7 +66,7 @@ The grants script gives the web app's role these rights on every run:
 | `exomem_oauth_access_tokens` | `revoked_at` | `revoked_at` | kept |
 | `exomem_oauth_refresh_tokens` | `consumed_at` | `consumed_at` | kept |
 | `exomem_cloud_service_credentials` | `revoked_at`, `revoked_by_principal_digest` | both | removed |
-| `exomem_sessions` | `last_seen_at`, `revoked_at`, `auth_methods`, `factor_checked_at`, `factor_check_misses`, `sign_in_check_used_at` | `revoked_at` | kept |
+| `exomem_sessions` | `last_seen_at`, `revoked_at`, `auth_methods`, `factor_checked_at`, `factor_check_misses`, `sign_in_check_used_at`; the guard also lets a delete of the older session clear `rotated_from_session_id` | `revoked_at` | kept |
 | `exomem_oauth_clients` | every column except `id` and `client_id` | none | removed |
 | `exomem_tenants` | every column except `owner_user_id` | none | removed |
 | `exomem_cloud_cells` | `desired_state`, `desired_image`, `storage_gib`, `cancellation_notice_sent_at`, `deletion_grant`; the grants script already gives exactly these | none | never held |

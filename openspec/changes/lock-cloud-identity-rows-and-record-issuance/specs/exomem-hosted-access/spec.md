@@ -2,7 +2,7 @@
 
 ### Requirement: A browser session is unchangeable and its start is recorded
 
-Every browser session insert SHALL write an issuance record with the session's identifier, user, tenant and expiry, in the same transaction. This holds for every way to sign in. The database SHALL refuse a change to a session's user, tenant, digests, creation time, sign-in time, expiry or lineage by every role except the schema owner, whatever rights that role holds. Its revocation time SHALL change only from empty.
+Every browser session insert SHALL write an issuance record with the session's identifier, user, tenant and expiry, in the same transaction. This holds for every way to sign in. The database SHALL refuse a change to a session's user, tenant, digests, creation time, sign-in time, expiry or lineage by every role except the schema owner, whatever rights that role holds. Its revocation time SHALL change only from empty. Deleting an older session SHALL clear the newer session's reference to it.
 
 #### Scenario: A person signs in
 

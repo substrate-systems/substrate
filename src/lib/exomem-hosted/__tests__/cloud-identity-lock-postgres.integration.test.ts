@@ -637,6 +637,30 @@ for (const state of STATES) {
         assert.deepEqual(tokens.rows[0], { access: 0, refresh: 0 });
       });
 
+      it("lets the web app's role delete a session that a newer one names, and still fixes that reference", async () => {
+        const world = await seedWorld(fx.owner);
+        const sessions = fx.q("exomem_sessions");
+        const newer = await fx.app.query<{ id: string }>(
+          `INSERT INTO ${sessions} (user_id, tenant_id, session_digest, csrf_digest, expires_at, rotated_from_session_id)
+           VALUES ($1, $2, $3, $4, now() + interval '7 days', $5) RETURNING id`,
+          [world.userId, world.tenantId, randomBytes(32), randomBytes(32), world.sessionId]
+        );
+        const id = newer.rows[0]!.id;
+        await assert.rejects(
+          fx.app.query(`UPDATE ${sessions} SET rotated_from_session_id = $2 WHERE id = $1`, [
+            id,
+            world.spent.sessionId,
+          ]),
+          (error: Error & { code?: string }) => error.code === "42501"
+        );
+        await fx.app.query(`DELETE FROM ${sessions} WHERE id = $1`, [world.sessionId]);
+        const { rows } = await fx.owner.query(
+          "SELECT rotated_from_session_id, user_id FROM exomem_sessions WHERE id = $1",
+          [id]
+        );
+        assert.deepEqual(rows, [{ rotated_from_session_id: null, user_id: world.userId }]);
+      });
+
       it("lets an update keep a revocation time that is already set, and change what the flows change", async () => {
         await fx.app.query(`UPDATE exomem_oauth_grants SET revoked_at = revoked_at WHERE id = $1`, [
           a.spent.grantId,

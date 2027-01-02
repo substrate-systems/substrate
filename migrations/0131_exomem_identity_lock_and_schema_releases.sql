@@ -274,6 +274,8 @@ CREATE TRIGGER exomem_cloud_service_credentials_identity_lock
 
 -- A browser session is the login from which the web app issues every token of Home and
 -- of a connected app. The row stays updatable for its use, its checks and its revocation.
+-- The older session that it names may only be cleared: the foreign key does that when the
+-- older row is deleted, and this trigger then fires as the role that deleted it.
 CREATE TRIGGER exomem_sessions_identity_lock
   AFTER UPDATE ON exomem_sessions
   FOR EACH ROW WHEN (
@@ -282,7 +284,8 @@ CREATE TRIGGER exomem_sessions_identity_lock
     OR OLD.session_digest IS DISTINCT FROM NEW.session_digest
     OR OLD.csrf_digest IS DISTINCT FROM NEW.csrf_digest
     OR OLD.created_at IS DISTINCT FROM NEW.created_at OR OLD.expires_at IS DISTINCT FROM NEW.expires_at
-    OR OLD.rotated_from_session_id IS DISTINCT FROM NEW.rotated_from_session_id
+    OR (NEW.rotated_from_session_id IS NOT NULL
+        AND OLD.rotated_from_session_id IS DISTINCT FROM NEW.rotated_from_session_id)
     OR OLD.reviewer_credential_id IS DISTINCT FROM NEW.reviewer_credential_id
     OR OLD.candidate_id IS DISTINCT FROM NEW.candidate_id
     OR OLD.assignment_id IS DISTINCT FROM NEW.assignment_id
