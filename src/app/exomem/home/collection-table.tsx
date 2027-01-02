@@ -88,7 +88,10 @@ const widths = (columns: Field[], phone = false) =>
       if (place > 0 && (isDate(field) || isNumber(field)))
         return phone ? `minmax(88px, ${room})` : room;
       const short = field.type === "enum" || field.type === "boolean";
-      return `minmax(${room}, ${place === 0 ? 2.2 : short ? 1.25 : 1.5}fr)`;
+      // On a narrow phone the name gives way: a number that is cut reads as another number.
+      // 200 pixels hold two columns of 88 and the two gaps of 12 before them.
+      const least = phone && place === 0 ? `min(${room}, 100% - 200px)` : room;
+      return `minmax(${least}, ${place === 0 ? 2.2 : short ? 1.25 : 1.5}fr)`;
     })
     .join(" ");
 
