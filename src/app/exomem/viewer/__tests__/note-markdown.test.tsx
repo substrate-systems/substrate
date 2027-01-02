@@ -141,8 +141,8 @@ it("leaves a person's own signs alone", () => {
   );
   assert.equal(plain("## Bake at 200 ^C"), "Bake at 200 ^C");
   assert.equal(
-    plain("[[Track #1]], [[C# in depth]], [[C#]] and [[Notes/Wax.md#Drying]]"),
-    "Track #1, C# in depth, C# and Wax"
+    plain("[[Track #1]], [[C# in depth]], [[C#/Basics]], [[C#]] and [[Notes/Wax.md#Drying]]"),
+    "Track #1, C# in depth, Basics, C# and Wax"
   );
 });
 
@@ -151,7 +151,14 @@ it("reads a page of nothing but such signs quickly", () => {
   for (const sign of ["[[a", " #a", " ^a", "[", " (", " "])
     draw(`- [fact] ${sign.repeat(100_000)} x`, false);
   draw(`[[a${"#".repeat(160_000)}\u2028b]]`, false);
+  for (const sign of ["- ", "> ", "1. ", "-\t> "]) draw(`kite\n${sign.repeat(20_000)}fly`, false);
   assert.ok(performance.now() - start < 20_000);
+});
+
+// Catches a page that lost its look to a long line across it, as some editors draw one.
+it("draws a page with a long rule", () => {
+  for (const rule of ["- ".repeat(300), "* ".repeat(300).trim()])
+    assert.match(draw(`**Kites**\n\n${rule}\n\nfly`), /<strong>Kites<\/strong>[^]*<hr/);
 });
 
 // Catches a page whose one line ended the viewer, which has to name the page before it draws it.

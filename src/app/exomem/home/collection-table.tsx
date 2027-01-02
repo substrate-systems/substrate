@@ -74,7 +74,7 @@ const headWord = (field: Field) =>
 const roomOf = (field: Field, place: number, phone: boolean): number => {
   if (place === 0) return 96;
   if (!isDate(field) && !isNumber(field)) return phone ? 72 : 80;
-  const least = phone ? 88 : field.type === "datetime" ? 148 : isDate(field) ? 106 : 88;
+  const least = phone ? 88 : field.type === "datetime" ? 152 : isDate(field) ? 106 : 96;
   // Its head, with the sign of the order, in letters of 8 pixels.
   return Math.max(least, Math.min(phone ? 110 : 150, (headWord(field).length + 2) * 8));
 };
@@ -85,9 +85,13 @@ const widths = (columns: Field[], phone = false) =>
   columns
     .map((field, place) => {
       const room = `${roomOf(field, place, phone)}px`;
-      if (place > 0 && (isDate(field) || isNumber(field))) return room;
+      if (place > 0 && (isDate(field) || isNumber(field)))
+        return phone ? `minmax(88px, ${room})` : room;
       const short = field.type === "enum" || field.type === "boolean";
-      return `minmax(${room}, ${place === 0 ? 2.2 : short ? 1.25 : 1.5}fr)`;
+      // On a narrow phone the name gives way: a number that is cut reads as another number.
+      // 200 pixels hold two columns of 88 and the two gaps of 12 before them.
+      const least = phone && place === 0 ? `min(${room}, 100% - 200px)` : room;
+      return `minmax(${least}, ${place === 0 ? 2.2 : short ? 1.25 : 1.5}fr)`;
     })
     .join(" ");
 
@@ -222,7 +226,7 @@ export function RowsTable({ of, id, about, view, show, heading }: TableProps) {
                     scope="col"
                     data-right={isNumber(field) || isDate(field) ? "" : undefined}
                     aria-sort={sorted ? (order.descending ? "descending" : "ascending") : undefined}
-                    title={field.description ?? undefined}
+                    title={[face, field.description].filter(Boolean).join(". ")}
                   >
                     {plain ? (
                       face

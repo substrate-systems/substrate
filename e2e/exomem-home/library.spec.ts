@@ -376,7 +376,8 @@ test("Find asks on Enter, and the phrase stays out of the address", async ({ pag
   const before = calls.length;
   const field = page.getByRole("searchbox", { name: "Find anything saved" });
   await field.fill("old mill");
-  await page.waitForTimeout(400);
+  // Longer than the pause after which a collection finds.
+  await page.waitForTimeout(900);
   expect(calls.length).toBe(before);
   await field.press("Enter");
   await expect(page.getByRole("link", { name: /Old Mill/ })).toBeVisible();

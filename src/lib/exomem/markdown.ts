@@ -16,6 +16,13 @@ const MOST_EMPTY_CELLS = 20_000;
 /** The parser compares such signs with one another, so a few times more of them take minutes. */
 const MOST_SIGNS = 15_000;
 
+/**
+ * A line of this many signs for a quote or a list takes the parser longer with every sign. A line
+ * of nothing but "-" or "*" is a rule across the page, which costs nothing.
+ */
+const DEEP_LINE =
+  /^(?![ \t]*(?:-[- \t]*|\*[* \t]*)$)[ \t]*(?:(?:>|(?:[-+*]|\d{1,9}[.)])[ \t])[ \t]*){101}/m;
+
 /** Null for a text that is better shown as it is written than drawn: too much, or an error. */
 export function drawable(body: string, parse: (body: string) => Root): Root | null {
   let cells = 0;
@@ -31,6 +38,7 @@ export function drawable(body: string, parse: (body: string) => Root): Root | nu
     );
   };
   if (body.split(/[|*~_]/, MOST_SIGNS + 1).length > MOST_SIGNS) return null;
+  if (DEEP_LINE.test(body)) return null;
   try {
     const tree = parse(body);
     return fits(tree) ? tree : null;
@@ -166,7 +174,7 @@ const pageName = (_all: string, page: string, name?: string) =>
   name?.trim() ||
   page
     // A part of that page, as in [[Wax#Drying]]. "Track #1" and "C# in depth" are names.
-    .replace(/(?<=\S)#(?=\S)[^]*$/, "")
+    .replace(/(?<=\S)#(?=[^\s/])[^]*$/, "")
     .split("/")
     .at(-1)!
     .replace(/\.md$/, "")
