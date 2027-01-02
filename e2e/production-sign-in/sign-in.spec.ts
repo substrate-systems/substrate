@@ -136,8 +136,9 @@ test.describe.serial("sign-in with an emailed code", () => {
     signedInAt = new Date(Date.now() - 1_000);
     await page.getByLabel(codeCopy.label).fill(code);
     // The sign-in that opens the account goes to setup, every later one to Home.
-    await expect(page).toHaveURL(/\/(home|setup)$/, { timeout: 30_000 });
-    setupUrl = new URL("setup", page.url()).toString();
+    // The live site ends its page addresses with a slash, and the next one is built beside this one.
+    await expect(page).toHaveURL(/\/(home|setup)\/?$/, { timeout: 30_000 });
+    setupUrl = new URL("setup", page.url().replace(/\/$/, "")).toString();
     await page.goto(setupUrl);
     await expect(
       page.locator("header").getByText(inboxSettings().address, { exact: true })
