@@ -256,7 +256,7 @@ describe("POST /api/exomem/billing/checkout", () => {
   });
 
   it("gives a cancelled Paddle return no destination, so no page takes it for a payment", async () => {
-    returnedResult = { state: "cancelled", checkoutAvailable: true };
+    returnedResult = { state: "cancelled", checkoutAvailable: true, placeReleased: false };
     const { NextRequest } = await import("next/server");
     const { POST } = await import("../route");
     const response = await POST(
@@ -272,6 +272,7 @@ describe("POST /api/exomem/billing/checkout", () => {
       success: true,
       state: "cancelled",
       checkoutAvailable: true,
+      placeReleased: false,
     });
   });
 

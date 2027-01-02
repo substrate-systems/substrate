@@ -16,6 +16,9 @@
 --   | exomem_cellctl  | every C1 column, C1b, C1c, C1d   | update C1 observed columns only; insert and update C1c; update C1d paused, error_code, held_cell_id, last_good_image, updated_at |
 --   | exomem_gateway  | C1 cell_id, tenant_id, desired_state | none on C1-C1d; insert and update the rate-limit buckets |
 --
+--    C1 removal_active (migration 0129) is the exception among the desired
+--    columns: only the owner of the database writes it, never substrate_app.
+--
 --    Outside C1, exomem_gateway also writes each app's last-use time in
 --    exomem_oauth_grant_usage and reads the operator's service notices (each
 --    its own block below).
@@ -366,6 +369,26 @@ BEGIN
       GRANT SELECT ON exomem_cloud_issued_entries TO substrate_app;
     END IF;
   END IF;
+
+  -- The cases of removed items and their running number (migration 0129). The
+  -- operator writes both as the owner of the database, which needs no grant,
+  -- and exomem_cellctl only reads them. substrate_app gets nothing: its
+  -- schema-wide grant above is taken back in this same transaction. The active
+  -- flag on exomem_cloud_cells needs no line here, because every write grant on
+  -- that table names its columns.
+  FOREACH cloud_table IN ARRAY ARRAY['exomem_cloud_removal_cases', 'exomem_cloud_removal_case_counter'] LOOP
+    IF to_regclass(cloud_table) IS NOT NULL THEN
+      EXECUTE format('REVOKE ALL ON %I FROM PUBLIC', cloud_table);
+      FOREACH cloud_role IN ARRAY ARRAY['substrate_app', 'exomem_cellctl', 'exomem_gateway', 'exomem_executor'] LOOP
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
+          EXECUTE format('REVOKE ALL ON %I FROM %I', cloud_table, cloud_role);
+        END IF;
+      END LOOP;
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_cellctl') THEN
+        EXECUTE format('GRANT SELECT ON %I TO exomem_cellctl', cloud_table);
+      END IF;
+    END IF;
+  END LOOP;
 
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_gateway')
      AND to_regclass('exomem_cloud_cells') IS NOT NULL THEN

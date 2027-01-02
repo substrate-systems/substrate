@@ -41,7 +41,7 @@ import {
   recordFactorCheck,
   type FactorActor,
 } from "./sign-in-factor-state";
-import type { SignInFactorSettings } from "./sign-in-factor-settings";
+import { signInFactorSettingsFor, type SignInFactorSettings } from "./sign-in-factor-settings";
 
 const RP_NAME = "Evermatter";
 const CEREMONY_TIMEOUT_MS = 5 * 60 * 1000;
@@ -367,6 +367,7 @@ async function verifyStoredAssertion(
     requireUserVerification: boolean;
     rpID: string;
     expectedOrigins: string[];
+    allows?: (tenantId: string) => boolean;
   }
 ): Promise<{ passkey: StoredPasskey; userVerified: boolean } | { counterRefused: true; passkey: StoredPasskey }> {
   let credentialId: Buffer;
@@ -395,6 +396,9 @@ async function verifyStoredAssertion(
   // Its own code, so the page can signal the provider; it says only that this credential does not
   // sign in here, which the provider's own list already shows the person holding it.
   if (!passkey) throw exomemErrors.passkeyUnknown();
+  // The answer of any other refused passkey: `passkeyUnknown` would make the provider forget a
+  // passkey that still works as the second step.
+  if (input.allows && !input.allows(passkey.tenant_id)) throw exomemErrors.factorRefused();
   let verified;
   try {
     verified = await verifyAuthenticationResponse({
@@ -479,6 +483,8 @@ export async function withPasskeyAssertion<T>(
     tenantId: string | null;
     requireUserVerification: boolean;
     settings: SignInFactorSettings;
+    /** Refuses an account that the check may not serve, before anything is verified or stored. */
+    allows?: (tenantId: string) => boolean;
   },
   then: (tx: ExomemSql, passkey: StoredPasskey) => Promise<T>,
   options: { inTransaction?: ExomemSql } = {}
@@ -495,6 +501,7 @@ export async function withPasskeyAssertion<T>(
       requireUserVerification: input.requireUserVerification,
       rpID,
       expectedOrigins: input.settings.expectedOrigins,
+      allows: input.allows,
     });
     if ("counterRefused" in result) throw new CounterRefused(result.passkey);
     return then(tx, result.passkey);
@@ -543,7 +550,16 @@ export async function signInWithPasskey(
 ): Promise<SessionMaterial & { sessionId: string; tenantId: string; userId: string }> {
   const material = mintSessionMaterial();
   const row = await withPasskeyAssertion(
-    { response, purpose: "sign_in", binding: null, tenantId: null, requireUserVerification: true, settings },
+    {
+      response,
+      purpose: "sign_in",
+      binding: null,
+      tenantId: null,
+      requireUserVerification: true,
+      settings,
+      // While the switch names single accounts, the passkey tells only now whose account it is.
+      allows: (tenantId) => settings.factorsOn || signInFactorSettingsFor(tenantId).factorsOn,
+    },
     async (tx, passkey) => {
       const inserted = await tx`
         /* exomem:passkey-sign-in-session */

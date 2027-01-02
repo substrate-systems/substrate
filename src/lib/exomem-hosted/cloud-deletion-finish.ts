@@ -14,6 +14,8 @@
  * `deleted_at`), its entitlement without provider references, the `deleted`
  * cell rows, and the revoked OAuth grant, family and token rows. The shared
  * `users` row and its email stay. The Exomem identity keeps its UUID but no email.
+ * The cases of items that an operator removed for good (migration 0129) stay too:
+ * a later restore asks them, and this role has no right on their table.
  *
  * No OAuth account block is written, unlike the v1 local gate: Cloud
  * admission refuses an owner with any block other than the alpha's

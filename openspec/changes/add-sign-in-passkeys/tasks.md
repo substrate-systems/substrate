@@ -8,7 +8,7 @@
 ## 2. Settings and passkeys
 
 - [x] 2.1 Read `EXOMEM_SIGN_IN_FACTORS`, `EXOMEM_PASSKEY_RP_ID`, the expected origins and `EXOMEM_TOTP_SEED_KEYS` in one settings module; offer passkeys only while the public base origin sits under the RP ID
-- [x] 2.1a Let `EXOMEM_SIGN_IN_FACTORS` name single accounts for the trial on real devices, and test that it reaches no other account
+- [x] 2.1a Let `EXOMEM_SIGN_IN_FACTORS` name single accounts for the trial on real devices, and test that it reaches no other account, that a passkey of an account it does not name signs nobody in, and that only the trial address offers a passkey: the sign-in page, the setup page and an app's window
 - [x] 2.2 Add `@simplewebauthn/server` and `@simplewebauthn/browser`; build registration options with decision 3's policy and `prf: {}`, and sign-in options with no PRF extension; store PRF as yes, no or unknown
 - [x] 2.3 Mint decision 4's self-contained challenges, one hour for a sign-in and five minutes otherwise; consume each once through the used-challenge table in the verify transaction; on a refusal as expired, ask for new options and restart the ceremony
 - [x] 2.4 Add the registration, passkey sign-in, rename and remove routes; require user verification for a passkey sign-in on its own; store the UV flag; soft-revoke on removal
@@ -70,7 +70,7 @@
 - [x] 9.5 PostgreSQL integration: the trigger refuses every owner session while the account is pending enrolment, and the completing enrolment inserts its session after clearing it; a sign-in racing a recovery leaves no owner session from before the recovery; a rotated session keeps its sign-in time, used proof and spent budget; no request or stored row holds a code
 - [x] 9.6 PostgreSQL integration: an invitation redeemed by an owner with a factor stays unused until the second step completes
 - [x] 9.7 Unit: the authenticator-app check against the RFC 6238 test vectors, the session's budget sparing the account's, and the argument hash giving one value for reordered `keep` lists and decision 10's code-unit `keep` vector
-- [ ] 9.8 On real hosts, record a platform passkey, a security key, a phone's QR code and an authenticator app signing in from each named app's window (decision 11)
+- [ ] 9.8 On real hosts, record a platform passkey, a security key, a phone's QR code and an authenticator app signing in from each named app's window (decision 11). While the switch names the test account, add `passkey=trial` to the address in that window. In an app's window without an address field, record the second step only, which counts as the proof for that window; record its first sign-in by passkey after the switch is on for everyone
 - [ ] 9.9 On real devices, register a platform passkey, a FIDO2 security key and a U2F-only key with `prf: {}` in Chrome, Safari and Firefox; record the prompt, the result and `prf.enabled`
 - [x] 9.10 Count queries per new route and for the token lookup on generated data at the 10,000-tenant target, and record p95 server time against the 300 ms budget; compare the token lookup and an owner-session insert under the trigger against the base branch on the same host and instrument. Accepted 2026-12-07: every route's query count is flat and its p95 is within the budget, and the token lookup shows no regression. The owner-session insert pays for the trigger that this change adds on purpose; that is added work proven within its budget, not a regression of an unchanged path. The results are kept privately; `add-sign-in-reset` task 5.3 commits the script that reproduces them
 

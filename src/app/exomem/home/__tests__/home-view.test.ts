@@ -651,6 +651,8 @@ describe("notices and the account banner", () => {
       source: "paddle",
       state: "cancelled",
       checkoutAvailable: false,
+      placeReleased: false,
+      confirmingTransactionId: null,
       portalAvailable: true,
     } as const;
     assert.equal(banner("ended", ended, closed, clock, true)?.action, null);
@@ -712,6 +714,8 @@ describe("notices and the account banner", () => {
       source: "paddle",
       state: "cancelled",
       checkoutAvailable: true,
+      placeReleased: false,
+      confirmingTransactionId: null,
       portalAvailable: true,
     } as const;
     assert.equal(
@@ -742,6 +746,8 @@ describe("plan and storage", () => {
     source: "paddle",
     state: "active",
     checkoutAvailable: false,
+    placeReleased: false,
+    confirmingTransactionId: null,
     portalAvailable: true,
   } as const;
 

@@ -344,6 +344,8 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         name !== "exomem_cloud_exports" &&
         name !== "exomem_cloud_export_attempts" &&
         name !== "exomem_cloud_issued_entries" &&
+        name !== "exomem_cloud_removal_cases" &&
+        name !== "exomem_cloud_removal_case_counter" &&
         name !== "exomem_tenant_lock_keys" &&
         name !== "exomem_tenant_lock_challenges" &&
         name !== "exomem_tenant_lock_wraps" &&
@@ -1436,6 +1438,86 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     await assert.rejects(
       appPool!.query("DELETE FROM exomem_cloud_issued_entries WHERE cell_id = $1", [cell]),
       { code: "42501" }
+    );
+  });
+
+  // Migration 0129: the operator writes a removal as the owner of the database. A web app that could
+  // write a case or the flag could hide a removal from a later restore, or stop cellctl on a cell.
+  it("lets only the owner write a removal case, its running number and the active flag, and cellctl read them", async () => {
+    const tables = ["exomem_cloud_removal_cases", "exomem_cloud_removal_case_counter"];
+    const none = { select: false, insert: false, update: false, delete: false };
+    for (const role of [...CLOUD_ROLES, WRITER_EXECUTOR_ROLE]) {
+      const expected = { ...none, select: role === "exomem_cellctl" };
+      assert.deepEqual(
+        await tablePrivileges(role, tables),
+        Object.fromEntries(tables.map((name) => [name, expected])),
+        role
+      );
+      // has_any_column_privilege also sees a grant on a single column, which the check above misses.
+      const { rows } = await ownerPool!.query(
+        `SELECT bool_or(has_any_column_privilege($1, quote_ident(name), 'INSERT, UPDATE, REFERENCES')) AS can_write,
+                bool_or(has_any_column_privilege($1, quote_ident(name), 'SELECT')) AS can_read,
+                has_column_privilege($1, 'exomem_cloud_cells', 'removal_active', 'INSERT, UPDATE') AS can_flag,
+                has_column_privilege($1, 'exomem_cloud_cells', 'removal_active', 'SELECT') AS can_read_flag
+         FROM unnest($2::text[]) AS name`,
+        [role, tables]
+      );
+      assert.deepEqual(
+        rows[0],
+        {
+          can_write: false,
+          can_read: role === "exomem_cellctl",
+          can_flag: false,
+          can_read_flag: role === "exomem_cellctl" || role === "substrate_app",
+        },
+        role
+      );
+    }
+
+    const tenantId = await newTenant();
+    const cell = randomCloudCellId();
+    await ownerPool!.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')",
+      [cell, tenantId]
+    );
+    const insertCase = `INSERT INTO exomem_cloud_removal_cases
+        (case_id, tenant_id, cell_id, requester_id, item_id, reason_code, request_digest, state,
+         requested_at, approved_at, accepted_at)
+      VALUES ($1, $2, $3, $4, $5, 'owner_request', $6, 'accepted',
+        now() - interval '8 days', now() - interval '7 days', now())`;
+    const values = [randomUUID(), tenantId, cell, randomUUID(), randomUUID(), randomBytes(32)];
+    const setFlag = "UPDATE exomem_cloud_cells SET removal_active = true WHERE cell_id = $1";
+    const readNumber = "SELECT running_number FROM exomem_cloud_removal_case_counter";
+
+    for (const pool of [appPool!, cellctlPool!, gatewayPool!, executorPool!]) {
+      await assert.rejects(pool.query(insertCase, values), { code: "42501" });
+      await assert.rejects(pool.query(setFlag, [cell]), { code: "42501" });
+      await assert.rejects(
+        pool.query("UPDATE exomem_cloud_removal_case_counter SET running_number = 1000"),
+        { code: "42501" }
+      );
+    }
+    for (const pool of [appPool!, gatewayPool!, executorPool!]) {
+      await assert.rejects(pool.query("SELECT case_id FROM exomem_cloud_removal_cases"), {
+        code: "42501",
+      });
+      await assert.rejects(pool.query(readNumber), { code: "42501" });
+    }
+
+    const before = await cellctlPool!.query<{ running_number: string }>(readNumber);
+    await ownerPool!.query(insertCase, values);
+    await ownerPool!.query(setFlag, [cell]);
+    const seen = await cellctlPool!.query(
+      `SELECT removal.state, cell.removal_active FROM exomem_cloud_removal_cases AS removal
+       JOIN exomem_cloud_cells AS cell ON cell.cell_id = removal.cell_id
+       WHERE removal.case_id = $1`,
+      [values[0]]
+    );
+    assert.deepEqual(seen.rows, [{ state: "accepted", removal_active: true }]);
+    const after = await cellctlPool!.query<{ running_number: string }>(readNumber);
+    assert.equal(
+      BigInt(after.rows[0]!.running_number),
+      BigInt(before.rows[0]!.running_number) + BigInt(1)
     );
   });
 

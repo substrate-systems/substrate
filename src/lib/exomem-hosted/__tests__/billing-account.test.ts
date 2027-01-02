@@ -25,6 +25,7 @@ const ACCOUNT: OwnerBillingAccount = {
   manuallySuspended: false,
   friendOffer: false,
   deleting: false,
+  hasCell: true,
 };
 
 const NEW_TRANSACTION = `txn_${"n".repeat(26)}`;
@@ -54,6 +55,8 @@ describe("owner Exomem billing account", () => {
       source: "paddle",
       state: "provisioning",
       checkoutAvailable: true,
+      placeReleased: false,
+      confirmingTransactionId: null,
       portalAvailable: false,
     });
   });
@@ -70,6 +73,8 @@ describe("owner Exomem billing account", () => {
         source: "complimentary",
         state: "active",
         checkoutAvailable: false,
+        placeReleased: false,
+        confirmingTransactionId: null,
         portalAvailable: false,
       }
     );
@@ -78,7 +83,6 @@ describe("owner Exomem billing account", () => {
   it("creates checkout with only session-derived owner and tenant", async () => {
     let input: unknown;
     const result = await startOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, {
-      assertCloudCellOwnership: async () => undefined,
       load: async () => ACCOUNT,
       checkout: async (value) => {
         input = value;
@@ -96,52 +100,46 @@ describe("owner Exomem billing account", () => {
   // row, checkout is refused -- the same ownership guard token issuance
   // already enforces (assertPrincipalOwnsCloudCell), so a subscription can
   // never be bought for a tenant reconcile has nothing to apply it to.
-  it("refuses checkout instead of creating a Paddle transaction when no live cell exists", async () => {
-    let checkoutCalled = false;
-    let ownershipCheckedTenantId: string | undefined;
-    await assert.rejects(
-      startOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, {
-        load: async () => ACCOUNT,
-        checkout: async () => {
-          checkoutCalled = true;
-          return {
-            checkoutUrl: "https://checkout.paddle.test/exomem",
-            transactionId: NEW_TRANSACTION,
-          };
-        },
-        assertCloudCellOwnership: async (tenantId) => {
-          ownershipCheckedTenantId = tenantId;
-          const { CloudPrincipalHasNoCellError } = await import("../cloud-oauth");
-          throw new CloudPrincipalHasNoCellError();
-        },
-      }),
-      (error) => error instanceof ExomemHostedError && error.code === "EXOMEM_ENTITLEMENT_DENIED"
-    );
-    assert.equal(checkoutCalled, false);
-    assert.equal(ownershipCheckedTenantId, ACCOUNT.tenantId);
-  });
-
-  it("checks cell ownership and then creates checkout as normal when a live cell exists", async () => {
-    let ownershipChecked = false;
-    const result = await startOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, {
-      load: async () => ACCOUNT,
-      checkout: async () => ({
-        checkoutUrl: "https://checkout.paddle.test/exomem",
-        transactionId: NEW_TRANSACTION,
-      }),
-      assertCloudCellOwnership: async () => {
-        ownershipChecked = true;
-      },
-    });
-    assert.equal(ownershipChecked, true);
-    assert.equal(result.checkoutUrl, "https://checkout.paddle.test/exomem");
+  it("tells the pages exactly who may start a checkout", async () => {
+    const transactionRef = `txn_${"a".repeat(26)}`;
+    const pending = {
+      ...ACCOUNT,
+      sourceState: "checkout_pending",
+      transactionRef,
+      providerEnvironment: "sandbox" as const,
+    };
+    for (const [account, available, placeReleased] of [
+      [ACCOUNT, true, false],
+      [pending, true, false],
+      // The 7-day expiry cancelled the payment and released the cell.
+      [{ ...ACCOUNT, hasCell: false }, false, true],
+      [{ ...pending, hasCell: false }, false, true],
+      [ended(5), true, false],
+      [ended(400), false, false],
+      [{ ...ended(5), hasCell: false }, false, false],
+      [{ ...ACCOUNT, deleting: true }, false, false],
+      [{ ...pending, providerEnvironment: null }, false, false],
+      [{ ...pending, customerRef: `ctm_${"c".repeat(26)}` }, false, false],
+    ] as const) {
+      const told = billingSummary(account);
+      const label = JSON.stringify(account);
+      assert.equal(told.checkoutAvailable, available, label);
+      assert.equal(told.placeReleased, placeReleased, label);
+      const started = startOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, {
+        load: async () => account,
+        resume: async () => ({ state: "canceled" }),
+        clearTransaction: async () => true,
+        checkout: async () => ({ checkoutUrl: "https://pay.test", transactionId: NEW_TRANSACTION }),
+      });
+      if (available) assert.equal((await started).transactionId, NEW_TRANSACTION, label);
+      else await assert.rejects(started, { code: "EXOMEM_ENTITLEMENT_DENIED" }, label);
+    }
   });
 
   it("reuses the authoritative Paddle transaction instead of creating an orphan retry", async () => {
     const transactionRef = `txn_${"a".repeat(26)}`;
     let resumed: unknown;
     const result = await startOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, {
-      assertCloudCellOwnership: async () => undefined,
       load: async () => ({ ...ACCOUNT, transactionRef, providerEnvironment: "sandbox" }),
       checkout: async () => {
         throw new Error("must not create a second transaction");
@@ -197,48 +195,25 @@ describe("owner Exomem billing account", () => {
     assert.match(result.checkoutUrl, new RegExp(transactionRef));
   });
 
-  it("reports a canceled returned checkout as cancelled after compare-clearing its exact binding", async () => {
-    const transactionRef = `txn_${"a".repeat(26)}`;
-    const calls: Array<{ operation: string; input: unknown }> = [];
-
-    const result = await resumeReturnedOwnerCheckout(
-      ACCOUNT.userId,
-      ACCOUNT.tenantId,
-      transactionRef,
-      {
-        load: async () => ({ ...ACCOUNT, transactionRef, providerEnvironment: "sandbox" }),
-        resume: async (input) => {
-          calls.push({ operation: "resume", input });
-          return { state: "canceled" };
-        },
-        clearTransaction: async (input) => {
-          calls.push({ operation: "clear", input });
-          return true;
-        },
-      }
-    );
-
-    assert.deepEqual(result, { state: "cancelled", checkoutAvailable: true });
-    assert.deepEqual(calls, [
-      {
-        operation: "resume",
-        input: {
-          userId: ACCOUNT.userId,
-          tenantId: ACCOUNT.tenantId,
-          transactionId: transactionRef,
-          environment: "sandbox",
-        },
-      },
-      {
-        operation: "clear",
-        input: {
-          userId: ACCOUNT.userId,
-          tenantId: ACCOUNT.tenantId,
-          transactionId: transactionRef,
-          environment: "sandbox",
-        },
-      },
-    ]);
+  it("gives the same answer about a canceled checkout on every ask, and lets go of nothing", async () => {
+    for (const [hasCell, answer] of [
+      [true, { checkoutAvailable: true, placeReleased: false }],
+      [false, { checkoutAvailable: false, placeReleased: true }],
+    ] as const)
+      for (let ask = 0; ask < 2; ask += 1)
+        assert.deepEqual(
+          await resumeReturnedOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, transactionRef, {
+            load: async () => ({
+              ...ACCOUNT,
+              transactionRef,
+              providerEnvironment: "sandbox",
+              hasCell,
+            }),
+            resume: async () => ({ state: "canceled" }),
+            clearTransaction: notCalled,
+          }),
+          { state: "cancelled", ...answer }
+        );
   });
 
   const transactionRef = `txn_${"a".repeat(26)}`;
@@ -268,12 +243,15 @@ describe("owner Exomem billing account", () => {
           clearTransaction: notCalled,
           recoverResubscription: notCalled,
         }),
-        { state: "cancelled", checkoutAvailable }
+        { state: "cancelled", checkoutAvailable, placeReleased: false }
       );
   });
 
-  it("settles a resubscription's completed checkout, also when its recovery must wait", async () => {
-    for (const recoverResubscription of [async () => "resumed" as const, notCalled])
+  it("settles a resubscription's completed checkout, and confirms it while its recovery must wait", async () => {
+    for (const [recoverResubscription, state] of [
+      [async () => "resumed" as const, "settled"],
+      [notCalled, "confirming"],
+    ] as const)
       assert.deepEqual(
         await resumeReturnedOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, transactionRef, {
           load: async () => ended(5),
@@ -284,8 +262,56 @@ describe("owner Exomem billing account", () => {
           }),
           recoverResubscription,
         }),
-        { state: "settled" }
+        { state }
       );
+  });
+
+  it("confirms a payment whose subscription Paddle has not created yet, and sells nothing more", async () => {
+    const first = { ...ACCOUNT, transactionRef, providerEnvironment: "sandbox" as const };
+    for (const account of [first, ended(5)]) {
+      const dependencies = {
+        load: async () => account,
+        resume: async () => ({ state: "confirming" as const }),
+        promoteSubscription: notCalled,
+        recoverResubscription: notCalled,
+        clearTransaction: notCalled,
+        checkout: notCalled,
+      };
+      assert.deepEqual(
+        await resumeReturnedOwnerCheckout(
+          ACCOUNT.userId,
+          ACCOUNT.tenantId,
+          transactionRef,
+          dependencies
+        ),
+        { state: "confirming" }
+      );
+      assert.deepEqual(await startOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, dependencies), {
+        state: "confirming",
+        transactionId: transactionRef,
+      });
+    }
+  });
+
+  it("names the bound payment while its customer is known and our records still await it", () => {
+    const promoted = {
+      ...ACCOUNT,
+      sourceState: "checkout_pending",
+      providerEnvironment: "sandbox" as const,
+      customerRef: `ctm_${"c".repeat(26)}`,
+      transactionRef,
+    };
+    assert.equal(billingSummary(promoted).confirmingTransactionId, transactionRef);
+    assert.equal(billingSummary(promoted).checkoutAvailable, false);
+    for (const other of [
+      ACCOUNT,
+      // Nobody has paid this one, as far as our records can tell.
+      { ...promoted, customerRef: null },
+      { ...promoted, sourceState: "active" },
+      { ...promoted, deleting: true },
+      ended(5),
+    ])
+      assert.equal(billingSummary(other).confirmingTransactionId, null, JSON.stringify(other));
   });
 
   it("answers neither paid nor cancelled while the returned payment is unknown", async () => {
@@ -293,15 +319,22 @@ describe("owner Exomem billing account", () => {
     const unknown = async () => {
       throw new ExomemBillingError("EXOMEM_BILLING_STATE_CONFLICT", 409);
     };
+    const movedOn = (before: OwnerBillingAccount, later: OwnerBillingAccount | null) => {
+      const loads = [before, later];
+      return {
+        load: async () => loads.shift() ?? null,
+        resume: async () => ({ state: "canceled" as const }),
+      };
+    };
     for (const dependencies of [
       { load: async () => first, resume: unknown },
       { load: async () => ended(5), resume: unknown },
       // Paddle says cancelled, but the account moved on meanwhile.
-      {
-        load: async () => first,
-        resume: async () => ({ state: "canceled" as const }),
-        clearTransaction: async () => false,
-      },
+      movedOn(first, { ...first, transactionRef: NEW_TRANSACTION }),
+      movedOn(first, { ...first, customerRef: `ctm_${"c".repeat(26)}` }),
+      movedOn(first, null),
+      movedOn(ended(5), { ...ended(5), transactionRef: NEW_TRANSACTION }),
+      movedOn(ended(5), { ...ended(5), sourceState: "active" }),
     ])
       await assert.rejects(
         resumeReturnedOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, transactionRef, dependencies),
@@ -490,7 +523,6 @@ describe("owner Exomem billing account", () => {
     const calls: Array<{ operation: string; input: unknown }> = [];
 
     const result = await startOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, {
-      assertCloudCellOwnership: async () => undefined,
       load: async () => ({ ...ACCOUNT, transactionRef, providerEnvironment: "sandbox" }),
       resume: async (input) => {
         calls.push({ operation: "resume", input });
@@ -543,7 +575,6 @@ describe("owner Exomem billing account", () => {
     let checkoutCalls = 0;
     await assert.rejects(
       startOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, {
-        assertCloudCellOwnership: async () => undefined,
         load: async () => ({
           ...ACCOUNT,
           transactionRef: `txn_${"a".repeat(26)}`,
@@ -568,9 +599,8 @@ describe("owner Exomem billing account", () => {
     const customerRef = `ctm_${"c".repeat(26)}`;
     const calls: Array<{ operation: string; input: unknown }> = [];
 
-    await assert.rejects(
-      startOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, {
-        assertCloudCellOwnership: async () => undefined,
+    assert.deepEqual(
+      await startOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, {
         load: async () => ({ ...ACCOUNT, transactionRef, providerEnvironment: "sandbox" }),
         resume: async (input) => {
           calls.push({ operation: "resume", input });
@@ -591,8 +621,7 @@ describe("owner Exomem billing account", () => {
           throw new Error("must not create a transaction after Paddle completed checkout");
         },
       }),
-      (error) =>
-        error instanceof ExomemHostedError && error.code === "EXOMEM_BILLING_STATE_CONFLICT"
+      { state: "confirming", transactionId: transactionRef }
     );
 
     assert.deepEqual(calls, [
@@ -635,7 +664,6 @@ describe("owner Exomem billing account", () => {
     const bound = { ...ACCOUNT, transactionRef, providerEnvironment: "sandbox" as const };
 
     const result = await startOwnerCheckout(ACCOUNT.userId, ACCOUNT.tenantId, {
-      assertCloudCellOwnership: async () => undefined,
       load: async () => ({ ...bound, friendOffer: true }),
       selectCheckoutPrice: async () => ({
         priceId: "pri_regular",
