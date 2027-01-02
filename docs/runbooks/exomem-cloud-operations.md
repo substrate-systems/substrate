@@ -1603,6 +1603,11 @@ evermatter.ai once a day. It reads the emailed code from the test inbox Worker
 (`infra/test-inbox-worker`, which its README describes). The spec
 `e2e/production-sign-in/sign-in.spec.ts` lists its cases and what each proves.
 
+The test address has an account without a memory. The proof shows that the address signs in, that
+setup names it as the signed-in account, and that signing out ends the session. It does not show that
+a memory opens in Home, that a new person can start, or that a payment opens. The proof blocks the
+checkout request in its browser, so a run leaves no payment at Paddle.
+
 The coded sign-in skips the start form's bot check. The start route skips Turnstile only when the
 typed address is in `EXOMEM_SIGN_IN_PROOF_ADDRESSES` and the request's
 `x-evermatter-sign-in-proof` header matches `EXOMEM_SIGN_IN_PROOF_SECRET`. Every start and
@@ -1631,11 +1636,29 @@ Roll out the proof:
 2. Deploy the web app that contains the exemption.
 3. Set `EXOMEM_SIGN_IN_PROOF_ADDRESSES=signin-test@evermatter.ai` and `EXOMEM_SIGN_IN_PROOF_SECRET`
    from the `sign-in-proof-secret` binding, then redeploy.
-4. Issue a covered invitation to the test address ("Issue an invite"). It takes one Cloud place.
-5. Redeem the invitation from the email in the test inbox. Home opens.
-6. Set the repository secrets `TEST_INBOX_TOKEN` and `SIGN_IN_PROOF_SECRET` from the same bindings.
-7. Set the repository variable `SIGN_IN_PROOF_ENABLED` to `true`.
-8. Run the workflow from "Run workflow". Every case passes.
+4. Sign the test address in once, as the next steps say.
+5. Set the repository secrets `TEST_INBOX_TOKEN` and `SIGN_IN_PROOF_SECRET` from the same bindings.
+6. Set the repository variable `SIGN_IN_PROOF_ENABLED` to `true`.
+7. Run the workflow from "Run workflow". Every case passes.
+
+Sign the test address in for the first time by hand. The sign-in that opens an account sends no
+email about a new browser, so the proof's last case fails when the proof itself does it.
+
+1. Open <https://evermatter.ai/sign-in> in a private browser window. Type
+   `signin-test@evermatter.ai` and press "Email me a code".
+2. Read the newest subject with the list route of the test inbox, with the token from the
+   `test-inbox-token` binding ("Read messages" in the Worker README):
+   `GET https://evermatter-test-inbox.substrate-systems.workers.dev/v1/inbox/signin-test@evermatter.ai`.
+3. If the subject is "You’re on the Evermatter list", the address waits for a place. Issue a "Paid"
+   invitation to it ("Issue an invite"). Wait one minute, then do steps 1 and 2 again.
+4. Type the six digits that start the subject. "Subscribe to finish setting up" opens with the
+   address at the top. Do not pay.
+5. Open <https://evermatter.ai/home> in the same window. Press "Sign out" at the foot of the page.
+
+The new account holds one Cloud place, stopped, for seven days. Then the place is free again and the
+account holds none. The account stays, and the proof passes in both states. After the release, setup
+says "Your place is no longer held" and Home says "This Evermatter has been removed". Both are
+expected for this account.
 
 While `SIGN_IN_PROOF_ENABLED` is not `true`, GitHub shows each run as skipped, not as passed, and
 the workflow opens no issue.

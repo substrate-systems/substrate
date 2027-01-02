@@ -9,11 +9,15 @@ import { inboxSettings, newBrowserEmails, waitForCode, waitForNewBrowserEmail } 
 // - the real bot check: the start form loads Turnstile and renders its widget for everyone;
 // - the server's bot check: a start request without a Turnstile token or the proof secret is
 //   refused, so the server still enforces the check (it sends no email);
-// - the emailed code: a wrong code is refused, the right code reaches Home, the same code cannot
-//   sign in again, and signing out ends the run's session;
+// - the emailed code: a wrong code is refused, the right code signs the test address in, the same
+//   code cannot sign in again, and signing out ends the run's session on the server;
 // - the email about a new browser: it reaches the address after the sign-in.
 // The coded sign-in skips the bot check through the site's proof exemption (bot-check.ts). One run
 // sends two emails and spends two refused tries, far inside the address's limits.
+// The test address has an account without a memory, so nothing here shows that a memory opens.
+
+/** Setup opens a payment at Paddle through this route as soon as it shows. */
+const CHECKOUT_PATH = "/api/evermatter/billing/checkout";
 
 /** The site sends the email about a new browser at once only below this number in 24 hours. */
 const NEW_BROWSER_EMAILS_A_DAY = 3;
@@ -81,6 +85,8 @@ test.describe.serial("sign-in with an emailed code", () => {
   let signInOrigin: string;
   /** Just before the right code was typed. */
   let signedInAt: Date;
+  /** The page that names the signed-in address, whatever became of the account's place. */
+  let setupUrl: string;
 
   test.beforeAll(async ({ browser }) => {
     const { address } = inboxSettings();
@@ -89,6 +95,11 @@ test.describe.serial("sign-in with an emailed code", () => {
     const baseURL = test.info().project.use.baseURL;
     if (!baseURL) throw new Error("The proof's Playwright config sets no baseURL.");
     await exemptFromBotCheck(page, baseURL);
+    // The proof buys nothing, so it must not leave an open payment at Paddle each day.
+    await page.route(
+      (url) => url.pathname === CHECKOUT_PATH,
+      (route) => route.abort()
+    );
     // A second of slack for the clocks of the inbox and this runner.
     const since = new Date(Date.now() - 1_000);
     await page.goto("/sign-in/");
@@ -111,13 +122,18 @@ test.describe.serial("sign-in with an emailed code", () => {
     await expect(page.getByLabel(codeCopy.label)).toHaveAccessibleDescription(codeCopy.wrong);
   });
 
-  test("the right code signs in and reaches Home", async () => {
+  test("the right code signs the test address in", async () => {
     askingWindow = await context.cookies();
     signInOrigin = new URL(page.url()).origin;
     signedInAt = new Date(Date.now() - 1_000);
     await page.getByLabel(codeCopy.label).fill(code);
-    await expect(page).toHaveURL(/\/home$/, { timeout: 30_000 });
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    // The sign-in that opens the account goes to setup, every later one to Home.
+    await expect(page).toHaveURL(/\/(home|setup)$/, { timeout: 30_000 });
+    setupUrl = new URL("setup", page.url()).toString();
+    await page.goto(setupUrl);
+    await expect(
+      page.locator("header").getByText(inboxSettings().address, { exact: true })
+    ).toBeVisible();
   });
 
   test("a code that signed in once is refused", async ({ browser }) => {
@@ -149,8 +165,15 @@ test.describe.serial("sign-in with an emailed code", () => {
   });
 
   test("signing out ends the run's session", async () => {
-    await page.getByRole("button", { name: "Sign out" }).click();
+    const signedIn = await context.cookies();
+    // Setup has no way to sign out while it asks for the first payment. Home has one in its footer.
+    await page.goto(new URL("home", setupUrl).toString());
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "Signed out" })).toBeVisible();
+    // With its old cookies back, the browser is still signed out: the server ended the session.
+    await context.addCookies(signedIn);
+    await page.goto(setupUrl);
+    await expect(page).toHaveURL(/\/sign-in\/?$/);
   });
 
   // Last, because in a serial group a failure skips the cases after it.
