@@ -381,6 +381,21 @@ describe("functional health PostgreSQL boundary", { skip: !databaseUrl }, () => 
     const url = `http://127.0.0.1:${address.port}`;
     try {
       await expectPublic(() => fetch(`${url}/healthz/canary`), false);
+      // The check runs every 15 minutes: a proof outlives two missed runs and not a third.
+      for (const [minutes, healthy] of [
+        [46, false],
+        [44, true],
+      ] as const) {
+        const at = new Date(Date.now() - minutes * 60_000);
+        await store.saveHealthProof({
+          component: "memory",
+          runId: randomUUID(),
+          startedAt: at,
+          checkedAt: at,
+          success: true,
+        });
+        await expectPublic(() => fetch(`${url}/healthz/canary`), healthy);
+      }
       await store.saveHealthProof({
         component: "memory",
         runId: randomUUID(),
